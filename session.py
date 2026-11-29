@@ -324,9 +324,8 @@ def list_sessions_with_data(workspace: str) -> list[dict]:
     """Return every session's full data dict, sorted by created desc.
 
     Skips files that don't parse as JSON or lack an ``id``. Callers
-    that only need lightweight metadata can use :func:`list_sessions`,
-    which projects from this result. Callers that only need the newest
-    N sessions (e.g. the router) should use
+    that only need lightweight metadata can use :func:`list_sessions`.
+    Callers that only need the newest N sessions (e.g. the router) should use
     :func:`list_newest_sessions_with_data`, which parses only the newest
     files instead of every session in the workspace.
     """

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 import os
 import re
 
@@ -36,6 +35,7 @@ from .base import (
     NO_WORKSPACE_TEXT,
     PlatformNotReadyError,
     UploadTooLargeError,
+    bounded_retry_delay,
     copy_file_with_limit_async,
     download_http_file,
     ensure_upload_dir,
@@ -44,6 +44,8 @@ from .base import (
     upload_limit_message,
 )
 from .formatting import (
+    ITALIC_STAR_RE,
+    STRIKE_RE,
     escape_html_entities,
     render_fenced_markdown,
     render_headings_and_bold,
@@ -79,9 +81,7 @@ def _telegram_message_id(handle: MessageHandle) -> int:
             f"invalid Telegram message id: {raw!r}",
         ) from exc
 
-_TELEGRAM_ITALIC_STAR_RE = re.compile(r"(?<!\w)\*([^*]+?)\*(?!\w)")
 _TELEGRAM_ITALIC_UNDER_RE = re.compile(r"(?<!\w)_([^_]+?)_(?!\w)")
-_TELEGRAM_STRIKE_RE = re.compile(r"~~(.+?)~~")
 
 
 def _telegram_retry_delay(exc: BaseException) -> float | None:
@@ -92,23 +92,10 @@ def _telegram_retry_delay(exc: BaseException) -> float | None:
     get a short 1s backoff. Anything else returns None (fail, don't retry).
     """
     retry_after = getattr(exc, "retry_after", None)
-    if isinstance(retry_after, bool) or retry_after is None:
-        # A bool is not a duration.
-        pass
-    else:
-        try:
-            seconds = retry_after.total_seconds() if hasattr(
-                retry_after, "total_seconds",
-            ) else float(retry_after)
-        except (TypeError, ValueError, OverflowError):
-            return None
-        if not math.isfinite(seconds):
-            if seconds == float("inf"):
-                return _TELEGRAM_SEND_MAX_DELAY_SEC
-            return None
-        if seconds < 0:
-            return None
-        return min(seconds + 0.5, _TELEGRAM_SEND_MAX_DELAY_SEC)
+    if retry_after is not None and not isinstance(retry_after, bool):
+        return bounded_retry_delay(
+            retry_after, max_delay=_TELEGRAM_SEND_MAX_DELAY_SEC,
+        )
     if isinstance(exc, NetworkError):
         return 1.0
     return None
@@ -196,11 +183,11 @@ def _html_prose(line: str) -> str:
     # Substring guards skip the regex for plain lines.
     line = render_headings_and_bold(line, r"<b>\1</b>")
     if "*" in line:
-        line = _TELEGRAM_ITALIC_STAR_RE.sub(r"<i>\1</i>", line)
+        line = ITALIC_STAR_RE.sub(r"<i>\1</i>", line)
     if "_" in line:
         line = _TELEGRAM_ITALIC_UNDER_RE.sub(r"<i>\1</i>", line)
     if "~~" in line:
-        line = _TELEGRAM_STRIKE_RE.sub(r"<s>\1</s>", line)
+        line = STRIKE_RE.sub(r"<s>\1</s>", line)
     return line
 
 
@@ -420,13 +407,7 @@ class TelegramBot(BotPlatform):
             assert self.app.updater is not None
             await self.app.updater.start_polling(drop_pending_updates=True)
         except BaseException as exc:
-            try:
-                await self.stop()
-            except BaseException as cleanup_error:
-                raise BaseExceptionGroup(
-                    "Telegram startup failed and its cleanup failed",
-                    [exc, cleanup_error],
-                ) from None
+            await self._cleanup_failed_start("Telegram", exc)
             if isinstance(exc, NetworkError):
                 raise PlatformNotReadyError(f"Telegram is not ready: {exc}") from exc
             raise
@@ -551,12 +532,15 @@ class TelegramBot(BotPlatform):
         else:
             return
 
-        try:
-            self._check_upload_size(getattr(media, "file_size", None))
-        except UploadTooLargeError:
+        async def reply_too_large() -> None:
             await self._reply_file_error(
                 update, upload_limit_message(self.max_upload_bytes),
             )
+
+        try:
+            self._check_upload_size(getattr(media, "file_size", None))
+        except UploadTooLargeError:
+            await reply_too_large()
             return
 
         telegram_file = await media.get_file()
@@ -564,9 +548,7 @@ class TelegramBot(BotPlatform):
             # getFile may supply size; reject first.
             self._check_upload_size(getattr(telegram_file, "file_size", None))
         except UploadTooLargeError:
-            await self._reply_file_error(
-                update, upload_limit_message(self.max_upload_bytes),
-            )
+            await reply_too_large()
             return
 
         filename = os.path.basename(filename) or f"file_{telegram_file.file_id}"
@@ -582,9 +564,7 @@ class TelegramBot(BotPlatform):
                     telegram_file, local_path, self.max_upload_bytes,
                 )
         except UploadTooLargeError:
-            await self._reply_file_error(
-                update, upload_limit_message(self.max_upload_bytes),
-            )
+            await reply_too_large()
             return
         except Exception as exc:
             await self._reply_file_error(update, f"Failed to download file: {exc}")

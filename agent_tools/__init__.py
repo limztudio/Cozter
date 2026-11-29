@@ -65,6 +65,15 @@ DIAGNOSTIC_READ_TOOL_NAMES: frozenset[str] = frozenset({
 _DIAGNOSTIC_READING: ContextVar[bool] = ContextVar("cozter_diagnostic_reading", default=False)
 
 
+@contextmanager
+def _bool_flag_scope(var: ContextVar[bool]) -> Iterator[None]:
+    token = var.set(True)
+    try:
+        yield
+    finally:
+        var.reset(token)
+
+
 def diagnostic_reading_active() -> bool:
     """Whether this internal diagnostic phase can inspect only local files."""
     return _DIAGNOSTIC_READING.get()
@@ -73,11 +82,8 @@ def diagnostic_reading_active() -> bool:
 @contextmanager
 def diagnostic_reading_scope() -> Iterator[None]:
     """Restrict a diagnostic and its child tasks to local builtin reads."""
-    token = _DIAGNOSTIC_READING.set(True)
-    try:
+    with _bool_flag_scope(_DIAGNOSTIC_READING):
         yield
-    finally:
-        _DIAGNOSTIC_READING.reset(token)
 
 
 def skill_planning_active() -> bool:
@@ -88,11 +94,8 @@ def skill_planning_active() -> bool:
 @contextmanager
 def skill_planning_scope() -> Iterator[None]:
     """Give the Flexible planner skill discovery without ordinary tool access."""
-    token = _SKILL_PLANNING.set(True)
-    try:
+    with _bool_flag_scope(_SKILL_PLANNING):
         yield
-    finally:
-        _SKILL_PLANNING.reset(token)
 
 
 def _load_subpackage(subpackage: str, *, mark_as_plugin: bool) -> None:

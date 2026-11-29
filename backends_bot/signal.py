@@ -39,6 +39,7 @@ from .base import (
     PlatformNotReadyError,
     UploadTooLargeError,
     attachment_kind_from_mime,
+    bounded_retry_delay,
     collect_cleanup_errors,
     copy_file_with_limit_async,
     reserve_upload_path,
@@ -46,7 +47,7 @@ from .base import (
     upload_size_exceeds_limit,
     write_bytes_atomically,
 )
-from .formatting import iter_fenced_markdown
+from .formatting import HEADING_RE, iter_fenced_markdown
 
 logger = logging.getLogger(__name__)
 performance_logger = logging.getLogger("Cozter.performance")
@@ -86,7 +87,6 @@ _SIGNAL_ATTACH_ASCII_WHITESPACE = tuple(
 _SIGNAL_ATTACH_ASCII_WHITESPACE_DELETE = {
     ord(character): None for character in _SIGNAL_ATTACH_ASCII_WHITESPACE
 }
-_SIGNAL_MD_HEADING_RE = re.compile(r"^#{1,6}\s+(.+)$")
 _SIGNAL_WORD_CHAR_RE = re.compile(r"\w")
 _SIGNAL_INLINE_START_RE = re.compile(r"[`*_~|]")
 
@@ -101,13 +101,12 @@ def _signal_rate_limit_delay(exc: BaseException) -> float | None:
     match = _SIGNAL_RETRY_AFTER_RE.search(str(exc))
     if match is None:
         return None
-    try:
-        delay = float(match.group(1))
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if not math.isfinite(delay) or delay < 0:
-        return None
-    return min(delay, _SIGNAL_SEND_MAX_DELAY_SEC)
+    return bounded_retry_delay(
+        match.group(1),
+        max_delay=_SIGNAL_SEND_MAX_DELAY_SEC,
+        padding=0.0,
+        allow_inf=False,
+    )
 
 # Send-methods aren't retried: a duplicate is worse than a lost reply.
 _NON_IDEMPOTENT_RPC_METHODS = frozenset({"send"})
@@ -947,33 +946,23 @@ class SignalBot(BotPlatform):
                     attachment, group_id, upload_dir, caption,
                 )
             except UploadTooLargeError:
-                try:
-                    await ctx_for_reply.reply_text(
-                        upload_limit_message(self.max_upload_bytes),
-                    )
-                except Exception as reply_error:
-                    logger.warning(
-                        "Failed to report Signal attachment error: %s",
-                        reply_error,
-                    )
-                continue
+                error_text = upload_limit_message(self.max_upload_bytes)
             except Exception as exc:
                 logger.warning("Failed to import Signal attachment: %s", exc)
-                try:
-                    await ctx_for_reply.reply_text(
-                        f"Failed to download attachment: {exc}"
-                    )
-                except Exception as reply_error:
-                    logger.warning(
-                        "Failed to report Signal attachment error: %s",
-                        reply_error,
+                error_text = f"Failed to download attachment: {exc}"
+            else:
+                if info is not None:
+                    await self.dispatch_file(
+                        self._ctx(group_id, attachment=info),
                     )
                 continue
-            if info is None:
-                continue
-            await self.dispatch_file(
-                self._ctx(group_id, attachment=info),
-            )
+            try:
+                await ctx_for_reply.reply_text(error_text)
+            except Exception as reply_error:
+                logger.warning(
+                    "Failed to report Signal attachment error: %s",
+                    reply_error,
+                )
 
     async def _materialize_attachment(
         self,
@@ -1454,7 +1443,7 @@ def _md_to_signal_body_and_spans(
             continue
 
         line = lines[0]
-        header = _SIGNAL_MD_HEADING_RE.match(line)
+        header = HEADING_RE.match(line)
         if header:
             append_line(header.group(1), _SIGNAL_STYLE_BOLD)
         else:

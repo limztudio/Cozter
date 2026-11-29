@@ -102,21 +102,15 @@ class ReadFileTool(AgentTool):
         try:
             start = _validated_read_bound(offset, "offset", default=0)
             assert start is not None
-        except ValueError as exc:
-            return f"Error: {exc}"
-        try:
             count = _validated_read_bound(limit, "limit", default=None)
-        except ValueError as exc:
-            return f"Error: {exc}"
-        if count is not None and count < 0:
-            return "Error: 'limit' must be >= 0"
-        try:
+            if count is not None and count < 0:
+                raise ValueError("'limit' must be >= 0")
             position = _validated_read_bound(args.get("char_offset"), "char_offset", default=0)
             assert position is not None
+            if position < 0:
+                raise ValueError("'char_offset' must be >= 0")
         except ValueError as exc:
             return f"Error: {exc}"
-        if position < 0:
-            return "Error: 'char_offset' must be >= 0"
 
         try:
             text, truncated = await asyncio.to_thread(

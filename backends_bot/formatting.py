@@ -9,9 +9,11 @@ from collections.abc import Callable, Iterator
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _INLINE_CODE_RE = re.compile(r"`([^`]+?)`")
 FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
-_HEADING_RE = re.compile(r"^#{1,6}\s+(.+)$")
+HEADING_RE = re.compile(r"^#{1,6}\s+(.+)$")
 _BOLD_STAR_RE = re.compile(r"\*\*(.+?)\*\*")
 _BOLD_UNDER_RE = re.compile(r"__(.+?)__")
+ITALIC_STAR_RE = re.compile(r"(?<!\w)\*([^*]+?)\*(?!\w)")
+STRIKE_RE = re.compile(r"~~(.+?)~~")
 
 
 LineRenderer = Callable[[str], str]
@@ -42,7 +44,7 @@ def render_headings_and_bold(
 ) -> str:
     """Apply the shared heading/bold rules before platform-specific italics."""
     if text[:1] == "#":
-        text = _HEADING_RE.sub(replacement, text)
+        text = HEADING_RE.sub(replacement, text)
     if "**" in text:
         text = _BOLD_STAR_RE.sub(replacement, text)
     if "__" in text:

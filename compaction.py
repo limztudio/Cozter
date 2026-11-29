@@ -422,7 +422,7 @@ async def _maybe_compact_under_maintenance_lock(
         backend_name=backend_name,
         preloaded_data=data,
     )
-    if not new_summary:
+    if not new_summary or (oversized_first is None and covered_count < 1):
         logger.error(
             "Compaction did not cover enough messages for session %s "
             "(covered=%d, keep_recent=%d)",
@@ -439,13 +439,6 @@ async def _maybe_compact_under_maintenance_lock(
             )
             return
     elif covered_count <= KEEP_RECENT_AFTER_COMPACT:
-        if covered_count < 1:
-            logger.error(
-                "Compaction did not cover enough messages for session %s "
-                "(covered=%d, keep_recent=%d)",
-                session_id, covered_count, KEEP_RECENT_AFTER_COMPACT,
-            )
-            return
         keep_recent = covered_count - 1
         logger.warning(
             "Compaction for session %s covered only %d messages; "

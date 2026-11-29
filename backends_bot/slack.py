@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 import os
 import re
 
@@ -37,16 +36,16 @@ from .base import (
     PlatformNotReadyError,
     UploadTooLargeError,
     attachment_kind_from_mime,
+    bounded_retry_delay,
     download_http_file,
     reserve_upload_path,
     upload_limit_message,
     upload_size_exceeds_limit,
 )
 from .formatting import (
-    FENCE_OPEN_RE, escape_html_entities, fence_closes,
-    render_fenced_markdown, render_headings_and_bold,
-    render_inline_code,
-    unused_format_marker,
+    FENCE_OPEN_RE, ITALIC_STAR_RE, STRIKE_RE, escape_html_entities,
+    fence_closes, render_fenced_markdown, render_headings_and_bold,
+    render_inline_code, unused_format_marker,
 )
 
 logger = logging.getLogger(__name__)
@@ -100,9 +99,9 @@ def _mrkdwn_prose(line: str) -> str:
 
     line = render_headings_and_bold(line, bold_sub)
     if "*" in line:
-        line = _SLACK_ITALIC_STAR_RE.sub(r"_\1_", line)
+        line = ITALIC_STAR_RE.sub(r"_\1_", line)
     if "~~" in line:
-        line = _SLACK_STRIKE_RE.sub(r"~\1~", line)
+        line = STRIKE_RE.sub(r"~\1~", line)
     if bold_open in line:
         line = line.replace(bold_open, "*").replace(bold_close, "*")
     return line
@@ -116,9 +115,6 @@ _SLACK_MAX_CHARS = 39_000
 _SLACK_MARKDOWN_LIMIT = 12_000
 _SLACK_SEND_MAX_ATTEMPTS = 5
 _SLACK_SEND_MAX_DELAY_SEC = 60.0
-
-_SLACK_ITALIC_STAR_RE = re.compile(r"(?<!\w)\*([^*]+?)\*(?!\w)")
-_SLACK_STRIKE_RE = re.compile(r"~~(.+?)~~")
 
 
 def _slack_retry_delay(error: SlackApiError) -> float | None:
@@ -146,19 +142,9 @@ def _slack_retry_delay(error: SlackApiError) -> float | None:
     elif not has_retry_after:
         return None
     raw = headers.get("Retry-After", headers.get("retry-after", "1"))
-    if isinstance(raw, bool):
-        return None
-    try:
-        delay = float(raw)
-    except (TypeError, ValueError, OverflowError):
-        delay = 1.0
-    if not math.isfinite(delay):
-        if delay == float("inf"):
-            return _SLACK_SEND_MAX_DELAY_SEC
-        return None
-    if delay < 0:
-        return None
-    return min(delay + 0.5, _SLACK_SEND_MAX_DELAY_SEC)
+    return bounded_retry_delay(
+        raw, max_delay=_SLACK_SEND_MAX_DELAY_SEC, invalid_default=1.0,
+    )
 
 
 async def _call_slack_with_retry(description: str, method, **kwargs):
@@ -406,13 +392,7 @@ class SlackBot(BotPlatform):
             await self._start_daemon_services()
             await self._handler.connect_async()
         except BaseException as exc:
-            try:
-                await self.stop()
-            except BaseException as cleanup_error:
-                raise BaseExceptionGroup(
-                    "Slack startup failed and its cleanup failed",
-                    [exc, cleanup_error],
-                ) from None
+            await self._cleanup_failed_start("Slack", exc)
             if (
                 isinstance(exc, (aiohttp.ClientError, TimeoutError, OSError))
                 or (isinstance(exc, SlackApiError) and _slack_retry_delay(exc) is not None)
@@ -523,6 +503,12 @@ class SlackBot(BotPlatform):
         if upload_dir is None:
             return
 
+        async def reply_too_large(filename: str) -> None:
+            await ctx_for_reply.reply_text(
+                f"Not downloading {filename}: "
+                f"{upload_limit_message(self.max_upload_bytes)}",
+            )
+
         for attached_file in files:
             filename = os.path.basename(attached_file.get("name") or "")
             if not filename:
@@ -530,10 +516,7 @@ class SlackBot(BotPlatform):
             if upload_size_exceeds_limit(
                 attached_file.get("size"), self.max_upload_bytes,
             ):
-                await ctx_for_reply.reply_text(
-                    f"Not downloading {filename}: "
-                    f"{upload_limit_message(self.max_upload_bytes)}",
-                )
+                await reply_too_large(filename)
                 continue
             url = attached_file.get("url_private_download") or attached_file.get("url_private")
             if not url:
@@ -548,10 +531,7 @@ class SlackBot(BotPlatform):
                         max_upload_bytes=self.max_upload_bytes,
                     )
             except UploadTooLargeError:
-                await ctx_for_reply.reply_text(
-                    f"Not downloading {filename}: "
-                    f"{upload_limit_message(self.max_upload_bytes)}",
-                )
+                await reply_too_large(filename)
                 continue
             except Exception as exc:
                 await ctx_for_reply.reply_text(

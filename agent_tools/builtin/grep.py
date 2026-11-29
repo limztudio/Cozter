@@ -290,22 +290,23 @@ async def _scan_in_subprocess_async(
                 raise RuntimeError("grep worker exited without a result")
     finally:
         interrupted: asyncio.CancelledError | None = None
-        if poll_task is not None:
-            while not poll_task.done():
+
+        async def settle_unshielded(task: asyncio.Task[Any]) -> None:
+            nonlocal interrupted
+            while not task.done():
                 try:
-                    await asyncio.wait((poll_task,))
+                    await asyncio.wait((task,))
                 except asyncio.CancelledError as exc:
                     interrupted = exc
+
+        if poll_task is not None:
+            await settle_unshielded(poll_task)
             if not poll_task.cancelled():
                 poll_task.exception()
         receive_conn.close()
         # Reap off-loop so no worker outlives a dead turn.
         reap = asyncio.create_task(asyncio.to_thread(_stop_scan_worker, proc))
-        while not reap.done():
-            try:
-                await asyncio.wait((reap,))
-            except asyncio.CancelledError as exc:
-                interrupted = exc
+        await settle_unshielded(reap)
         reap.result()
         if interrupted is not None:
             raise interrupted

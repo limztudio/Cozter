@@ -65,6 +65,33 @@ class QueueCapacityError(RuntimeError):
     """The configured waiting-work capacity has been reached."""
 
 
+def bounded_retry_delay(
+    raw: object,
+    *,
+    max_delay: float,
+    padding: float = 0.5,
+    invalid_default: float | None = None,
+    allow_inf: bool = True,
+) -> float | None:
+    """Parse a retry-after value into a bounded non-negative delay."""
+    if isinstance(raw, bool):
+        return None
+    try:
+        total_seconds = getattr(raw, "total_seconds", None)
+        delay = float(total_seconds() if callable(total_seconds) else raw)
+    except (TypeError, ValueError, OverflowError):
+        if invalid_default is None:
+            return None
+        delay = invalid_default
+    if not math.isfinite(delay):
+        if allow_inf and delay == float("inf"):
+            return max_delay
+        return None
+    if delay < 0:
+        return None
+    return min(delay + padding, max_delay)
+
+
 class PlatformNotReadyError(RuntimeError):
     """A platform dependency is temporarily unavailable during startup.
 
@@ -1289,6 +1316,15 @@ class BotPlatform(ABC):
         elif kind == "file":
             label = "file: change"
         self.record_turn_progress(uid, kind=kind, label=label)
+
+    async def _cleanup_failed_start(self, label: str, exc: BaseException) -> None:
+        try:
+            await self.stop()
+        except BaseException as cleanup_error:
+            raise BaseExceptionGroup(
+                f"{label} startup failed and its cleanup failed",
+                [exc, cleanup_error],
+            ) from None
 
     def authorized(self, user_id: str, _chat_id: str) -> bool:
         """Return True if an event from *(user_id, chat_id)* is allowed.
