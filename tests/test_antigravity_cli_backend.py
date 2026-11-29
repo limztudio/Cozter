@@ -208,7 +208,11 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("--effort", self.launch.call_args.args[0])
         self.assertEqual(self.launch.call_args.args[0][self.launch.call_args.args[0].index("--model") + 1],
                          "unknown-private-model")
+        self.assertIsNone(self.backend.context_window_tokens("gemini-4-hydrogen-medium"))
+        self.assertEqual(self.backend.context_window_tokens(None), 512_000)
+        self.assertEqual(self.backend.context_window_tokens("gemini-4-neon-xhigh"), 512_000)
         self.assertEqual(self.backend.context_window_tokens("gemini-4-argon-high"), 1_048_576)
+        self.assertIsNone(self.backend.context_window_tokens("gemini-4-neon-private"))
         self.assertIsNone(self.backend.context_window_tokens("gemini-4-argon-private"))
 
     async def test_live_catalog_excludes_fallback_models_and_effort_reads_never_probe(self):
@@ -230,6 +234,9 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
             run.assert_called_once()
         self.backend._catalog_expires_at = time.monotonic() - 1
         with mock.patch.object(agy.subprocess, "run", side_effect=AssertionError("effort must not discover")):
+            self.assertEqual(self.backend.effort_levels_for_model("gemini-4-neon-medium"), ("low", "medium", "high", "xhigh"))
+            self.assertEqual(self.backend.describe_effort(99, "gemini-4-neon-xhigh"), "high")
+            self.assertEqual(self.backend.describe_effort(100, "gemini-4-neon-xhigh"), "xhigh")
             self.assertEqual(self.backend.effort_levels_for_model("gemini-4-argon-high"), ("low", "medium", "high"))
             self.assertEqual(self.backend.describe_effort(99, "gemini-4-argon-high"), "medium")
             self.assertEqual(self.backend.describe_effort(100, "gemini-4-argon-high"), "high")

@@ -19,7 +19,7 @@ from .base import (
 )
 
 
-# Verified 1.5.14 account catalog; live discovery decides actual availability.
+# Verified 1.5.14 account catalog (2026-11-30); live discovery decides actual availability.
 _MODELS = (
     "gemini-4-neon-high", "gemini-4-neon-xhigh",
     "gemini-4-neon-medium", "gemini-4-neon-low",
@@ -35,6 +35,10 @@ _MODELS = (
     "gpt-oss-120b-medium",
 )
 _EFFORTS = ("low", "medium", "high", "xhigh", "max")
+_CONTEXT_WINDOW_TOKENS = {
+    "gemini-4-neon": 512_000,
+    "gemini-4-argon": 1_048_576,
+}
 _COMPLETED_INSPECTION_TOOLS = frozenset({
     "find_by_name", "grep_search", "list_dir", "read_file", "view_code_item", "view_file",
     "view_file_outline",
@@ -120,12 +124,12 @@ def _pre_init_error(event: object) -> str | None:
 class AntigravityCliBackend(CachedModelCatalog, Backend):
     name = "antigravity_cli"
     executable = "agy"
-    default_model = "gemini-4-argon-medium"
-    default_summary_model = "gemini-3.8-flash-medium"
+    default_model = "gemini-4-neon-medium"
+    default_summary_model = "gemini-4-hydrogen-medium"
     tier_models = {
-        "low": "gemini-3.8-flash-low",
-        "mid": "gemini-3.8-flash-medium",
-        "high": "gemini-4-argon-high",
+        "low": "gemini-4-hydrogen-low",
+        "mid": "gemini-4-hydrogen-medium",
+        "high": "gemini-4-neon-high",
     }
     supports_internal_calls = False
     effort_levels = _EFFORTS
@@ -176,9 +180,7 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
         return tuple(level for level in _EFFORTS if f"{selected}-{level}" in (models if models is not None else _MODELS))
 
     def context_window_tokens(self, model: str | None) -> int | None:
-        if _model_family((model or self.default_model).strip()) == "gemini-4-argon":
-            return 1_048_576
-        return None
+        return _CONTEXT_WINDOW_TOKENS.get(_model_family((model or self.default_model).strip()))
 
     def append_launch_options(
         self, cmd: list[str], model: str | None, effort: int, approval: str,
