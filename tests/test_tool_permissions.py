@@ -68,7 +68,6 @@ class FileToolPermissionTests(unittest.IsolatedAsyncioTestCase):
                 result = await self._execute("read_file", {"path": path})
                 self.assertEqual(result, "outside needle\n")
 
-        # Relative paths still use the configured workspace as their base.
         self.assertEqual(
             await self._execute("read_file", {"path": "inside.txt"}),
             "inside content\n",
@@ -524,7 +523,7 @@ class FileToolPermissionTests(unittest.IsolatedAsyncioTestCase):
             try:
                 await self._execute("waiting_read", {"path": str(self.outside_file)})
             except asyncio.CancelledError:
-                # Inspect the same task after the execution scope has unwound.
+                # Verify permissions reset after scope exits.
                 return await ReadFileTool().run(
                     str(self.workspace), {"path": str(self.outside_file)},
                 )

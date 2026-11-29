@@ -292,7 +292,6 @@ class FlexibleSettingsTests(unittest.TestCase):
             workspace.set_flexible_model(ws, "mid", "sonnet")
             self.assertEqual(workspace.get_flexible_model(ws, "mid"), "sonnet")
 
-            # Switching back restores the last model.
             workspace.set_flexible_backend_name(ws, "mid", "codex")
             self.assertEqual(workspace.get_flexible_model(ws, "mid"), "gpt-5.6-sol")
 
@@ -473,14 +472,12 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             workspace.ensure_cozter_dir(ws)
             result, _ = await self._run(ws, collaborative=False)
 
-        # A scheduled turn degrades into the fallback plan.
         self.assertNotIn("[[await]]", result.text)
         self.assertEqual(self.driven, [("codex", "gpt-6-luna")])
 
     async def test_a_merged_answer_may_end_on_a_blocking_question(
         self,
     ) -> None:
-        # Only the merge can stop the turn.
         self.merge_output = "Fixed the check.\n\nWhich retry path?\n\n[[await]]"
         with tempfile.TemporaryDirectory() as ws:
             workspace.ensure_cozter_dir(ws)
@@ -494,7 +491,6 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
     async def test_an_unattended_merge_cannot_strand_the_turn_on_a_question(
         self,
     ) -> None:
-        # Scheduled runs drop stray merge markers.
         self.merge_output = "Done, but which retry path?\n\n[[await]]"
         with tempfile.TemporaryDirectory() as ws:
             workspace.ensure_cozter_dir(ws)
@@ -517,7 +513,6 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
 
         _, awaiting = agent.extract_await(result.text)
         self.assertTrue(awaiting)
-        # The merge is told which sub-task blocked.
         self.assertIn("BLOCKED", self.merge_prompt)
         # Worker markers stay internal; only the merged reply acts.
         self.assertEqual(result.text.count("[[await]]"), 1)
@@ -634,7 +629,6 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             len(full_overview) + len("  <- your task") - len(overview),
             len(instruction) - len("(full instruction below)"),
         )
-        # The final merge still sees every plan instruction in full.
         self.assertIn(instruction, flexible.build_merge_prompt(
             "request", plan, ["earlier report", "verified targets"], collaborative=False,
         ))
@@ -1525,7 +1519,6 @@ class JudgeLoopTests(unittest.IsolatedAsyncioTestCase):
             ), False
 
         result = await self._run_judge_turn("finish it", fast_drive, always_continue)
-        # Capped loop exhausts (drive + follow-ups) and flags the remainder.
         self.assertEqual(calls["drive"], 1 + flexible.JUDGE_MAX_CONTINUES)
         self.assertTrue(result.continue_instruction)
         self.assertIn("keep going", result.continue_instruction)

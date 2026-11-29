@@ -76,8 +76,7 @@ class ReadFileTool(AgentTool):
     )
 
     def __init__(self, result_budget: int = 32 * 1024) -> None:
-        # Batch callers give each file its final budget before reading, so
-        # neither their formatter nor the dispatcher can discard its cursor.
+        # Cap per-file output early so batch headers still fit.
         self._result_budget = max(256, min(result_budget, 32 * 1024))
 
     async def run(self, workspace_path: str, args: dict) -> str:
@@ -199,8 +198,7 @@ def _read_text_range(
 
         if char_offset > _READ_FILE_MAX_SKIP_CHARS:
             raise _OffsetScanLimitExceededError
-        # Character cursors are relative to the original line range. Account
-        # for skipped newlines so paging cannot escape an explicit line limit.
+        # Count skipped newlines so char paging honors the line limit.
         while char_offset:
             chunk = file_handle.read(min(_READ_FILE_SKIP_CHUNK_CHARS, char_offset))
             if not chunk:

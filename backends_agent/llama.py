@@ -45,7 +45,6 @@ class LlamaBackend(CachedOpenAIChatBackend):
             return ("auto",)
 
     def health_check(self) -> tuple[bool, str]:
-        # HTTP endpoint: probe /v1/models, not PATH.
         url = self._models_url()
         try:
             ids = fetch_model_ids(url, timeout=2.0)
@@ -59,7 +58,7 @@ class LlamaBackend(CachedOpenAIChatBackend):
         return cfg.get_llama_server_url().rstrip("/") + "/v1/chat/completions"
 
     def _request_model(self, model: str | None) -> str | None:
-        # "auto" = server decides: drop the field.
+        # Omit "auto" so the server picks the model.
         return None if not model or model == "auto" else model
 
     def _max_agent_turns(self) -> int:

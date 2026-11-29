@@ -261,7 +261,7 @@ def get_max_permission() -> str:
     ``/permission``).
     """
     try:
-        # Missing keeps default; null never widens.
+        # Keep default if missing; null returns "deny".
         value = _load_config_object().get(
             "max_permission", _DEFAULT_CONFIG["max_permission"],
         )
@@ -418,7 +418,6 @@ def load_config() -> dict:
         try:
             _create_default_config()
         except FileExistsError:
-            # Raced by another startup; continue validation.
             pass
         except (OSError, RuntimeError) as exc:
             print(f"ERROR: could not create a private config file: {exc}")

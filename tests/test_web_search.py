@@ -142,7 +142,6 @@ class WebSearchToolTests(unittest.TestCase):
                 for url in net.urls
             ),
         )
-        # The lite page's own navigation links must not become results.
         self.assertNotIn("Home", result)
 
     def test_retries_same_endpoint_before_moving_on(self) -> None:

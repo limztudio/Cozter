@@ -418,7 +418,6 @@ async def execute_tool(
                 workspace_path, kind=f"tool:{name}", **({"details": details} if details else {}),
             )
             with tool_permission_scope(approval), supervision.operation_scope(ticket):
-        # Keep owner live; wait() drops caller cancel here.
                 tool_task = asyncio.create_task(tool.run(workspace_path, args))
                 try:
                     # Grep owns a killable subprocess. Other readers use threads,

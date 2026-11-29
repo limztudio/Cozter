@@ -191,7 +191,6 @@ class GitInfoTool(AgentTool):
             if args.get("patch") is True:
                 tail.append("HEAD")
             else:
-                # ``--stat`` covers staged and unstaged work.
                 tail += ["--stat", "HEAD"]
             pathspec = args.get("path")
             if isinstance(pathspec, str) and pathspec.strip():

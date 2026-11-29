@@ -102,7 +102,6 @@ def _parse_debug_models_metadata(
         # Empty level list = no reasoning override.
         efforts_by_model[slug] = tuple(efforts)
 
-        # Only explicit context_window is the session input limit.
         context_window = entry.get("context_window")
         if (
             isinstance(context_window, int)
@@ -482,15 +481,12 @@ class CodexBackend(Backend):
             else:
                 err = "Unknown error"
             record_missing_native_session(err)
-            # Record, but never replace a streamed reply.
             record_backend_error(result, err)
 
         elif event_type == "error":
-            # Stream failure without turn.failed: record it.
             msg = event.get("message", "Unknown error")
             record_missing_native_session(msg)
             logger.warning("Codex stream error: %s", msg)
-            # Never let a late error overwrite the reply.
             record_backend_error(result, msg)
 
     def extract_agent_text(self, event: dict) -> str | None:

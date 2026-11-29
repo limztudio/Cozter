@@ -639,8 +639,6 @@ def set_summary_model(workspace_path: str, model: str) -> None:
     )
 
 
-# Flexible agent: one (agent, model) pair per tier
-
 def _validate_tier(tier: str) -> None:
     if tier not in FLEXIBLE_TIERS:
         raise ValueError(
@@ -838,8 +836,7 @@ def _positive_int_setting(
 ) -> int:
     raw = _load_settings(workspace_path).get(key, default)
     if isinstance(raw, str):
-        # Settings written as strings (e.g. by hand-editing JSON) coerce
-        # like other int args; unparseable text falls back to the default.
+        # Accept integer settings saved as strings.
         raw = coerce_int_arg(raw, default=default, minimum=1)
     if not isinstance(raw, int) or isinstance(raw, bool) or raw < 1:
         return default

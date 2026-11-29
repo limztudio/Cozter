@@ -233,7 +233,7 @@ def _compact_json(payload: object) -> str:
 
 def _message_payload_bytes(message: dict[str, Any]) -> int:
     """Return the approximate UTF-8 JSON size retained for one chat message."""
-    # Match aiohttp escaping so non-ASCII can't evade.
+    # Match compact JSON bytes sent over HTTP.
     return len(_compact_json(message).encode("utf-8"))
 
 
@@ -251,8 +251,7 @@ def _is_blocked_tool_result(result: str) -> bool:
         return True
     if result.startswith("Tool ") and " failed: path escapes workspace:" in result:
         return True
-    # apply_patch can report several files. Treat only an entirely refused
-    # patch as stalled; one successfully applied file is useful progress.
+    # Only treat apply_patch as blocked if every file failed.
     lines = result.splitlines()
     return bool(lines) and all(
         ": skipped (path escapes workspace:" in line and line.endswith(")")
@@ -577,8 +576,6 @@ class OpenAIChatBackend(Backend):
     def _max_retries(self) -> int:
         return 2
 
-    # No real request; that would bill.
-
     def _api_key(self) -> str:
         """Configured Bearer key, or ``""`` when unset. Providers override."""
         return ""
@@ -778,7 +775,6 @@ class OpenAIChatBackend(Backend):
 
         async def save_pending_results() -> None:
             if execution is not None:
-            # Hold history copy; write it before next tool.
                 await execution.save(http_pending_results=dict(pending_results))
 
         def append_message(message: dict[str, Any]) -> bool:
@@ -996,7 +992,7 @@ class OpenAIChatBackend(Backend):
                         return
                     tool_rounds += 1
 
-                    # Refuse before running if retaining it breaks the run bound.
+                    # Stop before running tools if history hits the cap.
                     if not append_message(assistant_msg):
                         emit_message_limit_error()
                         return
@@ -1020,7 +1016,6 @@ class OpenAIChatBackend(Backend):
                         )
 
                     async def run_tool_call(run_index: int, *, checkpoint: bool = True) -> None:
-                        # execute_tool owns permissions, status and truncation.
                         tool_name = batch_names[run_index]
                         result = await tools.execute_tool(
                             tool_name, batch_args[run_index], workspace_path, effective_approval,
@@ -1148,7 +1143,6 @@ class OpenAIChatBackend(Backend):
                     break
                 if segment >= max_segments:
                     stopped_on_budget = True
-                    # Ceiling hit: fall through to a no-tools answer.
                     logger.warning(
                         "%s hit the %d-segment cap (%d tool turns each);"
                         " forcing a final answer",
@@ -1173,7 +1167,6 @@ class OpenAIChatBackend(Backend):
                     return
                 await save_transcript()
 
-            # Fall out of the loop: force one final no-tools response.
             final_request_message = {
                 "role": "user",
                 "content": (
@@ -1576,7 +1569,6 @@ async def _post_completion_stream(
                 except json.JSONDecodeError:
                     logger.debug("Non-JSON SSE line: %r", data)
                     continue
-                # Ignore malformed events; still surface explicit errors.
                 if not isinstance(event_data, dict):
                     continue
                 if event_data.get("error") is not None:
@@ -1860,7 +1852,6 @@ def _merge_tool_call(
         return 0
 
     function_delta = delta.get("function")
-    # A non-object function field is an invalid delta.
     if function_delta is not None and not isinstance(function_delta, dict):
         return 0
 

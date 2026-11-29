@@ -87,7 +87,6 @@ class ApplyPatchLimitsTests(unittest.TestCase):
 
             self.assertIn("applied", out)
             with open(path, encoding="utf-8") as file_handle:
-                # The hunk adds a terminated line even though the old file is empty.
                 self.assertEqual(file_handle.read(), "one\n")
 
     def test_incomplete_dev_null_header_is_rejected(self) -> None:

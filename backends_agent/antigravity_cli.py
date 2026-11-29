@@ -175,7 +175,7 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
 
     def effort_levels_for_model(self, model: str | None) -> tuple[str, ...]:
         selected = _model_family((model or self.default_model).strip())
-        # Effort confirmation must not probe a native process on the event loop.
+        # Use cached models only to avoid blocking the loop.
         models = fresh_model_catalog(self._cached_models, self._catalog_expires_at)
         return tuple(level for level in _EFFORTS if f"{selected}-{level}" in (models if models is not None else _MODELS))
 
@@ -187,7 +187,7 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
         *, model_flag: str = "--model", effort_flag: str | None = "--effort",
         effort_template: str = "{effort}",
     ) -> None:
-        # Effort is part of the model slug; a conflicting flag is rejected.
+        # Effort goes into the model name; a separate flag fails.
         level = effort_band(effort, self.effort_levels_for_model(model))
         selected = model
         if level is not None:

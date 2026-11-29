@@ -46,7 +46,6 @@ class HttpAgentProcess:
         self.stdout: asyncio.StreamReader = asyncio.StreamReader()
         mark_http_event_stream(self.stdout)
         self.stderr: asyncio.StreamReader = asyncio.StreamReader()
-        # No stderr on HTTP: EOF readers.
         self.stderr.feed_eof()
         self.returncode: int | None = None
         self._task: asyncio.Task | None = None
@@ -56,11 +55,9 @@ class HttpAgentProcess:
         try:
             line = (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
         except UnicodeEncodeError:
-            # Lone JSON surrogates are accepted by the existing decoder. Keep
-            # their escaped spelling rather than replacing or losing text.
+            # Keep lone surrogates escaped instead of failing UTF-8.
             line = (json.dumps(event, ensure_ascii=True, separators=(",", ":")) + "\n").encode("utf-8")
         if len(line) > HTTP_EVENT_LINE_MAX_BYTES:
-            # Fail fast so no reader drops bytes in silence.
             raise RuntimeError("HTTP agent event exceeded the 32 MiB transport limit")
         self.stdout.feed_data(line)
 
@@ -86,13 +83,12 @@ class HttpAgentProcess:
                 self.emit({"type": "error", "message": str(exc)})
                 self.returncode = 1
             except Exception as exc:
-                # Keep traceback for the unexpected loop failure.
                 logger.exception("%s loop crashed", self._label)
                 self.emit({"type": "error", "message": str(exc)})
                 self.returncode = 1
 
         def _finalize(task: asyncio.Task[None]) -> None:
-            # A launch cancelled before _driver starts still needs EOF here.
+            # Send EOF even if cancelled before _driver runs.
             if task.cancelled():
                 if inspect.iscoroutine(coro):
                     coro.close()

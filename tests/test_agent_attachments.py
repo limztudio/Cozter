@@ -25,7 +25,6 @@ class AttachmentGuardTests(unittest.TestCase):
             evil = os.path.join(outside, "evil.txt")
             with open(evil, "w", encoding="utf-8") as file_handle:
                 file_handle.write("secret")
-            # Outside workspace -> must be refused.
             self.assertIsNone(agent.attachment_source_path(evil, ws))
             self.assertIsNone(agent.prepare_attachment_path(evil, ws))
 

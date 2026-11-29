@@ -96,7 +96,7 @@ async def _fetch_following_redirects(
 
 class WebFetchTool(AgentTool):
     name = "web_fetch"
-    # Preserve max_chars=30,000 plus the URL/title through shared dispatch.
+    # Room for max_chars=30,000 plus URL and title.
     max_result_chars = 32 * 1024
     description = "Fetch a public URL as text."
     parameters = object_parameters(
@@ -156,7 +156,6 @@ class WebFetchTool(AgentTool):
         except Exception as exc:
             return f"Fetch failed: {exc}"
 
-        # Format is pure CPU work on capped bytes.
         return await asyncio.to_thread(
             _format_fetch_result, final_url, content_type, body, fetch_capped, max_chars,
         )
@@ -173,8 +172,7 @@ def _format_fetch_result(
     title = html_to_text(first_title_contents(body)) if is_html else ""
     text = html_to_text(body) if is_html else body
     text = text.strip()
-    # Mark after stripping HTML: a capped raw script/style/comment can
-    # otherwise swallow the footer along with its hidden contents.
+    # Add the marker after HTML strip so hidden tags cannot drop it.
     text = with_fetch_cap_marker(text, fetch_capped)
     if len(text) > max_chars:
         text = truncate_with_marker(

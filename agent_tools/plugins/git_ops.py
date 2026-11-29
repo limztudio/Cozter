@@ -34,7 +34,6 @@ from ._git_common import (
     run_git as _run_git,
 )
 
-# Real-work cap; shared limits/validation live in ._git_common.
 _MAX_MESSAGE_CHARS = 2_000
 _ACTIONS = (
     "add",
@@ -311,7 +310,6 @@ class GitOpsTool(AgentTool):
         if action == "rebase":
             upstream, err = _clean_ref(args.get("branch"), what="branch")
             if err is not None:
-                # Accept "ref" as the upstream alias.
                 upstream, err = _clean_ref(args.get("ref"), what="ref")
             if err is not None:
                 return err

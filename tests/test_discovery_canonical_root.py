@@ -19,8 +19,7 @@ def _scan(workspace, root=None, approval="auto", pattern="**/*"):
 
 
 def _legacy_bounded_selection(workspace, root=None, pattern="**/*"):
-    # Full mode's matching, traversal, and lexical labels are unchanged. The
-    # previous bounded branch filtered these same rows with is_path_within.
+    # Full mode keeps the same walk and names without target checks.
     canonical_root = os.path.realpath(workspace)
     return [row for row in _scan(workspace, root, "full", pattern)
             if base.is_path_within(row[0], canonical_root)]
@@ -88,8 +87,7 @@ class DiscoveryCanonicalRootTests(unittest.TestCase):
                 self.assertNotIn("outside.py", {row[1] for row in expected})
                 self.assertNotIn("failed.py", {row[1] for row in expected})
                 self.assertNotIn("invalid.py", {row[1] for row in expected})
-                # Full mode bypasses canonical target checks, including all
-                # broken/escaping aliases, and retains their lexical labels.
+                # Full mode skips link target checks and keeps all links.
                 full = _scan(workspace, approval="full")
                 self.assertEqual({row[1] for row in full}, {path.name for path in workspace.iterdir()})
 
@@ -148,8 +146,6 @@ class DiscoveryCanonicalRootTests(unittest.TestCase):
                 self.assertEqual(_scan(selected, approval="confirm"), expected)
                 self.assertTrue(all("outside.py" not in row[1] for row in expected))
                 full = _scan(selected, approval="full")
-                # Python's junction traversal varies; retain exactly the full
-                # mode rows which the current walker exposes, without changing
-                # canonical target paths into the displayed lexical aliases.
+                # Keep the walker's junction rows without changing names to target paths.
                 for _path, display, relative in full:
                     self.assertEqual(display, relative)

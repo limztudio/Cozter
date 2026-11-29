@@ -89,7 +89,7 @@ class GlobTool(AgentTool):
         source_files: list[str] | None = None,
     ) -> list[str]:
         """Synchronously scan for matches; called in a worker thread."""
-        # Split off a literal prefix (anchors literal; never split magical ones).
+        # Split off the non-glob directory prefix before scanning.
         drive, tail = os.path.splitdrive(pattern)
         prefix, search_pattern = os.path.split(tail)
         while has_magic(prefix):

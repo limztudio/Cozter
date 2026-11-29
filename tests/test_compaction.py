@@ -259,7 +259,6 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
                 release.set()
                 await first
 
-                # Guard released after the first compaction.
                 await compaction.maybe_compact(
                     workspace_path, data["id"], "model", backend_name="backend",
                 )

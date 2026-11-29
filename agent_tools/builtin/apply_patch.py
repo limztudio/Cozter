@@ -152,8 +152,7 @@ class ApplyPatchTool(AgentTool):
             try:
                 results.append(_apply_file_patch(workspace_path, file_patch))
             except OSError as exc:
-                # Files are applied independently. Preserve earlier outcomes
-                # and report every target even when one cannot be read/written.
+                # Apply per file and keep reporting remaining targets on error.
                 label = file_patch.new_path or file_patch.old_path or "?"
                 results.append(f"{label}: failed ({exc})")
         return "\n".join(results)
@@ -513,7 +512,6 @@ def _locate(
     if old_total > line_total:
         return None
     hint = min(max(hunk.start - 1 + line_offset, 0), line_total - old_total)
-    # Exact match: hint first, then scan.
     if _matches_at(lines, old, hint):
         return hint
     exact = _find_first(lines, old)

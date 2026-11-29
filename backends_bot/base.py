@@ -210,12 +210,12 @@ _INJECT_ACK_TIMEOUT_SEC = 8.0
 _ATTACHMENT_TAIL_WAIT_SEC = 5.0
 _ATTACHMENT_UPLOAD_CONCURRENCY = 3
 _DETACHED_TASK_POLL_INTERVAL_SEC = 5.0
-# A stalled provider or chat must leave capacity for unrelated owners.
+# Cap parallel polls so one slow chat cannot stall others.
 _DURABLE_POLL_CONCURRENCY = 4
 _DETACHED_TERMINAL_STATES = frozenset({"done", "failed", "stopped"})
 _OUTER_REPEAT_STALL_LIMIT = 7
 _OUTER_CONTINUATION_LIMIT = 8
-# Bare resume signals must only wake held work, never become queued work.
+# Plain resume words wake paused work without queueing a turn.
 _RESUME_ONLY_TEXTS = frozenset({
     "resume", "resumed", "continue", "proceed", "unpause", "go on",
 })
@@ -799,7 +799,6 @@ class BotPlatform(ABC):
         self._task_locks: dict[str, asyncio.Lock] = {}
         self._message_queues: dict[str, asyncio.Queue] = {}
         self._inject_queues: dict[str, _InjectQueue] = {}
-        # Users awaiting an answer: queue drain paused.
         self._awaiting_answer: set[str] = set()
         # An unfinished job needing input blocks every later entry, including
         # scheduled work. Its checkpoint is also retained in the queue file.
@@ -836,7 +835,6 @@ class BotPlatform(ABC):
         # Non-sensitive per-turn progress for stuck-wait attribution
         # (backend/model, timestamps, tool/file kinds, redacted label, PIDs).
         self._turn_progress: dict[str, _TurnProgress] = {}
-        # Users already acknowledged by /cancel or /stop.
         self._cancel_acknowledged: set[str] = set()
         self._cancel_generations: dict[str, int] = {}
         self._dispatch_admission_locks: dict[str, asyncio.Lock] = {}
@@ -1160,7 +1158,6 @@ class BotPlatform(ABC):
         }
         parts: list[str] = []
         if tasks:
-            # Report uid + task state + non-sensitive turn attribution.
             names = [
                 self._describe_running_task(uid, task, now)
                 for uid, task in tasks.items()
@@ -1300,14 +1297,12 @@ class BotPlatform(ABC):
         label = kind
         if kind == "tool" and isinstance(content, str) and content.strip():
             first_line = content.strip().split("\n")[0].strip()
-            # Status-preview lines carry a "» " marker; drop it.
             if first_line.startswith("»"):
                 first_line = first_line[1:].strip()
             if first_line.startswith("$"):
                 label = "tool: shell"
             else:
                 token = first_line.split(":")[0].split(" ")[0].split("(")[0].strip()
-                # Keep only plausible bare tool/status names.
                 if token and len(token) <= 64 and token.replace(
                     "_", "").replace("-", "").isalnum():
                     label = f"tool: {token}"
@@ -1358,7 +1353,6 @@ class BotPlatform(ABC):
                 f" Available: /{' /'.join(sorted(self._COMMANDS))}"
             )
             return
-        # Any new command cancels a pending flow.
         ctx.had_pending = (
             self._pending_input.pop(ctx.user_id, None) is not None
         )
@@ -2052,7 +2046,7 @@ class BotPlatform(ABC):
         if ws is None:
             return
         current = workspace.get_flexible_backend_name(ws, tier)
-        # Exclude flexible: a tier loop recurses.
+        # Exclude flexible to avoid tier loops.
         options = workspace.DIRECT_BACKENDS
         await ctx.reply_text("\n".join([
             f"Flexible {tier} tier —"
@@ -4706,7 +4700,7 @@ class BotPlatform(ABC):
                 pass
         if ext in _TEXT_EXTENSIONS:
             try:
-                # Read the decision boundary off-loop: never decode megabytes to decline.
+                # Check size off-loop so huge files never block.
                 content = await asyncio.to_thread(
                     _read_inline_text_attachment, attachment.local_path,
                 )
@@ -4762,7 +4756,6 @@ class BotPlatform(ABC):
             if queued or lock.locked() or self._update_restart_pending:
                 await ctx.reply_text(f"Queued ({msg_queue.qsize()}/{self.max_queue_size}).")
             else:
-                # All accepted work executes through the same FIFO consumer.
                 draining = True
                 consumer = self._start_queue_drain(uid)
                 if consumer is not None:
@@ -4892,8 +4885,7 @@ class BotPlatform(ABC):
                 if full_request.startswith(prompt):
                     request += full_request[len(prompt):]
                 else:
-                    # Never silently accept completion with known omitted
-                    # user requirements when the full source is unavailable.
+                    # Refuse completion when dropped additions cannot be recovered.
                     result.continuation_reason = None
                     result.continue_instruction = ""
                     result.completion_verified = False
@@ -5016,7 +5008,7 @@ class BotPlatform(ABC):
                 )
                 return False
             if self._update_restart_pending or self._update_handoff_pending:
-                return False  # queue checkpoint survives the updater's restart
+                return False  # leave on disk for updater restart
             if not job.get("continued_status_sent"):
                 job["continued_status_sent"] = True
                 if queue_entry_id and not await self._save_job_checkpoint(uid, queue_entry_id, job):
@@ -5306,7 +5298,6 @@ class BotPlatform(ABC):
             if self._job_result_is_incomplete(result):
                 return result  # checkpoint first; never enter the final reply ledger
 
-            # Start durable provider jobs here (interactive turns only).
             if not is_scheduled:
                 try:
                     await self._launch_result_detached_tasks(
@@ -5326,7 +5317,7 @@ class BotPlatform(ABC):
                     agent.append_text_result(
                         result, "Could not start the requested background task.",
                     )
-            # Register Claude bg ids before the parent reply.
+            # Register background ids before sending the reply.
             try:
                 await self._register_result_detached_tasks(
                     uid,
@@ -5690,7 +5681,6 @@ class BotPlatform(ABC):
         # Retry the unaccepted answer before a new turn.
         if uid in self._pending_reply_delivery_users:
             return
-        # Defensive: create a missing lock on demand.
         lock = self._ensure_task_lock(uid)
 
         while not msg_queue.empty():
@@ -5737,7 +5727,6 @@ class BotPlatform(ABC):
                 continue
             text, msg_chat_id, entry_id, ephemeral = entry
 
-            # Drop de-authorized entries; completion is best-effort.
             if not self.authorized(uid, msg_chat_id):
                 logger.warning(
                     "Dropping queued entry for unauthorized user=%s chat=%s",
@@ -5753,7 +5742,6 @@ class BotPlatform(ABC):
                     lock.release()
                 continue
 
-            # Pass cache to this reader; admit once only.
             self._active_queue_entries[uid] = entry_id
             self._running_tasks[uid] = asyncio.current_task()
             try:
@@ -5766,9 +5754,7 @@ class BotPlatform(ABC):
                         uid, msg_chat_id, text, queue_entry_id=entry_id,
                     )
             except asyncio.CancelledError:
-                # Keep on disk for restart resume. A manual /pause freeze
-                # acknowledges the same way as /stop so no "Cancelled."
-                # notice fires, and the entry is re-queued in memory below.
+                # Leave on disk for restart; /pause skips "Cancelled." and re-queues.
                 if uid not in self._cancel_acknowledged:
                     await self._send_text_best_effort(
                         msg_chat_id, "Cancelled.",
@@ -5813,7 +5799,6 @@ class BotPlatform(ABC):
             return text
         return None
 
-    # Command registry (populated at class body end).
     _COMMANDS: ClassVar[dict[str, Handler]] = {}
 
 

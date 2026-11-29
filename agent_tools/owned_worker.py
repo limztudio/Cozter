@@ -29,7 +29,6 @@ async def run_owned_worker(
     caller = asyncio.current_task()
     if caller is not None and caller.cancelling():
         raise asyncio.CancelledError
-    # Executor outlives task cancel; keep its owned op.
     worker = asyncio.get_running_loop().run_in_executor(
         None, copy_context().run, partial(operation, *args, **kwargs),
     )
@@ -45,7 +44,6 @@ async def run_owned_worker(
         try:
             worker.result()
         except BaseException:
-            # The original cancellation remains the visible outcome, including
-            # when a late write error arrives after timeout or repeated /stop.
+            # Ignore late worker errors so cancel still wins.
             pass
         raise

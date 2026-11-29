@@ -219,7 +219,6 @@ class TelegramBot(BotPlatform):
 
     @property
     def platform_id(self) -> str:
-        # Each Telegram bot has its own stable numeric platform identity.
         if self.app is None:
             raise RuntimeError("platform_id is only valid after start()")
         return str(self.app.bot.id)
@@ -545,7 +544,6 @@ class TelegramBot(BotPlatform):
 
         telegram_file = await media.get_file()
         try:
-            # getFile may supply size; reject first.
             self._check_upload_size(getattr(telegram_file, "file_size", None))
         except UploadTooLargeError:
             await reply_too_large()

@@ -71,7 +71,7 @@ def payload_bytes(payload: dict[str, Any]) -> int:
 
 
 def context_budget(window: int) -> int:
-    # Bytes are a conservative token bound; leave room for framing and output.
+    # Reserve space for framing and reply.
     return max(1, window * 4 // 5 - min(16_384, max(256, window // 16)))
 
 

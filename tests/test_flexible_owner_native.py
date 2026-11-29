@@ -246,7 +246,7 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(partial.continuation_reason, "judge_limit")
         owner = self.attempts[-1]
 
-        # Simulate a legacy pre-fix polluted owner_request saved in state.json to verify self-healing.
+        # Seed old polluted owner_request to test cleanup.
         folded_original = original + "\n\n[Added while working]:\nADDED-NOTE"
         polluted_owner_request = (
             original
@@ -266,7 +266,6 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
             + "[Saved progress checkpoint]:\n"
             + secret_checkpoint
         )
-        # Active resumed thread must get compact instructions without re-injecting original request or checkpoint JSON.
         self.missing_provider = None
         with mock.patch.object(agent, "_judge_draft", return_value=(flexible.JudgeVerdict(False, verified=True), False)):
             result = await self.run_job(sid, job=job, request=resumed_outer_prompt, original=folded_original)
@@ -279,7 +278,6 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("FULL-ORIGINAL-OUTER-REQUEST", resumed["prompt"])
         self.assertEqual(self.record.get("owner_request"), original + "\n\n[Added while you were thinking]:\nADDED-NOTE")
 
-        # Missing/lost native provider session must bootstrap with full checkpoint evidence.
         self.plan = owner_plan(tier="high", specialists=[])
         job_missing = "outer-resume-bootstrap-checkpoint"
         with (mock.patch.object(flexible, "JUDGE_MAX_CONTINUES", 1),

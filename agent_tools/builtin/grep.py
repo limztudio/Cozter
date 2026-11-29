@@ -286,7 +286,6 @@ async def _scan_in_subprocess_async(
             if ready:
                 return _read_scan_payload(receive_conn)
             if not proc.is_alive():
-                # Silent child exit is a scan failure.
                 raise RuntimeError("grep worker exited without a result")
     finally:
         interrupted: asyncio.CancelledError | None = None

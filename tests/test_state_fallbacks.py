@@ -64,7 +64,6 @@ class WorkspaceStateFallbackTests(unittest.TestCase):
                 encoding="utf-8",
             ) as file_handle:
                 json.dump({
-                    # "flexible" is never a summary agent.
                     "backend": "missing",
                     "summary_backend": "flexible",
                     "permission": "bad",
@@ -80,7 +79,6 @@ class WorkspaceStateFallbackTests(unittest.TestCase):
                 workspace.get_run_config(tmp)
             )
             self.assertEqual(backend, "flexible")
-            # Flexible carries a model per tier.
             self.assertEqual(model, "")
             self.assertEqual(summary_model, "gpt-6-luna")
             self.assertEqual(permission, "auto")
@@ -589,7 +587,6 @@ class WorkspaceStateFallbackTests(unittest.TestCase):
             workspace.set_backend_name(tmp, "codex")
 
             def _fake_extras(name: str) -> list[str]:
-                # "base-model" comes from the backend; the private id is new.
                 if name == "codex":
                     return ["private-codex-model", "base-model"]
                 return []
@@ -781,7 +778,6 @@ class RuntimeHardeningConfigTests(unittest.TestCase):
         with temporary_config({"dump_traceback_interval": 0}):
             self.assertEqual(config.get_dump_traceback_interval(), 0)
 
-        # Negative falls back to default (0), never returned as-is.
         with temporary_config({"dump_traceback_interval": -5}):
             self.assertEqual(config.get_dump_traceback_interval(), 0)
 
@@ -796,7 +792,7 @@ class RuntimeHardeningConfigTests(unittest.TestCase):
 
 class ScheduleParserTests(unittest.TestCase):
     def setUp(self) -> None:
-        # Scheduler ticks save the bot queue; keep it out of the real config.
+        # Keep scheduler tick writes out of real user config.
         config_dir = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", config_dir))
 
@@ -1706,7 +1702,6 @@ class MessageDrainedAfterTurnTests(unittest.TestCase):
             bot._dispatch_ai(bot.make_context("u1", "chat", text="first"), "first"),
         )
         await asyncio.wait_for(bot.entered.wait(), timeout=2)
-        # Queue the second message while the first turn is still active.
         await bot._dispatch_ai(bot.make_context("u1", "chat", text="second"), "second")
         self.assertEqual(bot.ran, ["first"])
         bot.gate.set()
@@ -1755,7 +1750,6 @@ class RuntimeInputValidationTests(unittest.TestCase):
         self.assertIsNone(
             BotPlatform._pop_next_queue_entry(msg_queue, ephemeral_only=True),
         )
-        # Both junk-flag entries stay queued; nothing matched.
         self.assertEqual(msg_queue.qsize(), 2)
 
     def test_router_session_block_rejects_junk_id(self) -> None:

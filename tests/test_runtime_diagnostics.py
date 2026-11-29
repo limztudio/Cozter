@@ -306,7 +306,7 @@ class DumpRuntimeDiagnosticsTests(unittest.TestCase):
         class _MissingPlatformIdBot:
             pass
 
-        # platform_id raises; fall back to the class name.
+        # fall back to class name when platform_id fails
         self.assertEqual(
             self._main._bot_label(_MissingPlatformIdBot()), _MissingPlatformIdBot().__class__.__name__,
         )
@@ -478,7 +478,6 @@ class UpdateLoopTests(unittest.IsolatedAsyncioTestCase):
             await main.update_loop([bot], interval=1)
 
         check_mock.assert_called_once_with()
-        # No update: intake must not pause.
         self.assertEqual(bot.restart_calls, 0)
 
 

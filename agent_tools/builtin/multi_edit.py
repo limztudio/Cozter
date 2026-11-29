@@ -55,7 +55,7 @@ class MultiEditTool(AgentTool):
         if not os.path.isfile(target):
             return f"File not found: {raw_path}"
 
-        # Validate all first: no partial apply.
+        # Check all edits first so none partially apply.
         for edit_index, edit in enumerate(edits):
             if not isinstance(edit, dict):
                 return f"Edit {edit_index}: must be an object"
@@ -74,7 +74,7 @@ class MultiEditTool(AgentTool):
         for edit_index, edit in enumerate(edits):
             old = edit["old_string"]
             new = edit["new_string"]
-            # Same fail-safe as edit_file: only JSON true broadens.
+            # Only explicit JSON true enables replace_all.
             replace_all = edit.get("replace_all") is True
             content, count, replacements = apply_string_replacement(
                 content, old, new, replace_all=replace_all,

@@ -58,9 +58,7 @@ class SignalInlineLatencyTests(unittest.TestCase):
         self.assertEqual(chunks, [(" first _second _third closing suffix", ["1:28:ITALIC"])])
 
     def test_many_unmatched_openers_finish_in_a_killable_process(self):
-        # A future quadratic regression must not wedge the test runner itself.
-        # Ten seconds includes startup/imports and is deliberately generous;
-        # this checks bounded work, not a brittle subsecond timing threshold.
+        # Ten seconds catches regressions without breaking slow hosts.
         script = """
 from Cozter.backends_bot.signal import _signal_rich_text_chunks
 for marker in ('_', '*'):

@@ -111,7 +111,6 @@ def _parse_output(
         titling.clean_title(title_block) if title_block else None
     )
     if summary is None:
-        # Fallback: treat full text as summary.
         fallback = text
         for tag in ("LONG_TERM", "TITLE"):
             fallback = strip_marker_block(fallback, tag)
@@ -140,7 +139,6 @@ def _previous_summary_with_omission(summary: str) -> tuple[str, str]:
         return summary, ""
     marker = _PREVIOUS_SUMMARY_TRUNCATION_MARKER
     if budget <= len(marker):
-        # Too tight for the marker: keep a cut indicator.
         if budget <= 1:
             return "…"[:budget], summary
         return summary[:budget - 1] + "…", summary[budget - 1:]
@@ -494,7 +492,7 @@ def _apply_compaction(
     oversized_first: tuple[str, int] | None, keep_recent: int,
 ) -> int | None:
     """Recheck and persist a snapshot while its caller retains the writer lock."""
-    # Never let a stale title overwrite a rename.
+    # Skip if another rename happened first.
     latest = session.load_session(workspace_path, session_id)
     if latest is None:
         return None
@@ -573,7 +571,6 @@ def _take_oldest_message_lines(messages: list[dict], budget: int) -> list[str]:
                 if budget == 1:
                     lines.append("…")
                 elif budget <= len(marker):
-                    # Too tight for the full marker: keep a cut indicator.
                     lines.append(line[:budget - 1] + "…")
                 else:
                     lines.append(line[:budget - len(marker)] + marker)
@@ -618,7 +615,7 @@ async def compact_session(
     if not messages:
         return ("", None, None, 0)
 
-    # Large prompts cause truncated/empty summary output; stay in budget.
+    # Keep the prompt inside budget so the summary is not cut off.
     parts = _compaction_prompt_parts(existing_summary, existing_long_term)
 
     # Oldest contiguous prefix only, uncapped; caller removes exactly this.

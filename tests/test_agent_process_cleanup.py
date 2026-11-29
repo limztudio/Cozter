@@ -144,7 +144,6 @@ class AgentProcessCleanupTests(unittest.TestCase):
 
             self.assertTrue(restarting)
             self.assertEqual(injected, ["also check the tests"])
-            # A restart owns the same queue.
             self.assertEqual(pending_queue.put_if_active("one more"), "accepted")
 
             terminal_queue = _InjectQueue(maxsize=1)
@@ -278,7 +277,7 @@ class AgentProcessCleanupTests(unittest.TestCase):
                     completed = True
                     return result, restarting, child_pid
                 finally:
-                    # Normally already dead; keep leak-safe on failure.
+                    # Clean up child PID if the test fails early.
                     if not completed and os.path.exists(pid_path):
                         with open(pid_path, encoding="utf-8") as file_handle:
                             child_pid = int(file_handle.read())

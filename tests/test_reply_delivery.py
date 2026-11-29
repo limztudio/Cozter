@@ -102,7 +102,6 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(records), 1)
                 self.assertEqual(records[0]["messages"], ["final response"])
                 run_agent.assert_awaited_once()
-                # A later prompt must not overtake the answer.
                 self.assertEqual(queue.qsize(), 1)
 
                 retry_bot = ReplyDeliveryBot(tmp, fail_final=False)
@@ -365,7 +364,6 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
                         delivery, timeout=5,
                     ))
                 self.assertEqual(bot.sent, [])
-                # The staged text survives for post-restart retry.
                 self.assertEqual(
                     len(await bot._list_reply_delivery_records()), 1,
                 )
@@ -508,7 +506,6 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
         diagnostics = bot.stuck_turn_diagnostics()
         for sensitive in ("hunter2", "s3cr3t", "--token", "/etc/passwd", "run "):
             self.assertNotIn(sensitive, diagnostics)
-        # Only the redacted tool name survives.
         self.assertIn("tool: bash", diagnostics)
         bot._record_turn_event_progress(
             "u1",

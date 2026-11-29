@@ -56,7 +56,7 @@ def create_platforms(config: dict) -> list[BotPlatform]:
     bots: list[BotPlatform] = []
 
     if telegram_bot_tokens:
-        # Deferred: avoid requiring the other platform's dependency.
+        # Import lazily so optional platform deps stay optional.
         from .telegram import TelegramBot
         raw_ids = config.get("user_ids") or []
         if isinstance(raw_ids, (str, int)) and not isinstance(raw_ids, bool):

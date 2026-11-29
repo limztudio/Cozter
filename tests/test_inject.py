@@ -74,7 +74,6 @@ class InjectCommandTests(unittest.IsolatedAsyncioTestCase):
                     args="late requirement", attachment=None, platform=bot,
                 ))
 
-                # A late inject queues as a follow-up turn.
                 self.assertNotIn("The task has already finished.", bot.sent)
                 self.assertNotIn("Injected.", bot.sent)
                 self.assertTrue(
@@ -82,7 +81,7 @@ class InjectCommandTests(unittest.IsolatedAsyncioTestCase):
                     bot.sent,
                 )
 
-                # The drain may have consumed the entry; verify via reply + ledger.
+                # Drain may already have moved the entry; check ledger or sent log.
                 queued_entry = None
                 try:
                     queued_entry = bot._message_queues["u1"].get_nowait()
@@ -109,7 +108,7 @@ class InjectCommandTests(unittest.IsolatedAsyncioTestCase):
                 bot.release_final_reply.set()
                 await asyncio.wait_for(turn, timeout=1)
 
-            # Direct unit call skips cleanup; pop the closed queue.
+            # Clean up closed queue skipped by direct _run_turn.
             bot._inject_queues.pop("u1", None)
 
 

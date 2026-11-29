@@ -52,7 +52,7 @@ _MODEL_CONTEXT_WINDOWS = {
 _MAX_REASONING_MODELS = frozenset(
     spec.name for spec in _FALLBACK_MODEL_SPECS if spec.supports_max
 )
-# Non-chat endpoints (image/voice/SAM): unknown IDs stay selectable.
+# Skip known non-chat models; keep unknown IDs selectable.
 _NON_CHAT_COMPLETION_MODEL_PREFIXES = (
     "muse-image",
     "muse-voice",
@@ -79,18 +79,16 @@ def _capability_model_id(model: str | None) -> str:
 
 class MetaModelApiBackend(CachedOpenAIChatBackend):
     name = "meta"
-    executable = "meta"  # HTTP backend; never spawns a subprocess
+    executable = "meta"
 
     default_model = "muse-spark-1.3"
     default_summary_model = "muse-spark-1.2"
-    # Tier variants sit beside canonical IDs.
     tier_models = {
         "low": "muse-spark-1.2",
         "mid": "muse-spark-1.3",
         "high": "muse-spark-1.3",
     }
-    # Max is supported by Wonder and Standard-tier Spark 1.3.
-    # Muse Spark always reasons, so its vocabulary never includes "none".
+    # Always reasons (no "none"); Wonder and Spark 1.3 also support "max".
     effort_levels = ("minimal", "low", "medium", "high", "xhigh", "max")
 
     def effort_levels_for_model(self, model: str | None) -> tuple[str, ...]:
@@ -132,7 +130,6 @@ class MetaModelApiBackend(CachedOpenAIChatBackend):
         return cfg.get_meta_base_url()
 
     def _auto_continue_after_tool_limit(self) -> bool:
-        # Muse Spark handles long runs; continue in a fresh segment.
         return True
 
     def _max_retries(self) -> int:

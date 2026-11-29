@@ -553,7 +553,6 @@ async def _download_private(
     max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES,
 ) -> None:
     """Download a bounded ``url_private`` file using the bot token."""
-    # Slack private URLs need Authorization: Bearer.
     headers = {"Authorization": f"Bearer {bot_token}"}
     await download_http_file(
         url, local_path, max_upload_bytes, headers=headers,

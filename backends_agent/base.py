@@ -331,8 +331,7 @@ def _attachment_saved_relpaths(prompt: str) -> Iterator[str]:
                 continue
             path_start = keyword.end()
             if path_start > last_nonspace:
-                # A whitespace-only capture is possible unless the suffix
-                # is empty or consists solely of excluded LF characters.
+                # Require a non-LF char when only whitespace follows.
                 if not any(prompt[index] != "\n" for index in range(path_start, end)):
                     continue
                 path_start = end
@@ -780,7 +779,6 @@ def truncate_status_text(text: object, *, limit: int = 200) -> str:
     if len(value) <= limit:
         return value
     if limit <= len(_TRUNCATED_PREVIEW_SUFFIX):
-        # Too tight for the marker: keep a cut indicator.
         if limit <= 1:
             return "…"[:limit]
         return value[:limit - 1] + "…"

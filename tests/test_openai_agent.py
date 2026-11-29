@@ -1072,7 +1072,6 @@ class OpenAIParallelToolTests(unittest.TestCase):
 
         _run_tool_fixture(stream, execute_tool)
 
-        # Repeat limit 3: the 4th identical call is skipped.
         self.assertEqual(ran, 3)
         tool_messages = [
             msg for msg in payloads[1]["messages"] if msg.get("role") == "tool"

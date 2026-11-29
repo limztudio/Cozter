@@ -197,14 +197,13 @@ class UpdaterAutoPullGuardTests(unittest.TestCase):
         self.assertFalse(self._pulled(calls))
 
     def test_git_os_error_is_treated_as_an_unavailable_updater(self) -> None:
-        # Git-unavailable errors must not crash the loop.
         with mock.patch.object(updater, "_git", side_effect=PermissionError):
             self.assertEqual(updater.get_current_version(), "(unknown)")
             self.assertFalse(updater.check_for_update())
             self.assertFalse(updater.fetch_and_pull())
 
     def test_failed_version_probe_does_not_publish_git_partial_stdout(self) -> None:
-        # An unborn checkout prints "HEAD" to stdout before rev-parse fails.
+        # Unborn repos print "HEAD" even when rev-parse fails.
         failed = subprocess.CompletedProcess(
             [], 128, stdout="HEAD\n", stderr="fatal: ambiguous argument 'HEAD'",
         )

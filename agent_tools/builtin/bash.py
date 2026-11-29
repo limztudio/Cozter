@@ -20,8 +20,6 @@ from ...utils import (
     wait_for_process_exit,
 )
 
-# Commands run until completion or cancellation.
-
 _BASH_MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 # Only after shell exit, not for live work.
 _BASH_POST_EXIT_DRAIN_TIMEOUT = 1.0
@@ -66,7 +64,7 @@ class BashTool(AgentTool):
         except FileNotFoundError:
             return "Error: shell not found"
 
-        if proc.stdout is None:  # PIPE was requested, so this is defensive
+        if proc.stdout is None:
             await _kill_command_tree(proc)
             return "Error: could not capture command output"
 

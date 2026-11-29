@@ -44,11 +44,11 @@ _BACKENDS: dict[str, Backend] = {
     FLEXIBLE_BACKEND: FlexibleBackend(),
 }
 
-# Turn-capable only: summary agents and tiers come from here.
+# Direct backends only; flexible routes through them.
 DIRECT_BACKENDS = list(_DIRECT.keys())
 SUMMARY_BACKENDS = [name for name, backend in _DIRECT.items() if backend.supports_internal_calls]
 
-# Meta-agent first: the /agent picker gives it the dedicated ``0`` slot.
+# Keep flexible first so /agent gives it slot 0.
 AVAILABLE_BACKENDS = [FLEXIBLE_BACKEND, *_DIRECT]
 
 DEFAULT_BACKEND = FLEXIBLE_BACKEND

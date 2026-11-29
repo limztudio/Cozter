@@ -114,9 +114,7 @@ class PauseCommandTests(unittest.IsolatedAsyncioTestCase):
                 ):
                     await self.bot.dispatch_command(self._ctx(command="pause"))
                 self.assertIn(self.uid, self.bot._manually_paused)
-                # Acknowledged freeze: no "Cancelled." notice for the live turn.
                 self.assertNotIn("Cancelled.", self.bot.replies)
-                # The frozen entry stays durable and re-queued for resume.
                 data = self.bot._read_queue_file()
                 entries = self.bot._queue_entries(data.get(self.uid))
                 self.assertTrue(any(
@@ -127,7 +125,6 @@ class PauseCommandTests(unittest.IsolatedAsyncioTestCase):
                     and item[2] == entry_id for item in msg_queue._queue
                 ))
                 await asyncio.wait_for(drain, timeout=5)
-            # Resume input restarts the retained work.
             self.assertFalse(lock.locked())
             self.assertTrue(self.bot._resume_manual_pause(self.uid))
         finally:

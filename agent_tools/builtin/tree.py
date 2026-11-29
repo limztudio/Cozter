@@ -92,7 +92,6 @@ class TreeTool(AgentTool):
                             continue
                         yield is_dir, entry.name, entry.path
 
-            # Cap entries; keep one extra for the marker.
             selected = heapq.nsmallest(
                 remaining + 1,
                 entries(),
@@ -107,7 +106,7 @@ class TreeTool(AgentTool):
             lines.append(f"{indent}{name}{'/' if is_dir else ''}")
             if is_dir and level + 1 < max_depth:
                 if workspace_root is not None:
-                    # Show local entries; check recursion targets.
+                    # Check symlinks before recursing outside the workspace.
                     try:
                         if os.path.commonpath((os.path.realpath(entry_path), workspace_root)) != workspace_root:
                             continue

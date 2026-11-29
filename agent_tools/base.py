@@ -269,7 +269,6 @@ def coerce_int_arg(
 ) -> int:
     """Return an int argument clamped to the provided bounds."""
     try:
-        # Wrong-typed args fall back to the default.
         if isinstance(value, bool):
             raise TypeError("bool is not an int arg")
         if isinstance(value, float) and not value.is_integer():
@@ -614,7 +613,6 @@ def iter_workspace_files(
             root_rel = os.path.relpath(fpath, abs_root).replace(os.sep, "/")
             if not _match_glob_parts(pattern_parts, _glob_segments(root_rel)):
                 continue
-            # Check each link against the scan root.
             if not full_access:
                 try:
                     if os.path.normcase(
@@ -1150,9 +1148,8 @@ def _move_regular_file_no_clobber(source_path: str, target_path: str) -> bool:
         # Windows rename handles read-only files; hard-link publish cannot.
         return _rename_path_no_clobber(source_path, target_path)
     try:
-        # Atomic create refuses a raced-in destination.
+        # Fails if another file raced into place.
         os.link(source_path, target_path, follow_symlinks=False)
-        # Same inode as source at publish.
         target_stat = source_stat
     except FileExistsError:
         return False
@@ -1543,7 +1540,6 @@ async def open_public_http_session() -> AsyncIterator[_http_types.ClientSession]
         ) as session:
             yield session
     finally:
-        # Close only a resolver we created.
         await resolver.close()
 
 

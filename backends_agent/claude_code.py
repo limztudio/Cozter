@@ -118,13 +118,12 @@ def _is_background_bash(command: str) -> bool:
         end = command.find("\n", start)
         if end < 0:
             end = len(command)
-        # Count the past LF: it splits launchers here.
+        # Start 1 char early so regex sees the leading newline.
         launcher = _BACKGROUND_BASH_PREFIX_RE.search(command, max(0, start - 1), end)
         if launcher is not None and _BACKGROUND_BASH_FLAG_RE.search(command, launcher.end(), end):
             return True
         if end == len(command):
             return False
-        # One miss on this line rules out later ones too.
         start = end + 1
 
 
@@ -140,7 +139,7 @@ def _background_guard_settings() -> str:
                 "matcher": "Bash",
                 "hooks": [{
                     "type": "command",
-                    # Exec form: verbatim interpreter + path.
+                    # Direct exec form (no shell).
                     "command": sys.executable,
                     "args": [guard_path],
                     "timeout": _BACKGROUND_GUARD_TIMEOUT_SEC,
@@ -183,7 +182,6 @@ def _truncate_utf8_text(
     if marker_bytes and len(marker_bytes) <= limit:
         prefix_limit -= len(marker_bytes)
     elif marker_bytes:
-        # Too tight for the full marker: keep a visible cut indicator.
         ellipsis = "…".encode("utf-8", errors="replace")
         if limit < len(ellipsis):
             text = ellipsis[:limit].decode("utf-8", errors="ignore")
@@ -191,7 +189,7 @@ def _truncate_utf8_text(
         prefix_limit = limit - len(ellipsis)
         text = encoded[:prefix_limit].decode("utf-8", errors="ignore") + "…"
         return text, True, len(text.encode("utf-8", errors="replace"))
-    # Lone surrogates possible: decode a complete UTF-8 prefix only.
+    # Ignore incomplete UTF-8 bytes at the cut.
     text = (
         encoded[:prefix_limit].decode("utf-8", errors="ignore")
         + (marker if prefix_limit != limit else "")
@@ -352,7 +350,7 @@ def _local_background_output(
     pattern = os.path.join(_claude_home(), "projects", "*", f"{session_id}.jsonl")
     candidates.extend(glob.glob(pattern))
 
-    # ``glob`` skips intermediate symlinks; normalize every candidate.
+    # Expand symlinks and check each path under projects.
     paths: list[str] = []
     for candidate in candidates:
         real_path = os.path.realpath(candidate)
@@ -510,7 +508,6 @@ async def _run_claude_command(
 
 async def _stop_claude_command_launcher(proc: asyncio.subprocess.Process) -> None:
     """Reap a cancelled/timed-out control launcher, preserving its workers."""
-        # Don't kill the group: workers aren't ours.
     if proc.returncode is None:
         try:
             proc.kill()
@@ -592,7 +589,6 @@ class ClaudeCodeBackend(Backend):
             return ()
         if selected in _FOUR_LEVEL_EFFORT_MODELS:
             return _FOUR_LEVEL_EFFORTS
-        # Unknown IDs keep the current full scale.
         return self.effort_levels
 
     def context_window_tokens(self, model: str | None) -> int | None:
@@ -608,7 +604,7 @@ class ClaudeCodeBackend(Backend):
             return _LONG_CONTEXT_WINDOW_TOKENS
         return None
 
-    # File-editing tools surface as kind="file" ChatEvents.
+    # Reported as kind="file" events.
     _FILE_TOOLS = frozenset({
         "Write", "Edit", "MultiEdit", "NotebookEdit",
     })
@@ -645,7 +641,6 @@ class ClaudeCodeBackend(Backend):
                               native_tools_started=False, native_resume_unavailable=False)
         self.append_launch_options(cmd, model, effort, approval)
 
-        # Native vision: marker + prompt hint deliver.
         if self.supports_vision and not compaction:
             vision_hint_paths = attachment_image_paths(prompt, workspace_path)
             if vision_hint_paths:
@@ -754,7 +749,7 @@ class ClaudeCodeBackend(Backend):
                 state=state,
                 waiting_for=waiting_for if isinstance(waiting_for, str) else "",
             )
-        # Claude's daemon can retire a worker before the next poll.
+        # Fall back to local files if the daemon retired the task.
         return await asyncio.to_thread(
             _local_background_status, workspace_path, task_id,
         )
@@ -782,7 +777,7 @@ class ClaudeCodeBackend(Backend):
         if local:
             return local
 
-        # Recover output not yet available in this trusted current job's files.
+        # Fall back to claude logs when local output is empty.
         cmd = [*executable_command(self.executable), "logs", task_id]
         returncode, stdout, stderr = await _run_claude_command(
             cmd, cwd=workspace_path,
@@ -845,7 +840,6 @@ class ClaudeCodeBackend(Backend):
             self._handle_user_tool_results(event, result)
             return
 
-        # System/init events carry no new info for the status display; skip.
         if event_type == "system":
             return
 
@@ -912,7 +906,6 @@ class ClaudeCodeBackend(Backend):
         if not isinstance(tool_input, dict):
             tool_input = {}
 
-        # File tools surface as kind="file" for the Thinking status UX.
         if tool in ClaudeCodeBackend._FILE_TOOLS:
             path = tool_input.get("file_path") or tool_input.get("notebook_path") or "?"
             if not isinstance(path, str) or not path:
@@ -924,7 +917,6 @@ class ClaudeCodeBackend(Backend):
             ))
             return
 
-        # Bash reports its command; other tools report their name.
         if tool == "Bash":
             cmd = tool_input.get("command") or "?"
             tool_use_id = block.get("id")

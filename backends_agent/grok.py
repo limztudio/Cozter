@@ -273,7 +273,7 @@ class GrokBackend(CachedModelCatalog, Backend):
                     prompt_json = grok_prompt_json(prompt, image_paths)
             if prompt_json is not None:
                 return _write_prompt_file(prompt_json, suffix=".json")
-            # Prompt arg last; file avoids argv caps.
+            # Put prompt in a file to avoid argv size limits.
             return _write_prompt_file(prompt)
 
         prompt_path = await asyncio.to_thread(prepare_prompt_file)
@@ -345,11 +345,9 @@ class GrokBackend(CachedModelCatalog, Backend):
 
         if event_type == "error":
             record_missing_native_session(self._error_message(event))
-            # Record, but never erase a streamed reply.
             record_backend_error(result, self._error_message(event))
             return
 
-        # Transcript-only events: skip the status display.
         if event_type not in {
             "system",
             "user",

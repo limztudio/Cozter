@@ -94,7 +94,7 @@ def _current_task_or_none() -> asyncio.Task | None:
     try:
         return asyncio.current_task()
     except RuntimeError:
-        # Budgets can be constructed before a synchronous caller starts a loop.
+        # Loop may not exist yet when a sync caller builds a budget.
         return None
 
 
@@ -1148,7 +1148,6 @@ def _truncate_context_text(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     if limit <= len(_CONTEXT_TRUNCATION_MARKER):
-        # Too tight for the marker: keep a cut indicator.
         if limit <= 1:
             return "…"[:limit]
         return text[:limit - 1] + "…"
@@ -1196,7 +1195,6 @@ def _bounded_context_list_block(
             "… [older items omitted — never treat this preview as full"
             " coverage; say PARTIAL + remainder when coverage is unclear]"
         )
-        # Drop oldest first (lengths tracked for O(n)).
         line_lengths = [len(line) for line in lines]
         total = sum(line_lengths) + max(0, len(lines) - 1)
         start = 0
@@ -1256,7 +1254,6 @@ def _request_keywords(text: str, limit: int = 64) -> set[str]:
 def _relevance_last(items: list, keywords: set[str]) -> list:
     if not keywords:
         return items
-    # First-char probe: skip items without a keyword initial.
     keyword_initials = {keyword[0] for keyword in keywords if keyword}
     keyword_initials |= {char.swapcase() for char in keyword_initials}
     scored = []
@@ -2159,7 +2156,6 @@ async def _drive_backend_process(
     except FileNotFoundError as exc:
         raise BackendUnavailableError(backend) from exc
     except (OSError, RuntimeError) as exc:
-        # Surface launch failures instead of stranding queued work.
         result = AgentResult()
         set_error_result(result, f"{backend.name} could not start: {exc}")
         if _take_pending_injections(inject_queue, injected):
@@ -2185,7 +2181,6 @@ async def _drive_backend_process(
     def _log_non_json_line(line: str) -> None:
         logger.debug("Non-JSON line: %s", line)
 
-    # Watch inject_queue: kill the subprocess on arrival.
     async def _watch_inject(
         active_proc: asyncio.subprocess.Process = proc,
     ) -> None:
@@ -2195,8 +2190,7 @@ async def _drive_backend_process(
         if injected is not None:
             injected.append(msg)
         restarting = True
-        # Kill the process group with grandchildren (async: taskkill
-        # runs off-loop so the watcher never blocks its own loop).
+        # Kill off-loop so taskkill never blocks this watcher.
         await terminate_process_group_async(active_proc)
 
     inject_task: asyncio.Task | None = None
@@ -2252,12 +2246,12 @@ async def _drive_backend_process(
                 preserve_process_tree=lambda: bool(result.detached_tasks),
             )
         except BaseException:
-            # Late teardown failure is not a clean turn.
+            # Stop leftover children if teardown fails.
             if has_managed_process_group(proc):
                 await terminate_process_group_async(proc)
             raise
         finally:
-            # Teardown can be cancelled; never leak watchers.
+            # Cancel watchers even if teardown is cancelled.
             if inject_task and not inject_task.done():
                 inject_task.cancel()
                 await await_cancelled(inject_task)
@@ -2273,16 +2267,14 @@ async def _drive_backend_process(
     if restarting:
         return result, True
 
-    # Final drain: accepted messages survive teardown.
     if _take_pending_injections(inject_queue, injected):
-        # Watcher stopped; terminate before rebuilding the prompt.
+        # Stop the process before rebuilding the prompt.
         if has_managed_process_group(proc):
             await terminate_process_group_async(proc)
         return result, True
     if close_inject_on_completion:
         _close_inject_queue(inject_queue)
 
-    # Completed turn: stop same-group children.
     if has_managed_process_group(proc) and not result.detached_tasks:
         await terminate_process_group_async(proc)
 
@@ -2348,7 +2340,6 @@ async def _run_with_inject_watch(
         await await_cancelled(watch_task)
         raise
     if watch_task.done() and not watch_task.cancelled():
-        # Inject arrived first: abandon the call.
         msg = watch_task.result()
         if injected is not None:
             injected.append(msg)
@@ -2811,7 +2802,7 @@ async def _run_flexible(
     signature = request_signature(original_request, injected)
     folded_signatures = []
     if injected:
-        # Both renderings of added guidance; keep proven forms only.
+        # Match either injected-message format.
         folded_signatures = sorted({
             request_signature(original_request + "".join(
                 "\n\n[Added while working]:\n" + addition for addition in injected if addition
@@ -3233,8 +3224,7 @@ async def _run_flexible(
             f"flexible [{index + 1}/{total}] {task.tier} ·"
             f" {backend_name}/{model}: {task.instruction}"
         )
-        # Worker role only; workspace approval stays.
-        # The coordinator and all editing workers retain the chosen approval.
+        # Readers drop to confirm; writers keep workspace approval.
         worker_approval = (
             "confirm" if task.read_only and approval in {"auto", "full", "confirm"}
             else approval
@@ -3628,7 +3618,7 @@ async def _run_flexible(
             end = admitted
         earlier = list(reports)
         if any(not worker_outputs.get(str(index), {}).get("complete") for index in range(done, end)):
-            # Share snapshot; skills may have changed.
+            # Refresh once per wave for all siblings.
             worker_catalog = await skills.refresh(workspace_path)
             native_skills_catalog = skills.catalog_prompt(worker_catalog, cli=True)
         try:
@@ -3646,7 +3636,7 @@ async def _run_flexible(
             carry_forward_turn_output(result, exc.result, workspace_path)
             exc.result.usage = usage_totals or None
             return exc.result, False
-        # Always merge in plan order, regardless of completion order.
+        # Merge in plan order.
         for sub_result, restarting in values:
             task = queue[done]
             tier_backend_name, tier_model = tiers[task.tier]
@@ -3877,7 +3867,6 @@ async def _run_flexible(
                 await status("flexible: the same owner is completing newly discovered obligations")
                 break
 
-            # Empty worker report: name the tier.
             if not report:
                 report = (
                     f"(no output: {tier_backend_name}/{tier_model} ended the"
@@ -3886,11 +3875,9 @@ async def _run_flexible(
                     + ")"
                 )
             elif sub_result.error:
-                # Half answer + failure: tell the merge.
                 report += f"\n\n(the agent then failed: {sub_result.error})"
             reports.append(report)
 
-            # Stuck worker: merge ends on its question.
             if worker_awaiting:
                 blocked.append(done)
 
@@ -4040,11 +4027,9 @@ async def _run_flexible(
         return await restart(AgentResult())
     final = (merged or "").strip() or flexible.merge_fallback(plan, reports)
 
-    # Only the merge may end on a question.
     final, merge_awaiting = extract_await(final)
     final = final.strip()
 
-    # All-empty workers + merge is a failure.
     if not final:
         logger.warning(
             "Flexible produced no text: %d worker report(s) all empty",
@@ -4263,9 +4248,7 @@ async def launch_detached(
             colony.get_items(workspace_path),
             budget=workspace_mod.get_history_budget(workspace_path),
         )
-        # Once the provider starts work, cancellation must not discard the late
-        # identifier needed to stop it. Routing and workspace-lock waits above
-        # remain cancellable; only this provider handshake gets an owner.
+        # Keep the handshake owned on cancel so we can still stop the provider task.
         handshake = asyncio.create_task(backend.launch_detached(
             workspace_path,
             _build_backend_prompt(
@@ -4373,7 +4356,7 @@ async def _wait_for_pending_session_writes(workspace_path: str) -> None:
         task for task in _PENDING_SESSION_WRITES.get(lock, ())
         if not task.done()
     }:
-        # Caller cancellation must not cancel the detached write owners.
+        # wait() keeps detached writes alive on cancel.
         await asyncio.wait(owners)
 
 
@@ -4608,7 +4591,7 @@ def _log_interrupted_turn(turn: _TurnTrace) -> None:
         return logged
 
     async def _append() -> None:
-        # Wait for a live write so it stays single.
+        # Wait for an active normal log first.
         if turn.normal_log_task is not None:
             while not turn.normal_log_task.done():
                 try:
@@ -4710,7 +4693,6 @@ async def _run_turn(
             "tool_budget" if limit_kind == "tools"
             else "worker_budget"
         )
-        # An accepted message stays in this request.
         _close_inject_queue(inject_queue)
         _take_pending_injections(inject_queue, turn.injected)
         if turn.injected:
@@ -4782,7 +4764,6 @@ async def _run_turn_impl(
     backend = backends_agent.get_backend(backend_name)
     is_flexible = backend.name == flexible.BACKEND_NAME
 
-    # Router/compaction/titling/planner/merge share the summary backend.
     summary_backend = _resolve_summary_backend(backend, summary_backend_name)
     summary_model = _resolve_summary_model(summary_model, summary_backend)
     compaction_context_targets = _compaction_context_targets(
@@ -4916,7 +4897,6 @@ async def _run_turn_impl(
             ) if backend.name in _NATIVE_BACKENDS else None,
         )
 
-    # Tee phases so a cancelled turn records progress.
     while True:
         effective_prompt = prompt
         if injected:
@@ -5114,13 +5094,10 @@ async def _run_turn_impl(
         break
 
     _close_inject_queue(inject_queue)
-    # Discard Queue messages after the final answer.
     _drain_queue(inject_queue)
 
-    # Consume the marker before session/chat delivery.
     _consume_detached_task_requests(result)
 
-    # The detached owner keeps the lock on /stop.
     execution = execution_state.current_execution()
     logged_native_data: dict | None = None
 
@@ -5153,9 +5130,7 @@ async def _run_turn_impl(
             execution, logged_native_data, allow_response=not result.error and result.continuation_reason is None,
         )
 
-    # Maintenance receives every input explicitly. Give its task a clean
-    # context so a slow compactor/title or pipeline-lock wait cannot retain
-    # completed backend transcripts, turn budgets, or expired timeout owners.
+    # Run with a clean context so slow maintenance cannot hold old turn state.
     contextvars.Context().run(
         create_background_task,
         _run_post_turn_maintenance(

@@ -134,7 +134,6 @@ class NotesToolTests(unittest.TestCase):
         self.assertIn("already empty", self.invoke("clear"))
 
     def test_trim_keeps_newest_entries_within_budget(self) -> None:
-        # Enough entries that the ceiling forces a trim.
         for index in range(400):
             self.invoke("append", f"entry {index} " + "x" * 300)
         with open(self.notes_path(), "rb") as file_handle:
@@ -154,7 +153,6 @@ class NotesToolTests(unittest.TestCase):
         self.assertIn("PARTIAL + remainder", clipped)
 
     def test_oversized_legacy_file_keeps_newest_entries(self) -> None:
-        # An oversized legacy file must not evict newest entries.
         os.makedirs(os.path.dirname(self.notes_path()), exist_ok=True)
         with open(self.notes_path(), "w", encoding="utf-8") as file_handle:
             file_handle.write("## 2000-01-01 00:00:00\n" + "old " * 30_000 + "\n")
