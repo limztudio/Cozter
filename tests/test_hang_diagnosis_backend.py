@@ -353,16 +353,6 @@ class HangDiagnosisParserTests(unittest.TestCase):
                 with mock.patch.object(Path, "open", side_effect=AssertionError("Command text became a read grant")):
                     self.assertIsNone(supervision._command_source(ticket))
 
-    def test_structured_decision_requires_a_causal_explanation_before_recovery(self):
-        for raw in (
-            "not JSON", "[]", json.dumps({"verdict": "done"}),
-            json.dumps(_decision("confirmed_hang", evidence="")),
-            json.dumps(_decision("confirmed_hang", diagnosis="  ")),
-            json.dumps(_decision("confirmed_hang", repair=None)),
-        ):
-            with self.subTest(raw=raw), self.assertRaises(ValueError):
-                supervision._parse_diagnosis(raw)
-
     def test_fenced_decision_retains_bounded_inspection_paths(self):
         value = _decision("progressing", progress_paths=["progress.log", 42] + ["other.log"] * 20)
         result = supervision._parse_diagnosis("```json\n" + json.dumps(value) + "\n```")

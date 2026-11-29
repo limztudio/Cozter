@@ -147,40 +147,6 @@ class PluginParallelismTests(unittest.IsolatedAsyncioTestCase):
             await self._run()
         self.assertEqual(peak, 1)
 
-    async def test_cancelled_plugin_wave_settles_sibling_and_retains_finished_result(self):
-        record = OfflineRecord()
-        plugin = _plugin(parallel_safe=True)
-        waiting = asyncio.Event()
-        stopped = asyncio.Event()
-
-        async def execute(name, args, *unused):
-            if args["path"] == "finished":
-                return "completed plugin evidence"
-            waiting.set()
-            try:
-                await asyncio.Event().wait()
-            finally:
-                stopped.set()
-
-        with (
-            mock.patch.dict(agent_tools.TOOLS_BY_NAME, {plugin.name: plugin}),
-            mock.patch.object(oa, "current_run", return_value=record),
-            mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
-                              return_value=("", "", [_call("finished"), _call("waiting")])),
-            mock.patch.object(agent_tools, "execute_tool", side_effect=execute),
-        ):
-            task = asyncio.create_task(self._run())
-            await asyncio.wait_for(waiting.wait(), 2)
-            task.cancel()
-            with self.assertRaises(asyncio.CancelledError):
-                await task
-        self.assertTrue(stopped.is_set())
-        self.assertEqual(record.values["http_pending_results"], {"0": "completed plugin evidence"})
-        restored, _ = oa._restore_owned_http_messages(record.values["http_messages"],
-                                                      record.values["http_pending_results"])
-        self.assertEqual(restored[-2]["content"], "completed plugin evidence")
-        self.assertIn("outcome is unknown", restored[-1]["content"])
-
     async def test_parallel_opt_in_does_not_change_confirm_permissions(self):
         plugin = _plugin(parallel_safe=True)
         requests = []

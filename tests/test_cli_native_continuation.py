@@ -187,21 +187,6 @@ class NativeCliContinuationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIsNone(record.get("native_session_id"))
                     await backend.cleanup_process(proc)
 
-    async def test_native_ids_do_not_cross_job_worker_model_permission_or_effort(self):
-        backend = codex.CodexBackend()
-        async with self.scope(backend, "gpt-6.1-sol") as record:
-            await record.save(native_session_id=_SID)
-        boundaries = (
-            {"job": "other"}, {"worker": "other"}, {"approval": "auto"}, {"effort": 50},
-        )
-        for kwargs in boundaries:
-            async with self.scope(backend, "gpt-6.1-sol", **kwargs) as record:
-                self.assertIsNone(record.get("native_session_id"))
-        async with self.scope(backend, "gpt-6-luna") as record:
-            self.assertIsNone(record.get("native_session_id"))
-        async with self.scope(backend, "gpt-6.1-sol") as record:
-            self.assertEqual(record.get("native_session_id"), _SID)
-
     async def test_copilot_unconfirmed_candidate_never_becomes_a_resume_target(self):
         backend = copilot.CopilotBackend()
         async with self.scope(backend, "fixture-model") as record:

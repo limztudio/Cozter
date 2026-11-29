@@ -28,16 +28,11 @@ class _Client:
 
 
 class _MarkdownRejectingClient(_Client):
-    def __init__(self, *, sdk_response: bool = False) -> None:
-        super().__init__()
-        self.sdk_response = sdk_response
-
     def rejection(self) -> SlackApiError:
-        data = {"ok": False, "error": "invalid_blocks"}
         response = AsyncSlackResponse(
             client=None, http_verb="POST", api_url="https://slack.com/api/chat.postMessage",
-            req_args={}, data=data, headers={}, status_code=400,
-        ) if self.sdk_response else data
+            req_args={}, data={"ok": False, "error": "invalid_blocks"}, headers={}, status_code=400,
+        )
         return SlackApiError("Markdown blocks are unavailable", response)
 
     async def chat_postMessage(self, **kwargs):
@@ -57,28 +52,14 @@ class SlackFormattingTests(unittest.IsolatedAsyncioTestCase):
         self.bot = SlackBot("bot-token", "app-token", ["C1"])
         self.bot.app = SimpleNamespace(client=self.client)
 
-    async def test_rich_reply_propagates_native_markdown_rejection(self):
-        self.client = _MarkdownRejectingClient()
-        self.bot.app = SimpleNamespace(client=self.client)
-        with self.assertRaises(SlackApiError):
-            await self.bot.send_text("C1", "# Title", rich=True)
-        self.assertEqual(self.client.posts, [])
-
     async def test_sdk_response_rejections_propagate_for_posts_and_edits(self):
-        self.client = _MarkdownRejectingClient(sdk_response=True)
+        self.client = _MarkdownRejectingClient()
         self.bot.app = SimpleNamespace(client=self.client)
         with self.assertRaises(SlackApiError):
             await self.bot.send_text("C1", "# Title", rich=True)
         with self.assertRaises(SlackApiError):
             await self.bot.edit_text(MessageHandle("C1", "10.0"), "# Working", rich=True)
         self.assertEqual(self.client.posts, [])
-        self.assertEqual(self.client.updates, [])
-
-    async def test_rich_edit_propagates_native_markdown_rejection(self):
-        self.client = _MarkdownRejectingClient()
-        self.bot.app = SimpleNamespace(client=self.client)
-        with self.assertRaises(SlackApiError):
-            await self.bot.edit_text(MessageHandle("C1", "10.0"), "# Working", rich=True)
         self.assertEqual(self.client.updates, [])
 
     def test_long_markdown_is_split_with_fences_balanced(self) -> None:

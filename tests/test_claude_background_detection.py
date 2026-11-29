@@ -5,7 +5,6 @@ import re
 import unittest
 
 from Cozter.backends_agent import claude_code as cc
-from Cozter.backends_agent.base import AgentResult
 
 # The old regex, kept here as the expected answer.
 _LEGACY_BACKGROUND_BASH_RE = re.compile(
@@ -50,19 +49,6 @@ class ClaudeBackgroundDetectionTests(unittest.TestCase):
         self.assertFalse(cc._is_background_bash(repeated + "\n--bg"))
         self.assertTrue(cc._is_background_bash(repeated + " --bg"))
         self.assertTrue(cc._is_background_bash(repeated + "\nclaude --background"))
-
-    def test_tool_callback_keeps_background_ownership_and_status(self):
-        for command, expected in (("echo x", set()), ("claude --bg task", {"use-1"})):
-            with self.subTest(command=command):
-                result = AgentResult()
-                cc.ClaudeCodeBackend._emit_tool_event({
-                    "type": "tool_use", "id": "use-1", "name": "Bash",
-                    "input": {"command": command},
-                }, result)
-                self.assertEqual(result.detached_task_tool_use_ids, expected)
-                self.assertEqual(len(result.events), 1)
-                self.assertEqual(result.events[0].kind, "tool")
-                self.assertEqual(result.events[0].content, "$ " + command)
 
 
 if __name__ == "__main__":

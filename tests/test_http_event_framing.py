@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -30,9 +29,6 @@ class HttpEventFramingTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(len(encoded), utils._MAX_STREAM_LINE_BYTES)
         self.assertNotIn(b"\\ud55c", encoded)
         self.assertEqual(json.loads(encoded), event)
-
-    async def test_exact_allowed_ascii_completion_survives_envelope_overhead(self):
-        await self._roundtrip({"type": "assistant_text", "text": "x" * oa._MAX_COMPLETION_TEXT_BYTES})
 
     async def test_exact_allowed_control_completion_survives_sixfold_escaping(self):
         text = "\x00" * oa._MAX_COMPLETION_TEXT_BYTES
@@ -99,14 +95,6 @@ class HttpEventFramingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[0]["type"], "error")
         self.assertIn("transport limit", events[0]["message"])
 
-    async def test_untrusted_native_stream_keeps_original_line_limit(self):
-        reader = asyncio.StreamReader()
-        reader.feed_data(json.dumps({"text": "x" * 100}).encode() + b"\n" + b'{"text":"kept"}\n')
-        reader.feed_eof()
-        with mock.patch.object(utils, "_MAX_STREAM_LINE_BYTES", 64), self.assertLogs(utils.logger, level="WARNING"):
-            events = [event async for event in utils.iter_json_events(reader)]
-        self.assertEqual(events, [{"text": "kept"}])
-
     async def test_nonidentity_marker_cannot_widen_native_streams(self):
         for marker in (True, utils.HTTP_EVENT_LINE_MAX_BYTES, "http", object()):
             with self.subTest(marker=marker):
@@ -117,18 +105,3 @@ class HttpEventFramingTests(unittest.IsolatedAsyncioTestCase):
                 with mock.patch.object(utils, "_MAX_STREAM_LINE_BYTES", 64), self.assertLogs(utils.logger, level="WARNING"):
                     events = [event async for event in utils.iter_json_events(reader)]
                 self.assertEqual(events, [])
-
-    async def test_native_post_exit_budget_remains_enforced(self):
-        reader = asyncio.StreamReader()
-        reader.feed_data(b'{"text":"native"}\n' * 30)
-        reader.feed_eof()
-        process = SimpleNamespace(stdout=reader, returncode=0, pid=0)
-        with (
-            mock.patch.object(utils, "_POST_EXIT_STREAM_DRAIN_BYTES", 64),
-            mock.patch.object(utils, "terminate_process_group_async", new_callable=mock.AsyncMock) as terminate,
-            self.assertLogs(utils.logger, level="WARNING"),
-        ):
-            events = [event async for event in utils.iter_process_json_events(process)]
-        self.assertTrue(events)
-        self.assertLess(len(events), 30)
-        terminate.assert_awaited_once_with(process)

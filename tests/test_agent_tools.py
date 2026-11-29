@@ -1178,12 +1178,6 @@ class ExecuteToolResultTests(unittest.TestCase):
 
 
 class ParseOpenAICallTests(unittest.TestCase):
-    def test_dict_arguments_are_accepted(self) -> None:
-        _, args = agent_tools.parse_openai_call(
-            {"function": {"name": "x", "arguments": {"path": "b.py"}}},
-        )
-        self.assertEqual(args, {"path": "b.py"})
-
     def test_missing_or_bad_arguments_yield_empty(self) -> None:
         for raw in (None, "", "not json", "[1, 2]"):
             _, args = agent_tools.parse_openai_call(

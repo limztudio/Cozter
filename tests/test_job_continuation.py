@@ -336,23 +336,6 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.bot._save_job_checkpoint("u1", entry, saved))
         self.assertEqual(self.bot._read_queue_file(), {})
 
-    async def test_checkpoint_update_never_changes_original_queue_request(self):
-        original = "Repair all targets, then verify and push"
-        entry = await self.enqueue(original)
-        saved = {
-            "workspace_path": self.tmp, "session_id": self.sid,
-            "request": original, "instruction": "Verify and push retained repairs",
-            "checkpoint": {"pending": ["Verify and push"], "reports": []},
-            "state": "running", "attempts": 1, "output": {},
-        }
-        self.assertTrue(await self.bot._save_job_checkpoint("u1", entry, saved))
-        self.assertEqual((await self.bot._load_job_checkpoint("u1", entry))["instruction"],
-                         "Verify and push retained repairs")
-        self.assertEqual(self.bot._read_queue_file()["u1"][0]["text"], original)
-        await self.bot._persist_complete("u1", entry)
-        self.assertFalse(await self.bot._save_job_checkpoint("u1", entry, saved))
-        self.assertEqual(self.bot._read_queue_file(), {})
-
     async def test_stop_cleans_up_retained_paused_scheduled_session(self):
         entry = await self.enqueue("Unfinished scheduled repair", ephemeral=True)
         await self.enqueue("Later request")

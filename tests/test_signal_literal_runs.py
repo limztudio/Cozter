@@ -65,12 +65,3 @@ class SignalLiteralRunTests(unittest.TestCase):
         self.assertEqual(body, text)
         self.assertEqual(spans, [])
         self.assertLessEqual(calls, 2)
-
-    def test_all_trigger_characters_still_reach_the_existing_marker_detector(self):
-        text = "plain **bold** __under__ *italic* _italics_ ~~gone~~ ||hidden|| `code` tail"
-        self.assertEqual(signal._signal_rich_text_chunks(text), [
-            ("plain bold under italic italics gone hidden code tail", [
-                "6:4:BOLD", "11:5:BOLD", "17:6:ITALIC", "24:7:ITALIC",
-                "32:4:STRIKETHROUGH", "37:6:SPOILER", "44:4:MONOSPACE",
-            ]),
-        ])

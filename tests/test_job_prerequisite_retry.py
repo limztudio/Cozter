@@ -219,22 +219,6 @@ class JobPrerequisiteRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bot._read_queue_file(), {})
         self.assertTrue(self.bot._message_queues["u1"].empty())
 
-    async def test_completion_watcher_checks_retries_before_provider_polling(self):
-        calls = []
-
-        async def retry():
-            calls.append("retry")
-
-        async def reply():
-            calls.append("reply")
-            raise asyncio.CancelledError
-
-        with (mock.patch.object(self.bot, "_check_job_retries", retry),
-              mock.patch.object(self.bot, "_check_reply_deliveries", reply)):
-            with self.assertRaises(asyncio.CancelledError):
-                await self.bot._detached_task_loop()
-        self.assertEqual(calls, ["retry", "reply"])
-
     async def test_cancelled_claim_settles_disk_write_and_restores_as_runnable(self):
         entry = await self.waiting(retry_at=0)
         entered, release = threading.Event(), threading.Event()

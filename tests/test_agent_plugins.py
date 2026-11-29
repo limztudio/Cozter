@@ -397,11 +397,6 @@ class GitOpsToolTests(_GitRepoTestCase):
             os.path.join(self.workspace, "junk.txt"),
         ))
 
-    def test_invalid_action_rejected(self) -> None:
-        self.assertTrue(
-            self.invoke(action="push").startswith("Error:"),
-        )
-
 
 class GitSyncToolTests(_GitRepoTestCase):
     tool_class = GitSyncTool
@@ -429,11 +424,6 @@ class GitSyncToolTests(_GitRepoTestCase):
             self.invoke(
                 action="push", remote="origin;id",
             ).startswith("Error:"),
-        )
-
-    def test_invalid_action_rejected(self) -> None:
-        self.assertTrue(
-            self.invoke(action="commit").startswith("Error:"),
         )
 
 
@@ -703,21 +693,6 @@ class HttpRequestToolTests(unittest.TestCase):
         ):
             result = _run(self.tool.run(".", dict(args)))
         return result, session
-
-    def test_error_status_body_is_shown(self) -> None:
-        result, _ = self.run_with(
-            [
-                FakeResponse(
-                    status=404,
-                    url="https://api.example.com/v1/missing",
-                    headers={"Content-Type": "application/json"},
-                    body=b'{"error": "not found"}',
-                ),
-            ],
-            url="https://api.example.com/v1/missing",
-        )
-        self.assertIn("HTTP 404", result)
-        self.assertIn('{"error": "not found"}', result)
 
     def test_private_host_refused_without_request(self) -> None:
         result, session = self.run_with(

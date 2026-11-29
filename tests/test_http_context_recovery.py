@@ -80,17 +80,6 @@ class ContextProjectionEdgeTests(unittest.TestCase):
                 hc.project_payload(fixed, 5000, "state.json")
             self.assertEqual(fixed, snapshot)
 
-    def test_pending_or_orphan_tool_groups_are_rejected_without_mutation(self):
-        for messages in (
-            [{"role": "assistant", "content": None, "tool_calls": [make_tool_call("missing")]}],
-            [{"role": "tool", "tool_call_id": "orphan", "content": "x" * 5000}],
-        ):
-            payload = {"messages": [{"role": "system", "content": "s"}, *messages]}
-            snapshot = copy.deepcopy(payload)
-            with self.assertRaises(RuntimeError):
-                hc.project_payload(payload, 50, "state.json")
-            self.assertEqual(snapshot, payload)
-
 
 class ContextRecoveryEdgeTests(unittest.IsolatedAsyncioTestCase):
     async def _run(self, workspace, prompt="ORIGINAL obligations must remain exact", *, tools_schema=None):

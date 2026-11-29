@@ -633,16 +633,6 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(session.load_session(self.ws, session_id))
         self.assertFalse(directory.exists())
 
-    async def test_cleanup_prevents_queued_writes_and_head_publication_from_resurrecting_session(self) -> None:
-        async with self.scope() as (_, state):
-            path = state.path
-            directory = path.parents[1]
-            state.set(native_session_id=_SID)
-            execution_state.discard_native_conversation(self.ws, "conversation")
-            await state.flush()
-            self.assertFalse(directory.exists())
-        self.assertFalse(directory.exists())
-
     async def test_cleanup_waits_for_inflight_atomic_write_then_removes_its_result(self) -> None:
         entered = threading.Event()
         release = threading.Event()

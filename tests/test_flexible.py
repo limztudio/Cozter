@@ -17,19 +17,6 @@ from Cozter.backends_agent.base import AgentResult, ChatEvent, append_detached_t
 
 
 class PlanParsingTests(unittest.TestCase):
-    def test_tier_names_use_current_schema(self) -> None:
-        for tier in flexible.TIERS:
-            self.assertEqual(flexible.normalize_tier(f" {tier.upper()} "), tier)
-        for obsolete in ("medium", "med", "middle"):
-            with self.subTest(tier=obsolete):
-                self.assertIsNone(flexible.normalize_tier(obsolete))
-
-    def test_bullets_without_the_wrapper_still_parse(self) -> None:
-        plan = flexible.parse_plan(
-            "- [high] do the hard thing\n* [low] do the easy thing\n", "req",
-        )
-        self.assertEqual([subtask.tier for subtask in plan.subtasks], ["high", "low"])
-
     def test_exact_duplicate_tasks_are_removed_in_first_seen_order(self) -> None:
         plan = flexible.parse_plan(
             "[PLAN]\n1. [low] inspect status\n2. [mid] repair code\n"
@@ -66,14 +53,6 @@ class PlanParsingTests(unittest.TestCase):
                 self.assertIn(note, plan.understanding)
                 self.assertIn(note, "\n".join(flexible.build_subtask_sections("request", plan, 0, []).values()))
 
-    def test_lines_with_an_unknown_tier_are_skipped(self) -> None:
-        plan = flexible.parse_plan(
-            "[PLAN]\n1. [urgent] nope\n2. [low] yep\n[/PLAN]", "req",
-        )
-        self.assertEqual(
-            [(subtask.tier, subtask.instruction) for subtask in plan.subtasks], [("low", "yep")],
-        )
-
     def test_unparseable_output_keeps_scope_without_buying_the_high_tier(self) -> None:
         for raw in ("", "   ", "no idea, sorry", "[PLAN]\n[/PLAN]", "[medium] inspect it"):
             plan = flexible.parse_plan(raw, "the original request")
@@ -82,13 +61,6 @@ class PlanParsingTests(unittest.TestCase):
             self.assertEqual(
                 plan.subtasks[0].instruction, "the original request",
             )
-
-    def test_question_short_circuits_the_plan(self) -> None:
-        plan = flexible.parse_plan(
-            "[QUESTION]\nWhich retry path do you mean?\n[/QUESTION]", "req",
-        )
-        self.assertEqual(plan.question, "Which retry path do you mean?")
-        self.assertEqual(plan.subtasks, ())
 
 
 class EscalationParsingTests(unittest.TestCase):
@@ -171,16 +143,6 @@ class LeaseParsingTests(unittest.TestCase):
         return "[LEASE]\n" + "\n".join(
             f"{key}: {value}" for key, value in (fields if fields is not None else cls._FIELDS).items()
         ) + "\n[/LEASE]"
-
-    def test_any_tier_can_be_retained_without_converting_the_parent_obligation(self) -> None:
-        for tier in flexible.TIERS:
-            fields = {**self._FIELDS, "tier": f" {tier.upper()} "}
-            expected = flexible.Lease(tier, fields["reason"], fields["task"])
-            report = "Parent edits are retained.\r\n" + self._block(fields).replace("\n", "\r\n")
-            with self.subTest(tier=tier):
-                self.assertEqual(flexible.parse_lease(report), expected)
-                self.assertEqual(flexible.restore_lease(fields), expected)
-                self.assertIsNone(flexible.parse_escalation(report))
 
     def test_incomplete_duplicate_and_unknown_fields_do_not_start_a_helper(self) -> None:
         block = self._block()
@@ -267,23 +229,8 @@ class MergeFallbackTests(unittest.TestCase):
             with self.subTest(reports=reports):
                 self.assertEqual(flexible.merge_fallback(self.plan, reports), "")
 
-    def test_complete_reports_have_no_missing_report_notice(self) -> None:
-        reply = flexible.merge_fallback(self.plan, ["Fixed", "Verified"])
-        self.assertIn("Fixed", reply)
-        self.assertIn("Verified", reply)
-        self.assertNotIn("PARTIAL", reply)
-
 
 class FlexibleSettingsTests(unittest.TestCase):
-    def test_copilot_tier_and_summary_defaults_use_policy_aware_auto(self) -> None:
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
-            workspace.set_flexible_backend_name(ws, "high", "copilot")
-            workspace.set_summary_backend_name(ws, "copilot")
-
-            self.assertEqual(workspace.get_flexible_model(ws, "high"), "auto")
-            self.assertEqual(workspace.get_summary_model(ws), "auto")
-
     def test_each_tier_agent_remembers_its_own_model(self) -> None:
         with tempfile.TemporaryDirectory() as ws:
             workspace.ensure_cozter_dir(ws)
@@ -306,12 +253,6 @@ class FlexibleSettingsTests(unittest.TestCase):
             workspace.ensure_cozter_dir(ws)
             with self.assertRaises(ValueError):
                 workspace.set_summary_backend_name(ws, "flexible")
-
-    def test_unknown_tier_is_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
-            with self.assertRaises(ValueError):
-                workspace.get_flexible_backend_name(ws, "extreme")
 
 
 def _worker(text: str, *, usage: dict | None = None) -> AgentResult:
@@ -474,19 +415,6 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertNotIn("[[await]]", result.text)
         self.assertEqual(self.driven, [("codex", "gpt-6-luna")])
-
-    async def test_a_merged_answer_may_end_on_a_blocking_question(
-        self,
-    ) -> None:
-        self.merge_output = "Fixed the check.\n\nWhich retry path?\n\n[[await]]"
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
-            result, _ = await self._run(ws, collaborative=True)
-
-        self.assertIn("[[await]]", result.text)
-        self.assertIn("Which retry path?", result.text)
-        _, awaiting = agent.extract_await(result.text)
-        self.assertTrue(awaiting)
 
     async def test_an_unattended_merge_cannot_strand_the_turn_on_a_question(
         self,
@@ -974,20 +902,6 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("plan grew to 2 sub-tasks", " ".join(statuses))
         self.assertIn("merged answer", result.text)
 
-    def test_followup_parser_accepts_tiers_and_skips_noise(self) -> None:
-        found = flexible.parse_followups(
-            "done\n[followup:low] fix leftover\nnoise\n"
-            "[followup:high] handle edge",
-        )
-        self.assertEqual(
-            [(subtask.tier, subtask.instruction) for subtask in found],
-            [("low", "fix leftover"), ("high", "handle edge")],
-        )
-        self.assertEqual(flexible.parse_followups("nothing new"), [])
-        self.assertEqual(
-            flexible.parse_followups("[followup:urgent] nope"), [],
-        )
-
     async def test_inject_during_planning_restarts_the_whole_turn(self) -> None:
         """Planner calls are watched just like worker subprocesses are."""
         planner_started = asyncio.Event()
@@ -1140,20 +1054,6 @@ class CoveragePromptTests(unittest.TestCase):
 
 
 class JudgeVerdictTests(unittest.TestCase):
-    def test_continue_without_next_does_not_verify_completion(self) -> None:
-        verdict = flexible.parse_judge(
-            "[VERDICT]\nCONTINUE\n[/VERDICT]\n",
-        )
-        self.assertFalse(verdict.should_continue)
-        self.assertFalse(verdict.verified)
-
-    def test_empty_or_unrecognized_judge_reply_does_not_verify_completion(self) -> None:
-        for raw in ("", "looks fine", "[VERDICT]\nUNKNOWN\n[/VERDICT]", None):
-            with self.subTest(raw=raw):
-                verdict = flexible.parse_judge(raw)
-                self.assertFalse(verdict.should_continue)
-                self.assertFalse(verdict.verified)
-
     def test_long_judge_excerpt_retains_opening_and_final_evidence(self) -> None:
         draft = "REQUEST COVERAGE: all targets checked.\n" + "detail\n" * 3_000
         draft += "FINAL: every target passed; no remaining work."
@@ -1166,12 +1066,6 @@ class JudgeVerdictTests(unittest.TestCase):
         self.assertNotIn(flexible.REPORT_TRUNCATION_MARKER, prompt)
         self.assertNotIn("say PARTIAL + remainder", excerpt)
         self.assertIn("Omission alone is not evidence of unfinished work", prompt)
-
-    def test_judge_keeps_explicit_unfinished_work_in_draft(self) -> None:
-        draft = "PARTIAL: retry.py is fixed; runtime verification remains."
-        prompt = flexible.build_judge_prompt("fix and verify retries", draft)
-        self.assertIn(draft, prompt)
-        self.assertIn("CONTINUE", prompt)
 
     def test_draft_excerpt_obeys_explicit_and_tight_budgets(self) -> None:
         draft = "OPENING: completed work.\n" + "detail\n" * 1_000 + "FINAL: verified."

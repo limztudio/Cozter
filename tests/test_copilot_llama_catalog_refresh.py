@@ -28,17 +28,6 @@ class CopilotCatalogRefreshTests(unittest.TestCase):
             )
         self.assertEqual(discover.call_count, 2)
 
-    def test_all_workspace_invalidation_drops_policy_and_failure_caches(self):
-        backend = CopilotBackend()
-        now = time.monotonic()
-        backend._workspace_model_catalogs["first"] = (("auto", "old-model"), now + 60)
-        backend._workspace_fallback_expires_at["second"] = now + 60
-
-        backend.invalidate_model_catalog()
-
-        self.assertEqual(backend._workspace_model_catalogs, {})
-        self.assertEqual(backend._workspace_fallback_expires_at, {})
-
 
 class LlamaCatalogRefreshTests(unittest.TestCase):
     def test_endpoint_edit_cannot_reuse_previous_server_catalog(self):

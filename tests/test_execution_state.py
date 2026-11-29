@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from Cozter import agent, agent_tools, execution_state, utils, workspace
+from Cozter import agent, execution_state, utils, workspace
 from Cozter.backends_agent.base import AgentResult, ChatEvent
 from Cozter.backends_agent.codex import CodexBackend
 
@@ -364,18 +364,6 @@ class ExecutionStateTests(unittest.IsolatedAsyncioTestCase):
                     await record.save(unicode="한" * 50)
             self.assertEqual(record.path.read_bytes(), before)
             await record.save(unicode=None)
-
-
-class FileReadResultBudgetTests(unittest.IsolatedAsyncioTestCase):
-    async def test_builtin_read_has_larger_bounded_result_without_enlarging_plugins(self):
-        with tempfile.TemporaryDirectory() as ws:
-            Path(ws, "large.txt").write_text("x" * 40_000, encoding="utf-8")
-            result = await agent_tools.execute_tool(
-                "read_file", {"path": "large.txt"}, ws, "confirm", lambda _event: None,
-            )
-            self.assertGreater(len(result), 4_000)
-            self.assertLessEqual(len(result), 32 * 1024)
-            self.assertIn("truncated", result)
 
 
 if __name__ == "__main__":

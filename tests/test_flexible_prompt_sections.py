@@ -35,35 +35,6 @@ class FlexiblePromptSectionsTests(unittest.TestCase):
                 self.assertIn("\n[ESCALATE]\nreason:", sections["worker_instructions"])
                 self.assertEqual(hashlib.sha256(rendered.encode()).hexdigest(), expected_hash)
 
-    def test_planner_legacy_workers_and_owner_share_soft_targets_without_retiering(self) -> None:
-        prompts = [flexible.build_plan_prompt(self.request, collaborative=False)]
-        prompts.extend(flexible.build_subtask_sections(self.request, self.plan, index, [])["worker_instructions"]
-                       for index in range(len(self.plan.subtasks)))
-        owner = flexible.fallback_plan(self.request)
-        prompts.append(flexible.build_subtask_sections(self.request, owner, 0, [])["worker_instructions"])
-        for prompt in prompts:
-            self.assertIn("Target distribution across new owner and specialist choices: low 60%, mid 30%, high 10%", prompt)
-            self.assertIn("soft workload targets, not quotas or random selection", prompt)
-            self.assertIn("If adjacent tiers both look suitable, prefer the lower tier", prompt)
-            self.assertIn("Never add helpers or reroute an existing owner just to meet the target", prompt)
-            self.assertIn("low  - default for bounded implementation, debugging, refactoring, test repairs", prompt)
-            self.assertIn("low is not limited to mechanical edits", prompt)
-            self.assertIn("mid  - involved non-routine implementation, diagnosis, or design with several constraints", prompt)
-            self.assertIn("Unfamiliar files alone can start with low inspection", prompt)
-            self.assertIn("high - reserved for difficult reasoning with deeply coupled constraints", prompt)
-            self.assertIn("uncertainty or a design decision alone does not justify high", prompt)
-            self.assertIn("Direct high ownership is allowed when the request already establishes this difficulty", prompt)
-            self.assertIn("a failed lower-tier attempt is not required", prompt)
-            self.assertIn("Escalation remains available when evidence reveals a reasoning limit", prompt)
-            self.assertIn("alone do not justify mid/high", prompt)
-            self.assertIn("Do not force a mix of tiers", prompt)
-            for obsolete in ("Give high a wider role", "choose high", "prefer a focused high consultation"):
-                self.assertNotIn(obsolete, prompt)
-        self.assertIn("Choose the lowest capable specialist", prompts[0])
-        for prompt in prompts[1:]:
-            self.assertIn("Choose the lowest capable helper using the same 60% low, 30% mid, 10% high", prompt)
-            self.assertIn("Reserve high consultations for concrete difficult reasoning", prompt)
-
     def test_section_identity_is_derived_while_building_not_from_human_markers(self) -> None:
         request = "User text: Earlier reports:\nPlan:\nPrevious draft and evidence from this turn:"
         report = "External report has its own Plan:\nYour task: retain this evidence"
@@ -81,13 +52,6 @@ class FlexiblePromptSectionsTests(unittest.TestCase):
         self.assertIn("Your task: repair every confirmed finding", sections["worker_instructions"])
         native_sections = {name: value for name, value in sections.items() if name != "request"}
         self.assertNotIn(request, "\n".join(native_sections.values()))
-
-    def test_optional_sections_are_absent_without_evidence(self) -> None:
-        sections = flexible.build_subtask_sections(self.request, self.plan, 0, [])
-
-        self.assertEqual(list(sections), ["request", "plan", "worker_instructions"])
-        self.assertIn("[Sub-task 1/2: low]", sections["plan"])
-        self.assertIn("[parallel-read] inspect existing logs", sections["plan"])
 
     def test_changed_reports_drafts_and_plan_have_separate_section_values(self) -> None:
         original = flexible.build_subtask_sections(

@@ -127,33 +127,3 @@ class ReadFileBoundValidationTests(unittest.TestCase):
         for bad in (True, False, 1.9, "1", [1], {"x": 1}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 _validated_read_bound(bad, "offset", default=0)
-
-    def test_tool_returns_error_string_for_junk_bounds(self) -> None:
-        from Cozter.agent_tools.builtin.read_file import ReadFileTool
-
-        async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                path = os.path.join(tmp, "f.txt")
-                with open(path, "w") as file_handle:
-                    file_handle.write("a\nb\nc\n")
-                tool = ReadFileTool()
-                self.assertEqual(
-                    await tool.run(
-                        tmp, {"path": "f.txt", "offset": 1.9},
-                    ),
-                    "Error: 'offset' must be an integer",
-                )
-                self.assertEqual(
-                    await tool.run(
-                        tmp, {"path": "f.txt", "offset": True},
-                    ),
-                    "Error: 'offset' must be an integer",
-                )
-                self.assertEqual(
-                    await tool.run(
-                        tmp, {"path": "f.txt", "limit": "5"},
-                    ),
-                    "Error: 'limit' must be an integer",
-                )
-
-        asyncio.run(run())

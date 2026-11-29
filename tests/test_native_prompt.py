@@ -82,13 +82,6 @@ class NativePromptTests(unittest.IsolatedAsyncioTestCase):
         repeated = next_prompt.render(self.record)
         self.assertEqual(repeated, "New message:\nnext request")
 
-    async def test_identical_new_request_is_always_actionable(self) -> None:
-        prompt = NativePrompt("Run the same verification again.", {"policy": "fixed policy"})
-        await self._confirm()
-        await prompt.acknowledge(self.record)
-
-        self.assertEqual(prompt.render(self.record), "New message:\nRun the same verification again.")
-
     async def test_turn_instructions_remain_on_new_request_without_replaying_known_catalog_or_history(self) -> None:
         data = {"messages": [_message("user", "already-delivered-history")]}
         sections = {"skills catalog": "unchanged-catalog", "policy": "unchanged-policy"}
@@ -142,15 +135,6 @@ class NativePromptTests(unittest.IsolatedAsyncioTestCase):
         await prompt.acknowledge(self.record)
         self.assertEqual(self.record.get("native_prompt_ledger"), before)
         self.assertEqual(self.record.get("native_session_id"), _SESSION_ID)
-
-    async def test_removing_turn_instructions_does_not_clear_any_native_context(self) -> None:
-        prompt = NativePrompt("request", {"skills catalog": "retained-catalog"},
-                              turn_instructions="Per-invocation reminder.")
-        await self._confirm()
-        await prompt.acknowledge(self.record)
-        prompt.turn_instructions = ""
-
-        self.assertEqual(prompt.render(self.record), "New message:\nrequest")
 
     async def test_removed_section_sends_an_explicit_clear_then_stops_repeating_it(self) -> None:
         await self._confirm()

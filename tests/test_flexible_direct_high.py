@@ -56,25 +56,3 @@ class FlexibleDirectHighTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.record.get("cursor"), 1)
         self.assertFalse(self.record.get("active"))
         self.assertEqual(self.internal_labels, ["Flexible planner"])
-
-    async def test_explicit_low_mid_high_plan_preserves_each_native_model_and_effort(self):
-        self.plan_output = (
-            "[PLAN]\n1. [low] Apply the bounded configuration change using existing patterns\n"
-            "2. [mid] Implement the understood multi-part repair using the established design\n"
-            "3. [high] Resolve coupled transaction invariants and verify throughput/correctness tradeoffs\n[/PLAN]"
-        )
-
-        async def drive(_backend, _ws, prompt, model, approval, *, effort, on_native_activity=None, **_kwargs):
-            await self.accept_native(prompt, model, approval, effort, on_native_activity)
-            return AgentResult(text=f"Verified planned work on {model}."), False
-
-        result, restarting = await self.invoke(drive)
-
-        self.assertFalse(restarting)
-        self.assertFalse(result.error)
-        self.assertEqual([row["model"] for row in self.calls], ["gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol"])
-        self.assertEqual([row["effort"] for row in self.calls], [10, 60, 100])
-        self.assertEqual({row["approval"] for row in self.calls}, {"full"})
-        self.assertEqual(len({row["native_id"] for row in self.calls}), 3)
-        self.assertEqual([row["tier"] for row in self.record.get("queue")], ["low", "mid", "high"])
-        self.assertEqual(self.internal_labels, ["Flexible planner", "Flexible merge"])

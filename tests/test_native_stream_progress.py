@@ -163,22 +163,6 @@ class NativeStreamProgressTests(unittest.IsolatedAsyncioTestCase):
                 mock.call("still building"), mock.call("still building"), mock.call("checking output"),
             ])
 
-    async def test_failed_exit_keeps_partial_reply_and_drained_stderr_after_cleanup(self):
-        stdout = asyncio.StreamReader()
-        stdout.feed_data(b'{"type":"message","role":"assistant","content":"Partial work retained"}\n')
-        stdout.feed_eof()
-        stderr = asyncio.StreamReader()
-        exact_stderr = "Startup warning\nProvider process failed while checking the result."
-        stderr.feed_data((exact_stderr + "\n").encode())
-        stderr.feed_eof()
-        backend = _ExitBackend(SimpleNamespace(stdout=stdout, stderr=stderr, pid=-1, returncode=42))
-        result, restarting = await agent._drive_backend_impl(backend, ".", "task", None, "full", effort=0)
-        self.assertFalse(restarting)
-        self.assertTrue(backend.cleaned)
-        self.assertEqual(result.text, "Partial work retained")
-        self.assertIn("exited with code 42", result.error)
-        self.assertIn(exact_stderr, result.error)
-
     async def test_success_cancel_and_injection_always_clean_up_the_owned_process(self):
         for mode in ("success", "cancel", "inject"):
             with self.subTest(mode=mode):

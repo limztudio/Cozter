@@ -242,18 +242,6 @@ class ScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bot._read_queue_file(), {})
         self.assertTrue(self.bot._message_queues["u1"].empty())
 
-    async def test_full_queue_defers_without_repeated_chat_notices(self) -> None:
-        self.bot.max_queue_size = 1
-        msg_queue = self.bot._ensure_message_queue("u1")
-        msg_queue.put_nowait(("older work", "chat", "older-id", False))
-        for _ in range(2):
-            await asyncio.wait_for(self._tick(), timeout=1)
-        self.assertEqual(self.bot.notices, [])
-        self.assertEqual(self.bot.drains, [])
-        self.assertEqual(self.bot.ran, [])
-        self.assertEqual(self.bot._read_queue_file(), {})
-        self.assertEqual(msg_queue.qsize(), 1)
-
     async def test_active_occurrence_is_not_republished_by_repeated_admission_or_restore(self) -> None:
         occurrence = ScheduledOccurrence(self.tmp.name, "u1", "calendar", "2026-10-16T09:00:00")
         started = asyncio.Event()

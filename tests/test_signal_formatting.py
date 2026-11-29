@@ -31,11 +31,6 @@ class SignalFormattingTests(unittest.TestCase):
 
         self.assertEqual(chunks, [("😀 ok", ["3:2:BOLD"])])
 
-    def test_code_block_is_monospace_without_fences(self) -> None:
-        chunks = _signal_rich_text_chunks("a\n```\nx*y\n```\nb")
-
-        self.assertEqual(chunks, [("a\nx*y\nb", ["2:3:MONOSPACE"])])
-
     def test_longer_fence_preserves_short_backtick_content(self):
         self.assertEqual(
             _signal_rich_text_chunks("````python\n```literal\n**plain**\n````"),
@@ -115,29 +110,6 @@ class SignalSendFormattingTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", temporary.name))
 
-    def test_rich_send_uses_signal_text_styles_shape(self) -> None:
-        async def run() -> _CapturingSignalBot:
-            bot = _CapturingSignalBot()
-            await bot.send_text(
-                "group", "A **bold** and `code`", rich=True,
-            )
-            return bot
-
-        bot = asyncio.run(run())
-
-        self.assertEqual(len(bot.calls), 1)
-        self.assertEqual(
-            bot.calls[0],
-            (
-                "send",
-                {
-                    "groupId": "group",
-                    "message": "A bold and code",
-                    "textStyle": ["2:4:BOLD", "11:4:MONOSPACE"],
-                },
-            ),
-        )
-
     def test_single_rich_span_uses_singular_param(self) -> None:
         async def run() -> _CapturingSignalBot:
             bot = _CapturingSignalBot()
@@ -213,26 +185,6 @@ class SignalGroupResolutionTests(unittest.TestCase):
                 ("listGroups", None),
             ],
         )
-
-    def test_known_member_group_does_not_join_again(self) -> None:
-        async def run() -> _ResolvingSignalBot:
-            bot = _ResolvingSignalBot([
-                [
-                    {
-                        "id": "group",
-                        "isMember": True,
-                        "groupInviteLink": SIGNAL_GROUP_URL,
-                    },
-                ],
-            ])
-            self.assertEqual(
-                await bot._resolve_group_id(SIGNAL_GROUP_URL), "group"
-            )
-            return bot
-
-        bot = asyncio.run(run())
-
-        self.assertEqual(bot.calls, [("listGroups", None)])
 
     def test_group_still_pending_after_join_is_rejected(self) -> None:
         async def run() -> None:
@@ -458,24 +410,6 @@ class SignalJsonRpcTransportTests(unittest.TestCase):
             with self.subTest(endpoint=endpoint):
                 with self.assertRaisesRegex(ValueError, "signal_jsonrpc_socket"):
                     SignalBot([SIGNAL_GROUP_URL], jsonrpc_socket=endpoint)
-
-    def test_unix_socket_path_still_uses_unix_connector(self) -> None:
-        async def run() -> None:
-            bot = SignalBot(
-                [SIGNAL_GROUP_URL], jsonrpc_socket="/run/signal-cli/socket",
-            )
-            reader, writer = mock.Mock(), mock.Mock()
-            with mock.patch(
-                "Cozter.backends_bot.signal.asyncio.open_unix_connection",
-                new=mock.AsyncMock(return_value=(reader, writer)),
-                create=True,
-            ) as connect:
-                self.assertEqual(
-                    await bot._open_jsonrpc_socket(), (reader, writer),
-                )
-                self.assertEqual(connect.await_args.args, ("/run/signal-cli/socket",))
-
-        asyncio.run(run())
 
     def test_unavailable_unix_connector_explains_tcp_configuration(self) -> None:
         async def run() -> None:

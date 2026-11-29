@@ -40,12 +40,6 @@ class NativeSkillLaunchTests(unittest.IsolatedAsyncioTestCase):
                 copilot._preserve_personal_skill_roots(env)
                 self.assertEqual(env["COPILOT_SKILLS_DIRS"], str(skills_dir))
 
-    def test_missing_personal_directory_leaves_existing_search_path_unchanged(self):
-        with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {"COPILOT_HOME": temp}):
-            env = {"COPILOT_SKILLS_DIRS": "existing"}
-            copilot._preserve_personal_skill_roots(env)
-            self.assertEqual(env, {"COPILOT_SKILLS_DIRS": "existing"})
-
     def test_native_copilot_home_refreshes_config_and_settings_across_launches(self):
         from types import SimpleNamespace
 

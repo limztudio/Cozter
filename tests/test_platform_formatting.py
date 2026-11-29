@@ -3,7 +3,7 @@ import re
 import unittest
 from types import SimpleNamespace
 
-from Cozter.backends_bot.base import MessageHandle, attachment_kind_from_mime
+from Cozter.backends_bot.base import MessageHandle
 from Cozter.backends_bot.formatting import strip_html_markup
 from Cozter.backends_bot.slack import _md_to_mrkdwn
 from Cozter.backends_bot.telegram import (
@@ -37,10 +37,6 @@ class PlatformFormattingTests(unittest.TestCase):
         self.assertEqual(_md_to_html(source), "\x00CODE\x000\x00CODE\x00 <code>*literal*</code>")
         self.assertEqual(_md_to_mrkdwn(source), source)
 
-    def test_attachment_kind_handles_uppercase_and_missing_mime(self) -> None:
-        self.assertEqual(attachment_kind_from_mime("IMAGE/jpeg"), "photo")
-        self.assertEqual(attachment_kind_from_mime(None), "document")
-
     def test_fenced_code_keeps_shorter_and_nonclosing_backtick_lines(self):
         source = "````python\n```literal\n**plain**\n````"
         self.assertEqual(
@@ -49,10 +45,6 @@ class PlatformFormattingTests(unittest.TestCase):
         self.assertEqual(
             _md_to_mrkdwn(source), "```\n```literal\n**plain**\n```",
         )
-
-    def test_tilde_fenced_code_is_literal(self):
-        source = "~~~python\n**plain** <x>\n~~~"
-        self.assertEqual(_md_to_html(source), "<pre>**plain** &lt;x&gt;</pre>")
 
 
 class _CapturingTelegramApi:

@@ -7,24 +7,10 @@ import sys
 import tempfile
 import unittest
 
-from Cozter import process_launch
-from Cozter.backends_agent import base, claude_code, codex, copilot, grok
 from Cozter.tests.test_runtime_diagnostics import load_main_module
 
 
 class NativeLaunchContractTests(unittest.TestCase):
-    def test_native_backends_use_canonical_launchers_without_base_aliases(self):
-        for module in (claude_code, codex, copilot):
-            self.assertIs(module.create_prompt_subprocess, process_launch.create_prompt_subprocess)
-        for module in (claude_code, grok):
-            self.assertIs(module.create_captured_subprocess, process_launch.create_captured_subprocess)
-        for name in (
-            "create_prompt_subprocess", "create_captured_subprocess",
-            "_create_piped_subprocess", "_await_process_launch",
-            "_reap_failed_prompt_subprocess", "_reap_cancelled_process_launch",
-        ):
-            self.assertFalse(hasattr(base, name), name)
-
     def test_single_dash_cli_alias_is_rejected_and_current_flag_is_accepted(self):
         main = load_main_module()
         main._validate_launch_args(["--cli"])

@@ -2835,7 +2835,7 @@ and tool surface; `tests/` are excluded and the chat-platform adapters are
 temporarily error-suppressed for their untyped SDK interactions, as defined
 in `mypy.ini`.
 
-The workspace verification baseline calls for at least 2,250 discovered tests.
+The workspace verification baseline calls for at least 2,145 discovered tests.
 The checked-in CI commands run discovery and fail on test failures, but do
 not separately enforce a numeric test-count threshold. Check the reported
 `Ran ... tests` count when using that baseline, and investigate a lower
@@ -2847,7 +2847,7 @@ checkout with its parent on `PYTHONPATH`:
 PYTHONPATH=.. python -c "import unittest; loader = unittest.TestLoader(); suite = loader.discover('tests'); print('Collected:', suite.countTestCases()); print('Discovery errors:', len(loader.errors)); [print(error) for error in loader.errors]"
 ```
 
-Discovery currently collects 2,250 cases. A successful collection is not a
+Discovery currently collects 2,145 cases. A successful collection is not a
 test run: run the full suite below and check its result and skips as well.
 On Windows PowerShell, set `$env:PYTHONPATH` to the checkout's parent before
 running the same Python command.

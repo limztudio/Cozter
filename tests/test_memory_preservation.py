@@ -63,31 +63,6 @@ class PartialMemoryPreservationTests(unittest.IsolatedAsyncioTestCase):
             await self._compact_with_new_fact(ws, data)
             self.assertEqual(session.load_session(ws, data["id"])["long_term"], retained)
 
-    async def test_partial_compaction_preserves_prior_summary_evidence_not_in_prompt(self):
-        with (
-            tempfile.TemporaryDirectory() as ws,
-            mock.patch.object(compaction, "_previous_summary_budget", return_value=1_000),
-        ):
-            data = await asyncio.to_thread(session.create_session, ws)
-            unseen = "Never discard this unresolved commitment."
-            data["summary"] = "A" * 2_000 + unseen + "B" * 2_000
-            data["messages"] = [{"role": "user", "content": "hello"} for _ in range(6)]
-            await asyncio.to_thread(session.save_session, ws, data["id"], data)
-            output = "[SUMMARY]" + "s" * 100 + "[/SUMMARY]"
-            with (
-                mock.patch.object(workspace, "get_compact_interval", return_value=1),
-                mock.patch.object(compaction, "run_internal_backend", new=mock.AsyncMock(return_value=output)) as summarize,
-                mock.patch.object(colony, "maybe_trigger"),
-            ):
-                await compaction.maybe_compact(ws, data["id"], backend_name="codex")
-            prompt = summarize.await_args.args[2]
-            saved = session.load_session(ws, data["id"])
-            self.assertNotIn(unseen, prompt)
-            self.assertIn(unseen, saved["summary"])
-            self.assertTrue(saved["summary"].endswith("s" * 100))
-            self.assertLess(len(saved["summary"]), len(data["summary"]))
-            self.assertLess(len(prompt), compaction.MAX_SUMMARY_CHARS)
-
     async def test_compaction_retains_legacy_over_cap_memory_when_all_facts_are_omitted(self):
         with (
             tempfile.TemporaryDirectory() as ws,

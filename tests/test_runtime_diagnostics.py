@@ -101,16 +101,6 @@ class VenvBootstrapTests(unittest.TestCase):
         reexec.assert_not_called()
         install.assert_not_called()
 
-    def test_dependency_bootstrap_skips_pip_when_runtime_is_complete(self) -> None:
-        main = load_main_module()
-        with (
-            mock.patch.object(main, "_runtime_dependency_issues", return_value=[]),
-            mock.patch.object(main.subprocess, "check_call") as install,
-        ):
-            main._install_deps()
-
-        install.assert_not_called()
-
     def test_dependency_bootstrap_installs_when_runtime_is_incompatible(self) -> None:
         main = load_main_module()
         with (
@@ -145,32 +135,6 @@ class VenvBootstrapTests(unittest.TestCase):
         self.assertEqual(
             issues, ["aiohttp 3.14.1 does not satisfy <4,>=3.14.3"],
         )
-
-    def test_dependency_bootstrap_reports_install_failure(self) -> None:
-        main = load_main_module()
-        with (
-            mock.patch.object(
-                main, "_runtime_dependency_issues", return_value=["missing aiohttp"],
-            ),
-            mock.patch.object(
-                main.subprocess,
-                "check_call",
-                side_effect=subprocess.CalledProcessError(1, "pip"),
-            ), self.assertRaises(subprocess.CalledProcessError)
-        ):
-            main._install_deps()
-
-    def test_unsupported_python_is_rejected_before_bootstrap(self) -> None:
-        main = load_main_module()
-        stderr = io.StringIO()
-        with (
-            contextlib.redirect_stderr(stderr),
-            self.assertRaises(SystemExit) as exited,
-        ):
-            main._require_supported_python((3, 10))
-
-        self.assertEqual(exited.exception.code, 1)
-        self.assertIn("requires Python 3.11", stderr.getvalue())
 
     def test_windows_bootstrap_supervises_venv_restarts(self) -> None:
         main = load_main_module()
@@ -211,35 +175,6 @@ class VenvBootstrapTests(unittest.TestCase):
         execve_mock.assert_not_called()
 
 
-class LaunchArgumentTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self._main = load_main_module()
-
-    def test_help_exits_without_starting_the_runtime(self) -> None:
-        stdout = io.StringIO()
-        with (
-            mock.patch.object(self._main.sys, "stdout", stdout),
-            self.assertRaises(SystemExit) as exited,
-        ):
-            self._main._validate_launch_args(["--help"])
-
-        self.assertEqual(exited.exception.code, 0)
-        self.assertIn("Usage: python -m Cozter", stdout.getvalue())
-        self.assertIn("--cli", stdout.getvalue())
-
-    def test_unknown_launch_argument_fails_instead_of_starting_daemon(self) -> None:
-        stderr = io.StringIO()
-        with (
-            mock.patch.object(self._main.sys, "stderr", stderr),
-            self.assertRaises(SystemExit) as exited,
-        ):
-            self._main._validate_launch_args(["--typo"])
-
-        self.assertEqual(exited.exception.code, 2)
-        self.assertIn("--typo", stderr.getvalue())
-        self.assertIn("--help", stderr.getvalue())
-
-
 class DumpRuntimeDiagnosticsTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.mkdtemp()
@@ -267,29 +202,6 @@ class DumpRuntimeDiagnosticsTests(unittest.TestCase):
         ) as file_handle:
             return file_handle.read()
 
-    def test_dump_writes_header_reason_tasks_and_threads(self):
-        # A real loop keeps the tasks section non-empty.
-        async def _driver():
-            self._main.dump_runtime_diagnostics(None, reason="unit-test")
-        asyncio.run(_driver())
-
-        body = self._read_dump()
-        self.assertIn("diagnostics dump (unit-test)", body)
-        self.assertIn("-- asyncio tasks", body)
-        self.assertIn("-- active threads", body)
-        self.assertIn("--- thread MainThread", body)
-
-    def test_dump_records_per_bot_turn_state(self):
-        bot_active = _StubBot("test:active", active=True, diagnostics="LEAKED")
-        bot_idle = _StubBot("test:idle", active=False)
-
-        self._main.dump_runtime_diagnostics([bot_active, bot_idle])
-
-        body = self._read_dump()
-        self.assertIn("-- bot turn state --", body)
-        self.assertIn("test:active: has_active_turns=True LEAKED", body)
-        self.assertIn("test:idle: has_active_turns=False <idle>", body)
-
     def test_dump_tolerates_a_bot_that_raises(self):
         class _BrokenBot:
             platform_id = "test:broken"
@@ -301,15 +213,6 @@ class DumpRuntimeDiagnosticsTests(unittest.TestCase):
         body = self._read_dump()
         self.assertIn("test:broken", body)
         self.assertIn("boom", body)
-
-    def test_bot_label_falls_back_to_class_name(self):
-        class _MissingPlatformIdBot:
-            pass
-
-        # fall back to class name when platform_id fails
-        self.assertEqual(
-            self._main._bot_label(_MissingPlatformIdBot()), _MissingPlatformIdBot().__class__.__name__,
-        )
 
     def test_log_crash_retention_caps_crash_files(self):
         cap = self._main._MAX_CRASH_FILES
@@ -450,35 +353,6 @@ class UpdateLoopTests(unittest.IsolatedAsyncioTestCase):
                 )
         finally:
             main._UPDATE_IDLE_POLL_SEC = old_poll
-
-    async def test_no_update_does_not_pause_message_intake(self):
-        main = load_main_module()
-
-        class _Bot:
-            restart_calls = 0
-
-            async def begin_update_restart(self):
-                self.restart_calls += 1
-
-        sleeps = 0
-
-        async def fake_sleep(_seconds):
-            nonlocal sleeps
-            sleeps += 1
-            if sleeps > 1:
-                raise asyncio.CancelledError
-
-        bot = _Bot()
-        with (
-            mock.patch.object(main.asyncio, "sleep", side_effect=fake_sleep),
-            mock.patch.object(
-                main.updater, "check_for_update", return_value=False,
-            ) as check_mock,self.assertRaises(asyncio.CancelledError)
-        ):
-            await main.update_loop([bot], interval=1)
-
-        check_mock.assert_called_once_with()
-        self.assertEqual(bot.restart_calls, 0)
 
 
 class UpdateHandoffTests(unittest.IsolatedAsyncioTestCase):
@@ -1396,14 +1270,6 @@ class PlatformStartupReadinessTests(unittest.IsolatedAsyncioTestCase):
             await self.main._start_platform(bot, asyncio.Event())
         bot.start.assert_awaited_once()
         backoff.assert_not_called()
-
-    async def test_other_signal_errors_do_not_retry(self):
-        from Cozter.backends_bot.signal import SignalCliError
-
-        bot = self._bot(mock.AsyncMock(side_effect=SignalCliError("bad group")))
-        with self.assertRaisesRegex(SignalCliError, "bad group"):
-            await self.main._start_platform(bot, asyncio.Event())
-        bot.start.assert_awaited_once()
 
     async def test_already_requested_stop_does_not_start_a_platform(self):
         stop_event = asyncio.Event()

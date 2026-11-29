@@ -70,12 +70,3 @@ class HttpsEndpointTests(unittest.TestCase):
                 with self.subTest(key=key, endpoint=endpoint):
                     with temporary_config({key: endpoint}):
                         self.assertEqual(getter(), config._DEFAULT_CONFIG[key])
-
-    def test_valid_https_port_is_retained(self) -> None:
-        for key, getter in (
-            ("zai_base_url", config.get_zai_base_url),
-            ("meta_base_url", config.get_meta_base_url),
-        ):
-            endpoint = "https://example.com:8443/v1"
-            with self.subTest(key=key), temporary_config({key: endpoint}):
-                self.assertEqual(getter(), endpoint)

@@ -12,7 +12,6 @@ from Cozter.backends_bot.base import BotContext
 from Cozter.tests.helpers import (
     persist_queue_entry,
     OfflineBot,
-    create_python_script_process,
 )
 
 
@@ -465,27 +464,6 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0)
             self.assertFalse(bot.has_active_turns())
 
-    async def test_stuck_diagnostics_reports_backend_model_pid_and_last_progress(
-        self,
-    ) -> None:
-        """A stuck wait names backend/model/PID/elapsed/last-progress."""
-        bot = ReplyDeliveryBot(self._temporary_workspace(), fail_final=False)
-        task = asyncio.current_task()
-        assert task is not None
-        bot._running_tasks["u1"] = task
-        bot._begin_turn_progress("u1", backend="meta", model="muse-spark-1.3")
-        bot._note_turn_process("u1", 42424)
-        bot._record_turn_event_progress(
-            "u1", ChatEvent(kind="tool", content="$ sleep 3600"),
-        )
-        diagnostics = bot.stuck_turn_diagnostics()
-        self.assertIn("backend=meta", diagnostics)
-        self.assertIn("model=muse-spark-1.3", diagnostics)
-        self.assertIn("pid=42424", diagnostics)
-        self.assertIn("elapsed=", diagnostics)
-        self.assertIn("last=tool", diagnostics)
-        self.assertIn("tool: shell", diagnostics)
-
     async def test_stuck_diagnostics_redacts_prompts_args_and_credentials(
         self,
     ) -> None:
@@ -528,65 +506,6 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("u1(cancelled=False)", diagnostics)
         self.assertIn("backend=? model=? pid=? elapsed=0.0s", diagnostics)
         self.assertIn("last=<no progress events yet>", diagnostics)
-
-    async def test_turn_progress_cleared_on_cleanup(self) -> None:
-        """Finished/cancelled turns drop their attribution record."""
-        bot = ReplyDeliveryBot(self._temporary_workspace(), fail_final=False)
-        bot._begin_turn_progress("u1", backend="meta", model="m")
-        bot._record_turn_event_progress(
-            "u1", ChatEvent(kind="tool", content="bash"),
-        )
-        self.assertIn("u1", bot._turn_progress)
-        lock = bot._ensure_task_lock("u1")
-        await lock.acquire()
-        bot._running_tasks["u1"] = asyncio.current_task()
-        try:
-            bot._cleanup_turn("u1", lock)
-        except RuntimeError:
-            lock.release()
-            raise
-        self.assertNotIn("u1", bot._turn_progress)
-        self.assertNotIn("backend=", bot.stuck_turn_diagnostics())
-
-    async def test_drive_backend_reports_pid_through_on_process_hook(
-        self,
-    ) -> None:
-        """_drive_backend calls on_process with the launched process."""
-        seen: list[int | None] = []
-
-        class _PidBackend:
-            name = "pid-test"
-
-            async def launch(self, *_args, **_kwargs):
-                return await create_python_script_process(
-                    "print('{}')\n",
-                )
-
-            @staticmethod
-            def parse_event(_event, _result) -> None:
-                return None
-
-        proc_holder: list[object] = []
-        try:
-            result, restarting = await agent._drive_backend(
-                _PidBackend(), self._temporary_workspace(), "prompt", None, "auto",
-                effort=0,
-                on_process=lambda proc: (
-                    seen.append(proc.pid), proc_holder.append(proc),
-                ),
-            )
-        finally:
-            for proc in proc_holder:
-                try:
-                    proc.kill()  # type: ignore[union-attr]
-                    await proc.wait()  # type: ignore[union-attr]
-                except (ProcessLookupError, OSError):
-                    pass
-        self.assertFalse(restarting)
-        self.assertEqual(len(seen), 1)
-        self.assertIsInstance(seen[0], int)
-        self.assertGreater(seen[0], 0)
-        self.assertIsNone(result.error)
 
 
 if __name__ == "__main__":

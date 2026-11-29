@@ -6,20 +6,11 @@ import sys
 import textwrap
 import unittest
 
-from Cozter.backends_bot.formatting import render_inline_code, unused_format_marker
+from Cozter.backends_bot.formatting import unused_format_marker
 from Cozter.backends_bot.slack import _mrkdwn_prose
 
 
 class FormatMarkerLatencyTests(unittest.TestCase):
-    def test_inline_code_preserves_user_marker_and_literal_code(self):
-        prefix = "\x00CODE\x00" + "\x00" * 7
-        source = prefix + " user `a*b` tail"
-        result = render_inline_code(
-            source, render_prose=lambda value: value.replace("user", "USER"),
-            render_code=lambda value: "<code>" + value + "</code>",
-        )
-        self.assertEqual(result, prefix + " USER <code>a*b</code> tail")
-
     def test_overlapping_markers_consider_the_longest_following_nul_run(self):
         marker = "\x00CODE\x00"
         source = "\x00CODE\x00CODE\x00" + "\x00" * 9

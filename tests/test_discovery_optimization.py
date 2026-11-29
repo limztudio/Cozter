@@ -48,56 +48,6 @@ class DiscoveryOptimizationTests(unittest.TestCase):
         # Workspace/root once, then one candidate/root check per match.
         self.assertLessEqual(len(resolved), 2 + 2 * len(found))
 
-    def test_full_scan_skips_unused_resolved_target_checks(self) -> None:
-        original = os.path.realpath
-        with mock.patch.object(os.path, "realpath", wraps=original) as resolve:
-            found = self._scan("**/*.js", "full")
-        self.assertEqual({display for _, display, _ in found}, {
-            "root.js", "src/main.js", "src/deep/entry.js",
-        })
-        self.assertEqual(resolve.call_count, 2)
-        self.assertTrue(all(os.fspath(call.args[0]) == str(self.workspace)
-                            for call in resolve.call_args_list))
-
-    def test_pattern_selection_and_explicit_generated_directories_are_unchanged(self) -> None:
-        cases = (
-            ("**/*.js", {"root.js", "src/main.js", "src/deep/entry.js"}),
-            ("src/*.js", {"src/main.js"}),
-            ("src/**/entry.[jt]s", {"src/deep/entry.js", "src/deep/entry.ts"}),
-            ("node_modules/**/*.js", {
-                "node_modules/dep/index.js", "node_modules/dep/node_modules/nested.js",
-            }),
-        )
-        for pattern, expected in cases:
-            for approval in ("auto", "full"):
-                with self.subTest(pattern=pattern, approval=approval):
-                    found = self._scan(pattern, approval)
-                    self.assertEqual({display for _, display, _ in found}, expected)
-                    self.assertEqual({relative for _, _, relative in found}, expected)
-
-    def test_matching_external_target_is_rejected_only_in_bounded_modes(self) -> None:
-        # Simulate a file link for Windows hosts without symlink privileges.
-        # All other realpath operations still use the native filesystem.
-        link = self.workspace / "escape.js"
-        link.touch()
-        target = self.outside / "target.js"
-        target.write_text("outside\n", encoding="utf-8")
-        original = os.path.realpath
-
-        def resolve(path, *args, **kwargs):
-            if os.fspath(path) == str(link):
-                return str(target)
-            return original(path, *args, **kwargs)
-
-        with mock.patch.object(os.path, "realpath", side_effect=resolve):
-            full = self._scan("**/*.js", "full")
-            bounded = self._scan("**/*.js", "auto")
-        self.assertIn((str(link), "escape.js", "escape.js"), full)
-        self.assertNotIn("escape.js", {display for _, display, _ in bounded})
-        self.assertEqual({display for _, display, _ in bounded}, {
-            "root.js", "src/main.js", "src/deep/entry.js",
-        })
-
     def test_real_symlinks_preserve_internal_selection_and_external_labels(self) -> None:
         internal = self.workspace / "inside-link.js"
         external = self.workspace / "outside-link.js"

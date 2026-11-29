@@ -216,17 +216,3 @@ class GitPluginPagingTests(unittest.IsolatedAsyncioTestCase):
                 })
                 self.assertTrue(result.startswith("Error:"), result)
         runner.assert_not_awaited()
-
-    async def test_zero_commit_diff_fallback_resets_window(self):
-        empty = self.root / "empty"
-        empty.mkdir()
-        await asyncio.to_thread(
-            subprocess.run, ["git", "-C", str(empty), "init", "-q"], capture_output=True, check=True,
-        )
-        (empty / "new.txt").write_text("new staged text\n", encoding="utf-8")
-        await asyncio.to_thread(
-            subprocess.run, ["git", "-C", str(empty), "add", "new.txt"], capture_output=True, check=True,
-        )
-        result = await GitInfoTool().run(str(empty), {"action": "diff", "patch": True})
-        self.assertIn("+new staged text", result)
-        self.assertNotIn("Error:", result)

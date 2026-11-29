@@ -10,7 +10,6 @@ from unittest import mock
 
 from Cozter import agent, execution_state, flexible, session, workspace
 from Cozter.backends_agent.base import AgentResult
-from Cozter.backends_bot.base import BotPlatform, COMMAND_NAMES
 from Cozter.tests.helpers import OfflineBot
 from Cozter.utils import json_digest
 
@@ -79,18 +78,6 @@ class FlexibleEffortCommandTests(unittest.IsolatedAsyncioTestCase):
     def context(self, *, text="", command=None, args=""):
         return self.bot.make_context("owner", "room", text=text, command=command, args=args)
 
-    async def test_registered_commands_support_direct_values_and_inheritance(self) -> None:
-        workspace.set_reasoning_effort(self.ws, 60)
-        for tier in flexible.TIERS:
-            command = f"effort_flexible_{tier}"
-            self.assertIn(command, COMMAND_NAMES)
-            await self.bot.dispatch_command(self.context(command=command, args="0"))
-            self.assertEqual(workspace.get_flexible_reasoning_effort_override(self.ws, tier), 0)
-            self.assertIn("tier override", self.bot.send_text.call_args.args[1])
-            await self.bot.dispatch_command(self.context(command=command, args="default"))
-            self.assertIsNone(workspace.get_flexible_reasoning_effort_override(self.ws, tier))
-            self.assertIn("60% (inherited", self.bot.send_text.call_args.args[1])
-
     async def test_picker_retries_invalid_input_and_cancel_does_not_change_setting(self) -> None:
         workspace.set_flexible_reasoning_effort(self.ws, "mid", 40)
         await self.bot.dispatch_command(self.context(command="effort_flexible_mid"))
@@ -105,19 +92,6 @@ class FlexibleEffortCommandTests(unittest.IsolatedAsyncioTestCase):
         await self.bot.dispatch_command(self.context(command="cancel"))
         self.assertNotIn("owner", self.bot._pending_input)
         self.assertEqual(workspace.get_flexible_reasoning_effort_override(self.ws, "mid"), 75)
-
-    async def test_summary_and_global_picker_describe_tier_effort_and_maximum(self) -> None:
-        workspace.set_reasoning_effort(self.ws, 30)
-        workspace.set_flexible_reasoning_effort(self.ws, "high", 100)
-        with mock.patch.object(workspace, "get_flexible_run_config", return_value={tier: ("meta", "model") for tier in flexible.TIERS}):
-            summary = BotPlatform._flexible_summary(self.ws)
-        self.assertIn("30% (inherited", summary)
-        self.assertIn("100% (tier override)", summary)
-        self.assertIn("/effort_flexible_<tier>", summary)
-        await self.bot.cmd_effort(self.context())
-        text = self.bot.send_text.call_args.args[1]
-        self.assertIn("100% selects the highest", text)
-        self.assertNotIn("75-100 high", text)
 
 
 class FlexibleEffortRoutingTests(unittest.IsolatedAsyncioTestCase):

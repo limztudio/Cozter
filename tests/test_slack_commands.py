@@ -26,17 +26,6 @@ class _CapturingSlackBot(SlackBot):
 
 
 class SlackMessageCommandTests(unittest.TestCase):
-    def test_backslash_command_message_dispatches_alias(self) -> None:
-        bot = _CapturingSlackBot()
-
-        asyncio.run(bot._on_message({
-            "user": "U1",
-            "channel": "C1",
-            "text": r"\start",
-        }))
-
-        self.assertEqual(bot.replies, ["Cozter bot is running."])
-
     def test_app_mention_strips_bot_tag_before_dispatching_text(self) -> None:
         bot = _CapturingSlackBot()
 

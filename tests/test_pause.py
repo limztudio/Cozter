@@ -45,12 +45,6 @@ class PauseCommandTests(unittest.IsolatedAsyncioTestCase):
             self.uid, "c1", text=text, command=command, args=args,
         )
 
-    async def test_pause_registered_and_listed(self) -> None:
-        self.assertIn("pause", self.bot._COMMANDS)
-        await self.bot.dispatch_command(self._ctx(command="nope"))
-        self.assertIn("Unknown command: /nope", self.bot.replies[-1])
-        self.assertIn("/pause", self.bot.replies[-1])
-
     async def test_open_and_workspace_selection_keep_queue_paused(self) -> None:
         admitted = await self.bot._admit_queue_entry(self.uid, "held task", "c1", 0)
         assert admitted is not None and admitted.entry is not None

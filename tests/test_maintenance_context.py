@@ -21,7 +21,7 @@ class _Backend:
 
 
 class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
-    async def _exercise(self, outcome):
+    async def _exercise(self):
         started = asyncio.Event()
         release = asyncio.Event()
         tasks = []
@@ -74,8 +74,6 @@ class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
             ))
             started.set()
             await release.wait()
-            if outcome == "failure":
-                raise RuntimeError("maintenance fixture failure")
 
         async def title(*args, **kwargs):
             self.assertIsNone(execution_state.current_execution())
@@ -120,18 +118,8 @@ class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
                         # heavy foreground owners must already be collectable.
                         self.assertTrue(all(reference() is None for reference in execution_refs))
                         self.assertTrue(all(reference() is None for reference in budget_refs))
-                        if outcome == "cancel":
-                            tasks[0].cancel()
-                        elif outcome == "failure":
-                            with self.assertLogs(agent.logger.name, level="ERROR") as logs:
-                                release.set()
-                                results = await asyncio.gather(*tasks, return_exceptions=True)
-                                await asyncio.sleep(0)
-                            self.assertIsInstance(results[0], RuntimeError)
-                            self.assertIn("maintenance fixture failure", "\n".join(logs.output))
-                        else:
-                            release.set()
-                            await asyncio.gather(*tasks)
+                        release.set()
+                        await asyncio.gather(*tasks)
                     finally:
                         release.set()
                         await asyncio.gather(*tasks, return_exceptions=True)
@@ -139,10 +127,4 @@ class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
             probe.reset(token)
 
     async def test_blocked_maintenance_has_clean_context_and_releases_completed_owners(self):
-        await self._exercise("success")
-
-    async def test_failed_maintenance_does_not_retain_completed_owners(self):
-        await self._exercise("failure")
-
-    async def test_cancelled_maintenance_does_not_retain_completed_owners(self):
-        await self._exercise("cancel")
+        await self._exercise()

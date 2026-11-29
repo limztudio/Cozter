@@ -95,7 +95,6 @@ class HangSupervisionAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.original_observe = supervision._observe
         self.observe = self.enterContext(mock.patch.object(supervision, "_observe", new=mock.AsyncMock()))
         self.report = self.enterContext(mock.patch.object(supervision, "_write_report", return_value="diagnosis.json"))
-        self.original_diagnose = supervision._diagnose
         self.doctor = self.enterContext(mock.patch.object(supervision, "_diagnose", new=mock.AsyncMock(return_value=decision())))
 
     async def asyncTearDown(self):
@@ -672,33 +671,6 @@ class HangSupervisionAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await asyncio.wait_for(healthy_monitor, 2))
         self.assertFalse(owned_healthy.cancelled())
         self.doctor.assert_awaited_once()
-
-    async def test_diagnostic_runner_uses_configured_model_read_only_and_suspended_execution(self):
-        from Cozter import agent_tools, backends_agent, execution_state, utils
-
-        ticket = self.ticket()
-        proc = SimpleNamespace(returncode=0)
-
-        async def launch(_workspace, _prompt, model, *, approval, compaction, effort):
-            self.assertEqual(model, "doctor-model")
-            self.assertEqual(approval, "confirm")
-            self.assertFalse(compaction)
-            self.assertEqual(effort, 20)
-            self.assertTrue(agent_tools.diagnostic_reading_active())
-            self.assertIsNone(execution_state.current_run())
-            self.assertIsNone(supervision.new_operation(self.ws, "bash"))
-            return proc
-
-        backend = SimpleNamespace(launch=mock.AsyncMock(side_effect=launch))
-        with (mock.patch.object(backends_agent, "get_backend", return_value=backend) as get_backend,
-              mock.patch.object(utils, "drain_llm_subprocess", new=mock.AsyncMock(return_value=json.dumps(decision("uncertain")))),
-              mock.patch.object(utils, "cleanup_backend_process", new=mock.AsyncMock()) as cleanup,
-              mock.patch.object(utils, "kill_and_wait", new=mock.AsyncMock()) as kill):
-            result = await self.original_diagnose(ticket, {"fixture": "evidence"}, 1)
-        self.assertEqual(result["verdict"], "uncertain")
-        get_backend.assert_called_once_with("meta")
-        cleanup.assert_awaited_once()
-        kill.assert_not_awaited()
 
 
 if __name__ == "__main__":

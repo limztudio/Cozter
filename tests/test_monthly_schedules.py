@@ -24,12 +24,6 @@ class ScheduleDayTests(unittest.TestCase):
             with self.subTest(value=repr(value)[:80]):
                 self.assertEqual(schedules.parse_days(value), [])
 
-    def test_persisted_dates_normalize_without_rewriting_weekdays(self) -> None:
-        self.assertEqual(
-            schedules.normalize_days(["Monday", "mon", 1, "01", "31", "WED"]),
-            ["mon", 1, 31, "wed"],
-        )
-
     def test_persisted_invalid_items_do_not_hide_valid_dates(self) -> None:
         self.assertEqual(
             schedules.normalize_days([

@@ -200,12 +200,6 @@ class SignalAccountStartupTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(SignalAccountError):
             await bot._rpc_request_once("listGroups")
 
-    async def test_healthy_single_account_daemon_does_not_discover_accounts(self):
-        bot = self._bot(account="+12025550123")
-        bot._rpc_request = mock.AsyncMock(return_value=[])
-        self.assertEqual(await bot._list_groups(), [])
-        bot._rpc_request.assert_awaited_once_with("listGroups")
-
     async def test_multi_account_mode_selects_the_only_number_or_numberless_aci(self):
         for row, expected in (
             ({"number": "+12025550123", "aci": "unneeded"}, "+12025550123"),

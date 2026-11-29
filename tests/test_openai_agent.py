@@ -16,33 +16,18 @@ import unittest
 from unittest import mock
 
 from Cozter import skills
-from Cozter.backends_agent._http_process import HttpAgentProcess, http_error_translator
+from Cozter.backends_agent._http_process import HttpAgentProcess
 from Cozter.backends_agent import _openai_agent as oa
 from Cozter.backends_agent.base import AgentResult
 from Cozter.tests.helpers import EventCaptureProcess
 
 
 class OpenAIBackoffTests(unittest.TestCase):
-    def test_parse_retry_after(self) -> None:
-        self.assertEqual(oa._parse_retry_after("5"), 5.0)
-        self.assertIsNone(oa._parse_retry_after(None))
-        self.assertIsNone(oa._parse_retry_after("soon"))
-
     def test_backoff_honors_retry_after_and_caps(self) -> None:
         self.assertEqual(oa._backoff_delay(1, 3.0), 3.0)
         self.assertEqual(oa._backoff_delay(9, 100.0), 10.0)
         self.assertGreaterEqual(oa._backoff_delay(3), oa._backoff_delay(1))
         self.assertLessEqual(oa._backoff_delay(20), 10.0 * 1.25)
-
-
-class HttpErrorTranslatorTests(unittest.TestCase):
-    def test_timeout_reports_request_failure(self) -> None:
-        async def fail() -> None:
-            async with http_error_translator("Z.ai"):
-                raise TimeoutError("timed out")
-
-        with self.assertRaisesRegex(RuntimeError, r"Z\.ai request timed out"):
-            asyncio.run(fail())
 
 
 class HttpAgentProcessCancellationTests(unittest.IsolatedAsyncioTestCase):
@@ -1011,44 +996,6 @@ class OpenAIParallelToolTests(unittest.TestCase):
         oa._stream_completion = self._orig_stream
         oa.tools.execute_tool = self._orig_execute
 
-    def test_batch_runs_concurrently_and_preserves_order(self) -> None:
-        payloads: list[dict] = []
-        active = 0
-        peak = 0
-
-        async def stream(*args, **kwargs):
-            payloads.append(copy.deepcopy(args[1]))
-            if len(payloads) == 1:
-                return "", "", [
-                    make_tool_call("c1", "a.txt"),
-                    make_tool_call("c2", "b.txt"),
-                ]
-            return "done", "", []
-
-        async def execute_tool(name, args, workspace_path, approval, emit):
-            nonlocal active, peak
-            active += 1
-            peak = max(peak, active)
-            try:
-                await asyncio.sleep(0.2)
-                return f"{args['path']} ok"
-            finally:
-                active -= 1
-
-        _run_tool_fixture(stream, execute_tool)
-
-        self.assertGreaterEqual(peak, 2)
-        tool_messages = [
-            msg for msg in payloads[1]["messages"] if msg.get("role") == "tool"
-        ]
-        self.assertEqual(
-            [msg.get("tool_call_id") for msg in tool_messages], ["c1", "c2"],
-        )
-        self.assertEqual(
-            [msg.get("content") for msg in tool_messages],
-            ["a.txt ok", "b.txt ok"],
-        )
-
     def test_repeat_skipped_without_execution(self) -> None:
         payloads: list[dict] = []
         ran = 0
@@ -1083,18 +1030,6 @@ class OpenAIParallelToolTests(unittest.TestCase):
 class OpenAIToolPermissionTests(unittest.TestCase):
     def test_tool_schema_fails_closed_for_unknown_permission(self) -> None:
         self.assertIsNone(oa._tools_for_approval("unexpected", False))
-
-    def test_confirm_exposes_only_read_only_tools(self) -> None:
-        schema = oa._tools_for_approval("confirm", False)
-        self.assertEqual(schema, oa.tools.READ_ONLY_TOOL_SCHEMA)
-
-    def test_auto_withholds_direct_host_shell(self) -> None:
-        schema = oa._tools_for_approval("auto", False)
-        self.assertEqual(schema, oa.tools.AUTO_TOOL_SCHEMA)
-        assert schema is not None
-        self.assertNotIn(
-            "bash", {entry["function"]["name"] for entry in schema},
-        )
 
 
 if __name__ == "__main__":

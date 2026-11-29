@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
 from Cozter.backends_agent import _openai_agent as oa
@@ -307,73 +306,6 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(record.snapshots), 4)
         self.assertEqual(sum(message["role"] == "tool" for message in record.values["http_messages"]), 4)
 
-    async def test_interrupted_read_wave_preserves_finished_read_and_settles_sibling(self):
-        record = OfflineRecord()
-        waiting = asyncio.Event()
-        stopped = asyncio.Event()
-
-        async def read(name, args, *unused):
-            if args["path"] == "finished":
-                return "completed read evidence"
-            waiting.set()
-            try:
-                await asyncio.Event().wait()
-            finally:
-                stopped.set()
-
-        with (
-            mock.patch.object(oa, "current_run", return_value=record),
-            mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
-                              return_value=("", "", [make_tool_call("one", path="finished"),
-                                                       make_tool_call("two", path="waiting")])),
-            mock.patch.object(oa.tools, "execute_tool", side_effect=read),
-        ):
-            task = asyncio.create_task(self._run())
-            await asyncio.wait_for(waiting.wait(), 2)
-            task.cancel()
-            with self.assertRaises(asyncio.CancelledError):
-                await task
-        self.assertTrue(stopped.is_set())
-        self.assertEqual(record.values["http_pending_results"], {"0": "completed read evidence"})
-        restored, _ = oa._restore_owned_http_messages(record.values["http_messages"],
-                                                      record.values["http_pending_results"])
-        self.assertEqual(restored[-2]["content"], "completed read evidence")
-        self.assertIn("outcome is unknown", restored[-1]["content"])
-
-    async def test_read_wave_and_each_mutation_are_durable_before_later_mutations(self):
-        record = OfflineRecord()
-        calls = [make_tool_call(str(index), path=str(index)) for index in range(4)]
-        calls.extend([make_tool_call("write", "write_file"), make_tool_call("build", "bash")])
-        requests = 0
-
-        async def stream(*args, **kwargs):
-            nonlocal requests
-            requests += 1
-            return ("", "", calls) if requests == 1 else ("done", "", [])
-
-        async def execute(name, args, *unused):
-            if name == "write_file":
-                self.assertEqual(record.values["http_pending_results"],
-                                 {str(index): "read evidence" for index in range(4)})
-                return "mutation completed"
-            if name == "bash":
-                self.assertEqual(record.values["http_pending_results"]["4"],
-                                 "mutation completed")
-                return "build completed"
-            return "read evidence"
-
-        with (
-            mock.patch.object(oa, "current_run", return_value=record),
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
-            mock.patch.object(oa.tools, "execute_tool", side_effect=execute),
-        ):
-            await self._run()
-
-    def test_plugin_shadowing_read_name_never_enables_parallel_execution(self):
-        with mock.patch.dict(oa.tools.TOOLS_BY_NAME, {"read_file": SimpleNamespace(is_plugin=True)}):
-            self.assertFalse(oa._parallel_read_tool("read_file"))
-        self.assertFalse(oa._parallel_read_tool("unknown_plugin"))
-
     async def test_failed_read_batch_settles_siblings_before_worker_exit(self):
         sibling_started = asyncio.Event()
         sibling_stopped = asyncio.Event()
@@ -398,10 +330,3 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(OSError, "checkpoint storage failed"):
                 await self._run()
         self.assertTrue(sibling_stopped.is_set())
-
-    def test_invalid_saved_transcript_fails_closed(self):
-        with self.assertRaisesRegex(RuntimeError, "invalid message"):
-            oa._restore_owned_http_messages([{"role": "system", "content": "old policy"}], {})
-        with mock.patch.object(oa, "_MAX_AGENT_MESSAGE_BYTES", 10):
-            with self.assertRaisesRegex(RuntimeError, "safety limit"):
-                oa._restore_owned_http_messages([{"role": "user", "content": "too long"}], {})

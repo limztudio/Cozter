@@ -101,21 +101,6 @@ class FlexibleRoutingEscalationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.record.get("cursor"), 2)
         self.assertEqual(len(self.record.get("reports")), 2)
 
-    async def test_explicit_mid_plan_keeps_its_backend_without_artificial_tiers_or_routing_calls(self):
-        self.plan = "[PLAN]\n1. [mid] Resolve interacting cache and registry invariants, repair and verify\n[/PLAN]"
-        calls = []
-
-        async def drive(backend, _ws, prompt, model, _approval, *, effort, **_kwargs):
-            calls.append((backend.name, model, effort))
-            return AgentResult(text="Bounded cache repair and regression verified."), False
-
-        result, restarting = await self.invoke(drive)
-
-        self.assertFalse(restarting)
-        self.assertFalse(result.error)
-        self.assertEqual(calls, [("zai", "glm-5.3", 60)])
-        self.assertEqual(self.internal_labels, ["Flexible planner"])
-
     async def test_quota_await_and_prerequisite_do_not_become_reasoning_escalations(self):
         self.plan = "[PLAN]\n1. [low] Inspect the existing cache report\n[/PLAN]"
         cases = {

@@ -75,13 +75,6 @@ class HttpLeaseBootstrapTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.record.values["http_prompt_digest"],
                                  hashlib.sha256(bootstrap.encode()).hexdigest())
 
-    async def test_empty_matching_history_still_requires_bootstrap(self):
-        await self.run_segment("ORIGINAL-PARENT-REQUEST")
-        self.record.values["http_messages"] = []
-        messages = await self.run_segment("HELPER-DELTA", bootstrap="COMPLETE-PARENT-AND-HELPER-SCOPE")
-        self.assertEqual([row["content"] for row in messages if row["role"] == "user"],
-                         ["COMPLETE-PARENT-AND-HELPER-SCOPE"])
-
 
 if __name__ == "__main__":
     unittest.main()

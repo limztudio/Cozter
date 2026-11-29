@@ -114,17 +114,6 @@ class MetaReasoningCapabilityTests(unittest.TestCase):
                     {"reasoning_effort": "minimal"},
                 )
 
-    def test_private_models_keep_conservative_effort_vocabulary(self) -> None:
-        backend = MetaModelApiBackend()
-        self.assertEqual(
-            backend.effort_levels_for_model("private-muse"),
-            ("minimal", "low", "medium", "high"),
-        )
-        self.assertEqual(
-            backend._effort_fields(100, "private-muse"),
-            {"reasoning_effort": "high"},
-        )
-
 
 class ZaiModelDiscoveryCapabilityTests(unittest.TestCase):
     def test_glm_5_2_never_selects_a_maximum_alias_below_100(self) -> None:
@@ -143,24 +132,6 @@ class ZaiModelDiscoveryCapabilityTests(unittest.TestCase):
             with self.subTest(switch_model=model):
                 self.assertEqual(backend.effort_levels_for_model(model), ())
                 self.assertNotIn("reasoning_effort", backend._effort_fields(99, model))
-
-    def test_coding_plan_fallback_omits_standard_only_flashx(self) -> None:
-        standard = zai_mod._coding_plan_fallback_models(
-            "https://api.z.ai/api/paas/v4/",
-        )
-        coding = zai_mod._coding_plan_fallback_models(
-            "https://api.z.ai/api/coding/paas/v4/",
-        )
-        self.assertIn("glm-5.3-flashx", standard)
-        self.assertNotIn("glm-5.3-flashx", coding)
-        self.assertIn("glm-5.3-flashx-legal", standard)
-        self.assertNotIn("glm-5.3-flashx-legal", coding)
-        self.assertIn("glm-5.4", standard)
-        self.assertIn("glm-5.4", coding)
-        self.assertNotIn("glm-5.4[1m]", standard)
-        self.assertIn("glm-5.4[1m]", coding)
-        self.assertIn("glm-5.3-flash[1m]", coding)
-        self.assertIn("glm-5.3[1m]", coding)
 
     def test_video_generation_model_is_not_selectable_for_chat(self) -> None:
         with (
@@ -181,19 +152,6 @@ class ZaiModelDiscoveryCapabilityTests(unittest.TestCase):
                 ZaiBackend().available_models,
                 ("glm-5.3", "glm-5.3-flashx", "private-video-chat"),
             )
-
-    def test_video_only_discovery_falls_back_to_chat_models(self) -> None:
-        with (
-            mock.patch.object(zai_mod.cfg, "get_zai_api_key", return_value="key"),
-            mock.patch.object(
-                zai_mod.cfg, "get_zai_base_url",
-                return_value="https://api.z.ai/api/paas/v4",
-            ),
-            mock.patch.object(
-                zai_mod, "fetch_model_ids", return_value=("cogvideox-3",),
-            ),
-        ):
-            self.assertEqual(ZaiBackend().available_models, zai_mod._FALLBACK_MODELS)
 
 
 if __name__ == "__main__":

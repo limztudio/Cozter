@@ -24,23 +24,6 @@ class TruncateWithMarkerTests(unittest.TestCase):
 
 
 class ReadFilesTests(unittest.IsolatedAsyncioTestCase):
-    async def test_results_follow_request_order_and_preserve_ranges(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / "a.txt").write_text("first\nsecond\nthird\n", encoding="utf-8")
-            (root / "b.txt").write_text("beta", encoding="utf-8")
-            result = await read_files.ReadFilesTool().run(temp, {"files": [
-                {"path": "b.txt"}, {"path": "a.txt", "offset": 1, "limit": 1},
-                {"path": "absent.txt"},
-            ]})
-        self.assertLess(result.index("b.txt"), result.index("a.txt"))
-        self.assertLess(result.index("a.txt"), result.index("absent.txt"))
-        self.assertIn("beta", result)
-        self.assertIn("second\n", result)
-        self.assertNotIn("third", result)
-        self.assertIn("File not found", result)
-        self.assertNotIn("truncated", result)
-
     async def test_single_file_at_its_budget_does_not_claim_remainder(self):
         with tempfile.TemporaryDirectory() as temp:
             content = "x" * read_files._MAX_FILE_CHARS

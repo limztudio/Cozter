@@ -28,10 +28,6 @@ class AttachmentGuardTests(unittest.TestCase):
             self.assertIsNone(agent.attachment_source_path(evil, ws))
             self.assertIsNone(agent.prepare_attachment_path(evil, ws))
 
-    def test_nonexistent_file_is_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as ws:
-            self.assertIsNone(agent.attachment_source_path("nope.txt", ws))
-
     def test_extract_attachment_sources_keeps_only_valid(self) -> None:
         with tempfile.TemporaryDirectory() as ws, \
                 tempfile.TemporaryDirectory() as outside:

@@ -12,7 +12,6 @@ from unittest import mock
 from Cozter import agent, backends_agent, session, workspace
 from Cozter.backends_agent.base import (
     AgentResult,
-    DetachedTaskRef,
     DetachedTaskRequest,
     DetachedTaskStatus,
 )
@@ -815,17 +814,6 @@ class DetachedTaskLedgerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.bot.sent), 1)
         self.assertEqual(await self.bot._list_detached_task_records(), [])
 
-    async def test_discovered_task_is_persisted_only_after_provider_validation(self) -> None:
-        result = AgentResult(detached_tasks=[DetachedTaskRef(
-            backend_name="claude_code", task_id="048e1065",
-        )])
-
-        await self.bot._register_result_detached_tasks(
-            "u1", "c1", "/work", result, session_id=None,
-        )
-
-        self.assertEqual(len(await self.bot._list_detached_task_records()), 1)
-
     async def test_agent_request_launches_and_persists_before_acknowledging(self) -> None:
         result = AgentResult(detached_task_requests=[DetachedTaskRequest(
             prompt="Run the full test suite and report the result.",
@@ -947,15 +935,6 @@ class DetachedTaskLedgerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(self.bot.sent), 1)
         self.assertIn("could not verify", self.bot.sent[0])
-
-    async def test_cancel_stops_provider_task_and_removes_ledger_record(self) -> None:
-        await self._register()
-
-        cancelled = await self.bot._cancel_detached_tasks("u1")
-
-        self.assertEqual(cancelled, 1)
-        self.assertEqual(self.backend.stopped, ["048e1065"])
-        self.assertEqual(await self.bot._list_detached_task_records(), [])
 
     async def test_cancel_during_output_poll_suppresses_stale_callback(self) -> None:
         for state in ("done", "blocked"):

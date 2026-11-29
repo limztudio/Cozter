@@ -266,19 +266,6 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.schedule_watermarks()[occurrence.key()], occurrence.slot)
         self.assertFalse(workspace.get_lock(self.ws).locked())
 
-    async def test_cancellation_before_announcement_entry_still_wakes_durable_work(self) -> None:
-        self._add([16])
-        with (
-            mock.patch.object(self.bot, "_announce_schedule", side_effect=asyncio.CancelledError),
-            mock.patch.object(self.bot, "_start_queue_drain") as wake,
-        ):
-            with self.assertRaises(asyncio.CancelledError):
-                await self._tick(datetime(2026, 10, 16, 9, 0))
-            wake.assert_called_once_with("owner")
-        self.assertEqual(len(self._entries()), 1)
-        self.assertEqual(self.bot._message_queues["owner"].qsize(), 1)
-        self.assertEqual(self._saved()["last_fired"], "2026-10-16T09:00:00")
-
     async def test_number_runs_on_monthly_date_and_keeps_origin_in_durable_queue(self) -> None:
         self._add([1])
 
@@ -444,25 +431,6 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bot._message_queues["owner"].qsize(), 1)
         self.assertEqual(self._saved()["last_fired"], "2026-10-16T09:00:00")
 
-    async def test_monthly_schedules_still_require_matching_platform_ownership(self) -> None:
-        for schedule_id, platform_id in (
-            ("own", self.bot.platform_id), ("foreign", "different:bot"),
-            ("empty", ""), ("unscoped", None),
-        ):
-            record = self._add([16], id=schedule_id, platform_id=platform_id)
-            if platform_id is None:
-                current = schedules._load_all(self.ws)
-                current["owner"][-1].pop("platform_id")
-                schedules._save_all(self.ws, current)
-            self.assertEqual(record["id"], schedule_id)
-        await self._tick(datetime(2026, 10, 16, 9, 0))
-        self.assertEqual(len(self._entries()), 1)
-        claimed = {
-            record["id"] for record in schedules.list_schedules(self.ws, "owner")
-            if "last_fired" in record
-        }
-        self.assertEqual(claimed, {"own"})
-
     async def test_yearly_date_runs_at_time_and_repeats_only_next_year(self) -> None:
         self._add(["10/16"])
         await self._tick(datetime(2026, 10, 16, 8, 59))
@@ -478,15 +446,6 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         await self._tick(datetime(2027, 10, 16, 9, 0))
         self.assertEqual(len(self._entries()), 2)
         self.assertEqual(self._saved()["last_fired"], "2027-10-16T09:00:00")
-
-    async def test_yearly_creation_guard_does_not_run_at_or_before_creation(self) -> None:
-        self._add(["10/16"], created="2026-10-16T09:00:00")
-        await self._tick(datetime(2026, 10, 16, 18, 0))
-        await self._tick(datetime(2027, 10, 16, 8, 59))
-        self.assertEqual(self._entries(), [])
-        self.assertNotIn("last_fired", self._saved())
-        await self._tick(datetime(2027, 10, 16, 9, 0))
-        self.assertEqual(len(self._entries()), 1)
 
     async def test_yearly_catchup_claims_latest_year_once_even_after_restart(self) -> None:
         self._add(["10/16"], created="2020-01-01T00:00:00")

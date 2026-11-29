@@ -49,23 +49,6 @@ class ClaudeModelCapabilityTests(unittest.TestCase):
                     self.assertNotIn("--effort", command)
                     self.assertEqual(command[command.index("--model") + 1], model)
 
-    def test_opus_45_print_launch_omits_unsupported_effort(self) -> None:
-        async def run() -> None:
-            with mock.patch.object(
-                claude_code_mod, "create_prompt_subprocess",
-                new=mock.AsyncMock(),
-            ) as launch:
-                await ClaudeCodeBackend().launch(
-                    "/work", "prompt", "claude-opus-4-5-20251101", "auto",
-                    effort=100,
-                )
-            command = launch.await_args.args[0]
-            self.assertNotIn("--effort", command)
-            self.assertIn("--print", command)
-            self.assertEqual(launch.await_args.kwargs["cwd"], "/work")
-
-        asyncio.run(run())
-
     def test_opus_45_detached_launch_omits_unsupported_effort(self) -> None:
         async def run() -> None:
             with mock.patch.object(

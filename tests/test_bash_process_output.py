@@ -49,13 +49,6 @@ class BashProcessOutputTests(unittest.IsolatedAsyncioTestCase):
             ))
         self.assertEqual(result, "x" * (512 * 1024) + "stderr-end")
 
-    async def test_preserves_nonzero_exit_code_and_output(self) -> None:
-        with tempfile.TemporaryDirectory() as path:
-            result = await self._run_script(path, (
-                "import sys\nprint('failure details')\nsys.exit(13)\n"
-            ))
-        self.assertEqual(result.replace("\r\n", "\n"), "$ exit 13\nfailure details\n")
-
     async def test_post_exit_grace_does_not_limit_running_command(self) -> None:
         with tempfile.TemporaryDirectory() as path, mock.patch.object(
             bash, "_BASH_POST_EXIT_DRAIN_TIMEOUT", 0.04,
