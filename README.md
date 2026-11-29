@@ -534,8 +534,9 @@ pause that job and hold later work until guidance arrives or `/stop` cancels
 it. These count limits do not change permissions, models, reasoning effort,
 context/output bounds, or provider quotas. `update_idle_timeout` (default 1200s)
 controls how often the auto-update loop dumps diagnostics while waiting for
-active turns; it
-keeps waiting instead of restarting through active work.
+active turns; single turns finish normally instead of being interrupted, while
+multi-attempt jobs yield at their next durable queue checkpoint when an update
+handoff is waiting (`_update_handoff_pending`) and resume after restart.
 An already-applied local commit is detected before contacting the remote, so
 network delays do not postpone recognition or activation of that update.
 Background updater Git processes retain cached credentials and disable
@@ -653,16 +654,18 @@ daemon startup and fails closed to `deny` if introduced while the daemon runs.
 
 `show_usage` (default `true`) appends a compact per-turn token/cost footer
 (e.g. `📊 12.5k in · 28 out · $0.01`) after each reply, for backends that
-report usage — `codex` (`turn.completed`) and `claude_code` / `grok` / `antigravity_cli`
+report usage — `codex` (`turn.completed`, converting cumulative resumed thread
+totals into per-turn deltas) and `claude_code` / `grok` / `antigravity_cli`
 (`result`). Other backends stay silent. Set it to `false` to suppress
 the footer.
 
-Pending chat turns on daemon platforms are persisted in
+Pending chat turns are persisted in
 `Cozter/.config/queue_<platform>.sqlite3`, so clean restarts, auto-updates,
 and crash recovery do not drop already accepted messages. Platform IDs
 are sanitized for those filenames; for example the CLI's stable platform
-key `cli:local` maps to `queue_cli_local.sqlite3`. CLI mode does not restore
-saved prompt-queue entries after a restart.
+key `cli:local` maps to `queue_cli_local.sqlite3`. Both daemon platforms and
+CLI mode call `restore_queues()` at startup to restore saved prompt-queue
+entries and staged final replies.
 
 Queue admission has one commit point for the job and its scheduled occurrence.
 All message and schedule producers share a serialized admission barrier; the
@@ -693,7 +696,7 @@ idempotency key: texts (and the usage footer) send synchronously first,
 then pictures upload in a per-chat background chain, so the turn returns
 as soon as texts are out and the next queued turn's agent work overlaps
 the uploads; the next reply's texts wait for the earlier tail first,
-preserving order without blocking agent work. CLI mode likewise restores staged final text after restart.
+preserving order without blocking agent work. CLI mode likewise restores persisted queues and staged final text after restart.
 
 For Signal, `signal-cli` must already be installed, registered, and
 running as a JSON-RPC daemon. Each invite URL in `signal_group_urls` is
@@ -716,10 +719,13 @@ that grows from one second to at most thirty seconds; shutdown cancels that
 wait. Invalid configuration remains an explicit error. Queues and schedules
 start after the group lookup and receive subscription are ready.
 
-Platform startup attempts run independently. A platform waiting for its
-transport does not delay a healthy platform's queues, startup announcement,
-or the updater. Retry requires successful cleanup of the failed attempt;
-configuration, durable-state and cleanup errors remain visible failures.
+Platform startup attempts run independently across Telegram, Slack, and Signal
+with the same 1-to-30-second readiness retry (`PlatformNotReadyError` on
+transient Telegram network failures, Slack HTTP/socket/rate-limit errors, or
+Signal transport/account errors). A platform waiting for its transport does not
+delay a healthy platform's queues, startup announcement, or the updater. Retry
+requires successful cleanup of the failed attempt; configuration,
+durable-state and cleanup errors remain visible failures.
 Shutdown owns and joins startup attempts and queue consumers before closing
 transports. Cancelling an incoming handler leaves its accepted job with the
 owned consumer; `/stop` explicitly cancels that consumer and clears the work.
@@ -1090,7 +1096,7 @@ are visible without guessing.
 deliveries for that user, and freezes a live turn in place without
 discarding its queued work. Commands such as `/open` and their input prompts
 leave the hold in place. A new task message or file resumes the held work
-and runs the new task. A bare resume word (`resume`, `continue`, `proceed`,
+and runs the new task. A bare resume word (`resume`, `resumed`, `continue`, `proceed`,
 `unpause`, `go on`) or an attachment without a task caption only wakes the
 held work. `/stop` cancels the work and clears the hold.
 
@@ -1191,8 +1197,8 @@ the scheduler or agent indefinitely. They run autonomously and can
 not overtake an unfinished job that is waiting for a collaborative
 `[[await]]` answer. A separate answer pause armed after delivery of a completed
 reply holds normal chat entries, but scheduled entries may still run. CLI mode
-accepts `/reserve` but does not currently run a scheduler or restore queued turns
-after a restart.
+accepts `/reserve` and restores persisted queued turns after a restart, though it
+does not run the background scheduler loop.
 
 ## Files and attachments
 
@@ -1288,10 +1294,11 @@ turns in status and diagnostics.
 
 ## Plugins
 
-The built-in HTTP-toolkit includes filesystem, shell, search, and fetch
+The built-in HTTP-toolkit includes filesystem, skill, shell, search, and fetch
 tools: `bash`, `read_file`, `read_files`, `write_file`, `edit_file`, `multi_edit`,
 `apply_patch`, `delete_file`, `copy_file`, `move_file`, `make_dir`,
-`list_dir`, `tree`, `glob`, `grep`, `web_search`, and `web_fetch`.
+`list_dir`, `tree`, `glob`, `grep`, `web_search`, `web_fetch`, `list_skills`,
+and `read_skill`.
 For build/test/verify work the `bash` tool description directs the model
 to run until completion or cancellation, capture output to a file,
 grep the full log for error/warning/exception/traceback, and never claim
@@ -1517,7 +1524,9 @@ parsing run on helper threads over the existing 5 MiB response cap; network
 contexts close on cancellation while that bounded CPU work can finish without
 side effects.
 `web_fetch` instead uses a public-network-only client with redirect targets
-validated individually, preventing redirects into private addresses.
+validated individually, preventing redirects into private, loopback,
+link-local, scoped IPv6, `6to4`/`Teredo` transition, or non-public
+IPv4-mapped IPv6 addresses.
 One HTTP session serves both fetch attempts so the retry reuses the
 connection pool instead of paying for a fresh connector + DNS validation pass.
 Inside an HTTP agent worker, `web_fetch` and `http_request` also borrow a lazy
@@ -1757,10 +1766,21 @@ environment remain unchanged, and rerun checks invalidated by later changes.
 They use the project's supported parallel jobs for independent compilation or
 tests, but serialize configure/build commands sharing generated dependency state.
 Each attempt also runs a continue-judge loop (up to 3 immediate follow-ups).
-When the judge still says CONTINUE after that limit, the job saves its
-progress and resumes in the same session with a fresh allowance. There is no
-overall continuation-count limit that discards unfinished work. An unavailable
-or malformed completion verdict does not count as DONE. `/stop` explicitly
+For Flexible owners, judge follow-ups escalate the owner's tier only when the
+same judge follow-up scope repeats or when the 3-round immediate limit is
+reached, rather than escalating on fresh distinct follow-ups. Active native
+CLI sessions receive compact continuation instructions on resume without
+re-injecting the saved JSON checkpoint payload (which remains in the bootstrap
+section for new or rebuilt sessions). When the judge still says CONTINUE after
+that limit, the job saves its progress, notifies once per continued job, and
+resumes in the same session with a fresh allowance. Unfinished work is never
+discarded: bounded anti-loop guards pause the job with its checkpoint saved
+and later jobs held until user guidance arrives (or `/stop` cancels it) after
+8 outer continuation attempts without completing, 8 consecutive attempts with
+an unchanged progress/tool signature, 3 repeated unresolved Flexible owner
+obligations, or exceeding 8 Flexible owner follow-up passes (prerequisite retries stay
+exempt from outer stall and continuation-count pauses). An unavailable or
+malformed completion verdict does not count as DONE. `/stop` explicitly
 cancels the job and its queued work; `/inject` interrupts its active phase to
 apply new context. A question ending with `[[await]]` keeps the current job
 pending; replying supplies guidance and resumes it ahead of later jobs.
@@ -1857,7 +1877,8 @@ Run `agy` once to finish native Google sign-in, then choose `/agent` →
 `antigravity_cli`. The model picker reads the signed-in account's `agy models`
 catalog and refreshes it after 60 seconds. It includes Neon, Carbon, Argon,
 and Hydrogen variants when the account offers them; defaults use Neon
-(`gemini-4-neon-medium`, with a 512K context window) and Hydrogen (`low`/`mid`
+(`gemini-4-neon-medium` for chat with a 512K context window, and
+`gemini-4-neon-high` for Flexible's `high` tier) and Hydrogen (`low`/`mid`
 tiers) as Argon and Gemini 3.8 Flash leave Antigravity on 2026-11-30. The fallback
 catalog retains the Neon, Carbon, Argon, Hydrogen, orchestrator, Flash, Claude,
 and GPT-OSS IDs observed in the 1.5.14 account catalog. Cozter sends one framed
@@ -2537,7 +2558,10 @@ The runtime contains 81 Python source files, separate from the tests below.
   lifetimes; compaction and durable memory preservation across partially
   covered maintenance input; the flexible meta-agent including all reported
   follow-ups and the 24-worker (`MAX_SUBTASKS * 2`) execution cap plus the
-  per-attempt worker/tool-count limits with durable continuation of unfinished jobs before
+  per-attempt worker/tool-count limits, bounded Flexible owner follow-up and
+  outer stall/continuation pauses, judge follow-up scope escalation, CLI queue
+  restoration, platform startup readiness retries, Telegram command fallback,
+  and durable continuation of unfinished jobs before
   later queue entries, including restart recovery and blocked-work handling;
   inject (including the bounded confirmation send); run locks, session picking, and
   auto-titling; platform, Slack,
@@ -2556,7 +2580,8 @@ The runtime contains 81 Python source files, separate from the tests below.
   file selection, containment, and permission checks
 
 The normal working checkout may also contain ignored runtime state such as
-`.venv/`, `.cozter/`, `__pycache__/`, `.pytest_cache/`, `.ruff_cache/`,
+`.venv/`, `.cozter/`, `__pycache__/`, `.mypy_cache/`, `.pytest_cache/`,
+`.ruff_cache/`,
 `.log/`, and local assistant/editor directories. Treat those as local
 machine state unless a file is deliberately being promoted into tracked
 source.
@@ -2642,8 +2667,8 @@ Do not commit these runtime artifacts:
   uploads, and generated images; this directory can appear at the repo
   root when Cozter is used on its own checkout
 - `.log/` - rotating runtime logs, diagnostics dumps, and crash reports
-- `.venv/`, `__pycache__/`, `.ruff_cache/`, coverage output, and build
-  artifacts
+- `.venv/`, `__pycache__/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`,
+  coverage output, and build artifacts
 - Local assistant/editor directories, such as `.claude/`, unless you
   intentionally add shared project settings
 
@@ -2682,13 +2707,15 @@ alone, so an auto-update pass does not fight an in-progress edit or an
 unpushed commit. It requires `git`, an `origin` remote, and a tracking
 upstream; if any of those are unavailable, it safely skips the auto-pull.
 
-When an update is available, Cozter waits for a natural idle point while
-schedulers, queued jobs, and incoming work continue normally. Busy work can
-defer an update; it does not freeze other queues or schedule admission.
-At the idle point, Cozter closes execution gates and checks activity again.
-If new work arrived during that handoff, it reopens the gates before waiting
-again. It fast-forward-pulls and installs changed `requirements.txt` only
-after confirming that no active turn won the race.
+When an update is available, Cozter asks active multi-attempt turns to yield at
+their next durable queue checkpoint (`_update_handoff_pending`) and waits for
+a natural idle point while single in-flight turns, schedulers, and incoming
+message admission continue normally. Busy work can defer an update; it does not
+freeze other queues or schedule admission. At the idle point, Cozter closes
+execution gates and checks activity again. If new work arrived during that
+handoff, it reopens the gates and clears handoff flags before waiting again. It
+fast-forward-pulls and installs changed `requirements.txt` only after confirming
+that no active turn won the race.
 
 The final handoff keeps newly accepted messages durable until the restart.
 Explicit `/bg` launches ask for a retry during that short handoff. An aborted
@@ -2702,8 +2729,8 @@ or `run_cozter.ps1` supervisor to relaunch it. Manual pulls and local commits
 while the bot is running also trigger this safe restart path. A service
 manager such as `systemd` with `Restart=always` remains useful for boot-time
 startup and unexpected exits. CLI mode uses an outer respawner process and
-relaunches itself in the same terminal. Daemon platforms restore persisted
-queues after either path starts again; CLI mode currently does not.
+relaunches itself in the same terminal. Both daemon platforms and CLI mode
+restore persisted queues and staged final replies after restarting.
 If a message is accepted during the final update handoff, Cozter keeps that
 already-persisted message queued and does not start its agent turn against a
 checkout that is about to change.
