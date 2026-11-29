@@ -36,7 +36,7 @@ class ReplyRecoveryQueueTests(unittest.IsolatedAsyncioTestCase):
         queue = bot._ensure_message_queue("user")
         queue.put_nowait(("", "", "stale-empty", False))
         ran = []
-        with mock.patch.object(bot, "_run_turn", side_effect=lambda *a, **kw: ran.append((a, kw))):
+        with mock.patch.object(bot, "_run_turn", side_effect=lambda *args, **kwargs: ran.append((args, kwargs))):
             await bot._drain_message_queue("user")
         self.assertEqual(ran, [])
         self.assertTrue(queue.empty())

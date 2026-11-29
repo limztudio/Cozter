@@ -135,12 +135,14 @@ class ToolHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
         class BadCharsetResponse:
             charset = "bogus-unknown-charset"
 
-            class content:
+            class _ResponseContent:
                 _chunks = [b"hello", b""]
 
                 @classmethod
-                async def read(cls, _n):
+                async def read(cls, _size):
                     return cls._chunks.pop(0) if cls._chunks else b""
+
+            content = _ResponseContent
 
         text, capped = await tool_base.read_bounded_text(BadCharsetResponse())  # type: ignore[arg-type]
         self.assertEqual(text, "hello")

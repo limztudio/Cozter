@@ -157,10 +157,17 @@ class _FixtureHandler(BaseHTTPRequestHandler):
         self._respond(json.dumps({"method": self.command, "body": body}).encode(),
                       "application/json")
 
-    do_POST = _write_request
-    do_PUT = _write_request
-    do_PATCH = _write_request
-    do_DELETE = _write_request
+    def do_POST(self) -> None:
+        self._write_request()
+
+    def do_PUT(self) -> None:
+        self._write_request()
+
+    def do_PATCH(self) -> None:
+        self._write_request()
+
+    def do_DELETE(self) -> None:
+        self._write_request()
 
 
 @asynccontextmanager

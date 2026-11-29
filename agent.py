@@ -515,23 +515,23 @@ def _suffix_matching_prefix(text: str, prefix: str) -> str | None:
         return text[len(prefix):]
     if _THINKING_ADDED_MARKER not in prefix and _THINKING_ADDED_MARKER not in text:
         return None
-    ti = 0
-    pi = 0
-    while pi < len(prefix):
-        if (prefix.startswith(_THINKING_ADDED_MARKER, pi)
-                and text.startswith(_WORKING_ADDED_MARKER, ti)):
-            pi += len(_THINKING_ADDED_MARKER)
-            ti += len(_WORKING_ADDED_MARKER)
-        elif (prefix.startswith(_WORKING_ADDED_MARKER, pi)
-              and text.startswith(_THINKING_ADDED_MARKER, ti)):
-            pi += len(_WORKING_ADDED_MARKER)
-            ti += len(_THINKING_ADDED_MARKER)
-        elif ti < len(text) and text[ti] == prefix[pi]:
-            ti += 1
-            pi += 1
+    text_index = 0
+    prefix_index = 0
+    while prefix_index < len(prefix):
+        if (prefix.startswith(_THINKING_ADDED_MARKER, prefix_index)
+                and text.startswith(_WORKING_ADDED_MARKER, text_index)):
+            prefix_index += len(_THINKING_ADDED_MARKER)
+            text_index += len(_WORKING_ADDED_MARKER)
+        elif (prefix.startswith(_WORKING_ADDED_MARKER, prefix_index)
+              and text.startswith(_THINKING_ADDED_MARKER, text_index)):
+            prefix_index += len(_WORKING_ADDED_MARKER)
+            text_index += len(_THINKING_ADDED_MARKER)
+        elif text_index < len(text) and text[text_index] == prefix[prefix_index]:
+            text_index += 1
+            prefix_index += 1
         else:
             return None
-    return text[ti:]
+    return text[text_index:]
 
 
 def _iter_attachment_markers(text: str) -> Iterator[tuple[int, int, str]]:
