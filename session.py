@@ -304,6 +304,8 @@ def _load_session_path(
         with open(path, encoding="utf-8", buffering=65536) as file_handle:
             data = json.load(file_handle)
         validate_json_nesting(data)
+    except FileNotFoundError:
+        return None
     except (ValueError, OSError, RecursionError):
         if log_corrupt:
             logger.warning("Corrupt session file, ignoring: %s", path)
@@ -357,17 +359,23 @@ def list_newest_sessions_with_data(
 @overload
 def _list_sessions_with_data(
     workspace: str, limit: None, *, memory_only: bool = False,
+    metadata_only: bool = False,
 ) -> list[dict]: ...
 
 
 @overload
 def _list_sessions_with_data(
     workspace: str, limit: int, *, memory_only: bool = False,
+    metadata_only: bool = False,
 ) -> tuple[list[dict], int]: ...
 
 
 def _list_sessions_with_data(
-    workspace: str, limit: int | None, *, memory_only: bool = False,
+    workspace: str,
+    limit: int | None,
+    *,
+    memory_only: bool = False,
+    metadata_only: bool = False,
 ) -> list[dict] | tuple[list[dict], int]:
     sessions_dir = _sessions_dir(workspace)
     if not os.path.isdir(sessions_dir):
@@ -392,6 +400,13 @@ def _list_sessions_with_data(
         if data is not None:
             if memory_only:
                 data = {key: data[key] for key in ("id", "name", "created", "long_term")}
+            elif metadata_only:
+                data = {
+                    "id": data["id"],
+                    "name": data.get("name", data["id"][:8]),
+                    "created": data.get("created", ""),
+                    "message_count": total_message_count(data),
+                }
             out.append(data)
             if limit is not None and len(out) >= limit:
                 break
@@ -425,15 +440,9 @@ def _newest_first(sessions_dir: str, filenames: list[str], limit: int) -> list[s
 
 def list_sessions(workspace: str) -> list[dict]:
     """Return [{id, name, created, message_count}] sorted by created desc."""
-    return [
-        {
-            "id": session["id"],
-            "name": session.get("name", session["id"][:8]),
-            "created": session.get("created", ""),
-            "message_count": total_message_count(session),
-        }
-        for session in list_sessions_with_data(workspace)
-    ]
+    sessions = _list_sessions_with_data(workspace, None, metadata_only=True)
+    assert isinstance(sessions, list)
+    return sessions
 
 
 def create_session(workspace: str, name: str | None = None) -> dict:
@@ -531,16 +540,23 @@ def is_default_name(name: str | None) -> bool:
 
 
 def set_session_name(
-    workspace: str, session_id: str, name: str,
-) -> None:
+    workspace: str,
+    session_id: str,
+    name: str,
+    *,
+    only_if_default: bool = False,
+) -> bool:
     name = name.strip() if isinstance(name, str) else ""
     if not name:
-        return
+        return False
     data = load_session(workspace, session_id)
     if data is None:
-        return
+        return False
+    if only_if_default and not is_default_name(data.get("name")):
+        return False
     data["name"] = name
     save_session(workspace, session_id, data)
+    return True
 
 
 def append_messages(

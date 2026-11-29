@@ -60,18 +60,29 @@ class QueueStore:
         self.path = os.fspath(path)
 
     @contextmanager
-    def _transaction(self) -> Iterator[sqlite3.Connection]:
-        Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+    def _transaction(self, *, readonly: bool = False) -> Iterator[sqlite3.Connection]:
+        if not readonly or not os.path.exists(self.path):
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+            readonly = False
         connection = sqlite3.connect(self.path, timeout=_BUSY_TIMEOUT_SECONDS, isolation_level=None)
         try:
             connection.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_SECONDS * 1000}")
-            connection.execute("PRAGMA synchronous=FULL")
-            connection.execute("BEGIN IMMEDIATE")
-            self._initialize(connection)
+            if readonly:
+                connection.execute("BEGIN DEFERRED")
+                version = connection.execute("PRAGMA user_version").fetchone()[0]
+                if version != _VERSION:
+                    connection.rollback()
+                    readonly = False
+            if not readonly:
+                connection.execute("PRAGMA synchronous=FULL")
+                connection.execute("BEGIN IMMEDIATE")
+                self._initialize(connection)
             yield connection
-            connection.commit()
+            if not readonly:
+                connection.commit()
         except BaseException:
-            connection.rollback()
+            if connection.in_transaction:
+                connection.rollback()
             raise
         finally:
             connection.close()
@@ -121,7 +132,7 @@ class QueueStore:
         connection.execute("INSERT INTO schedule_watermarks (occurrence_key, slot) VALUES (?, ?) ON CONFLICT(occurrence_key) DO UPDATE SET slot=excluded.slot", (occurrence.key(), occurrence.slot))
 
     def read_entries(self) -> dict:
-        with self._transaction() as connection:
+        with self._transaction(readonly=True) as connection:
             return self._read_body(connection)
 
     def write_entries(self, data: dict) -> None:
@@ -129,7 +140,7 @@ class QueueStore:
             self._write_body(connection, data)
 
     def schedule_watermarks(self) -> dict[str, str]:
-        with self._transaction() as connection:
+        with self._transaction(readonly=True) as connection:
             return dict(connection.execute("SELECT occurrence_key, slot FROM schedule_watermarks"))
 
     @staticmethod

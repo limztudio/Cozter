@@ -28,7 +28,7 @@ import json
 import logging
 import os
 import queue
-import select
+import selectors
 import shutil
 import signal
 import subprocess
@@ -491,7 +491,7 @@ class CopilotBackend(Backend):
 
         isolated_home = (
             native_home if native_home is not None
-            else _create_isolated_copilot_home()
+            else await asyncio.to_thread(_create_isolated_copilot_home)
         )
         private_home = isolated_home if native_home is None else None
         if record is not None:
@@ -721,22 +721,23 @@ def _poll_acp_lines(stdout: object, stop: threading.Event) -> Iterator[str]:
         return
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     pending = ""
-    while not stop.is_set():
-        ready, _, _ = select.select([fd], [], [], 0.1)
-        if not ready:
-            continue
-        data = os.read(fd, 64 * 1024)
-        pending += decoder.decode(data, final=not data)
-        while "\n" in pending:
-            line, pending = pending.split("\n", 1)
-            yield line + "\n"
-        if len(pending) > _MAX_ACP_LINE_CHARS:
-            yield pending
-            return
-        if not data:
-            if pending:
+    with selectors.DefaultSelector() as selector:
+        selector.register(fd, selectors.EVENT_READ)
+        while not stop.is_set():
+            if not selector.select(timeout=0.1):
+                continue
+            data = os.read(fd, 64 * 1024)
+            pending += decoder.decode(data, final=not data)
+            while "\n" in pending:
+                line, pending = pending.split("\n", 1)
+                yield line + "\n"
+            if len(pending) > _MAX_ACP_LINE_CHARS:
                 yield pending
-            return
+                return
+            if not data:
+                if pending:
+                    yield pending
+                return
 
 
 def _read_acp_stdout(

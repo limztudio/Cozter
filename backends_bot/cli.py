@@ -104,7 +104,7 @@ class CliBot(BotPlatform):
         )
         print("Plain text goes to the AI. Ctrl-D or Ctrl-C exits.")
         print()
-        await self.restore_reply_deliveries()
+        await self.restore_queues()
         self.start_detached_task_watcher()
         self._input_task = asyncio.create_task(self._input_loop())
 

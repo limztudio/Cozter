@@ -8,7 +8,7 @@ import threading
 import unittest
 from unittest import mock
 
-from Cozter import schedules, workspace
+from Cozter import schedules, session, workspace
 from Cozter.tests.helpers import OfflineBot
 from Cozter.backends_bot.base import QueueCapacityError
 from Cozter.queue_store import ScheduledOccurrence
@@ -576,3 +576,23 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
                         fire.assert_awaited_once()
                         self.assertEqual(fire.await_args.kwargs["schedule_slot"], expected_slot)
                         self.assertEqual(fire.await_args.args[1]["command"], "edited yearly work")
+
+    async def test_stop_releases_admission_lock_before_workspace_session_cleanup(self) -> None:
+        self._add([16])
+        await self._tick(datetime(2026, 10, 16, 9, 0))
+        entry_id = self._entries()[0]["id"]
+        sid = session.create_session(self.ws, name="Ephemeral stop test")["id"]
+        await self.bot._save_job_checkpoint("owner", entry_id, {
+            "workspace_path": self.ws, "session_id": sid, "state": "running",
+        })
+        original_delete = self.bot._delete_ephemeral_session
+        admission_lock = self.bot._ensure_dispatch_admission_lock("owner")
+
+        async def check_lock_order(ws_path, session_id):
+            self.assertFalse(admission_lock.locked())
+            return await original_delete(ws_path, session_id)
+
+        with mock.patch.object(self.bot, "_delete_ephemeral_session", side_effect=check_lock_order) as deleted:
+            await self.bot._cancel_user_work("owner")
+        deleted.assert_awaited_once_with(self.ws, sid)
+        self.assertIsNone(session.load_session(self.ws, sid))

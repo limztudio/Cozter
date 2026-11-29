@@ -76,8 +76,9 @@ def _load(workspace: str) -> dict:
     snapshot = read_bytes_digest(path)
     if (cached is not None and cached[0] == mtime_ns and cached[1] == size
             and snapshot is not None and snapshot[1] == cached[2]):
-        return {"items": list(cached[3]["items"]),
-                "compact_count": cached[3]["compact_count"]}
+        result = dict(cached[3])
+        result["items"] = list(cached[3]["items"])
+        return result
     data = load_json_object(path, "colony file", logger,
                             raw=snapshot[0] if snapshot is not None else None)
     items = data.get("items")
@@ -93,9 +94,10 @@ def _load(workspace: str) -> dict:
         data.get("compact_count", 0)
     )
     if snapshot is not None and mtime_ns is not None:
+        cached_entry = dict(data)
+        cached_entry["items"] = list(cleaned)
         _COLONY_CACHE[path] = (
-            mtime_ns, size, snapshot[1],
-            {"items": list(cleaned), "compact_count": data["compact_count"]},
+            mtime_ns, size, snapshot[1], cached_entry,
         )
     else:
         _COLONY_CACHE.pop(path, None)

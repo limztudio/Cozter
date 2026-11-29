@@ -34,6 +34,7 @@ from .base import (
     BotPlatform,
     COMMAND_NAMES,
     MessageHandle,
+    PlatformNotReadyError,
     UploadTooLargeError,
     attachment_kind_from_mime,
     download_http_file,
@@ -131,18 +132,19 @@ def _slack_retry_delay(error: SlackApiError) -> float | None:
     if response is None:
         return None
     data = response.data if hasattr(response, "data") else None
+    headers = getattr(response, "headers", None) or {}
+    has_retry_after = (
+        "Retry-After" in headers or "retry-after" in headers
+    )
     if isinstance(data, dict):
         code = data.get("error")
         # Throttle = ratelimited or bare Retry-After.
-        headers = getattr(response, "headers", None) or {}
-        has_retry_after = (
-            "Retry-After" in headers or "retry-after" in headers
-        )
         if code is not None and code != "ratelimited":
             return None
         if code is None and not has_retry_after:
             return None
-    headers = getattr(response, "headers", None) or {}
+    elif not has_retry_after:
+        return None
     raw = headers.get("Retry-After", headers.get("retry-after", "1"))
     if isinstance(raw, bool):
         return None
@@ -386,20 +388,37 @@ class SlackBot(BotPlatform):
         )
 
     async def start(self) -> None:
-        self.app = AsyncApp(token=self.bot_token)
+        import aiohttp
 
-        auth = await self.app.client.auth_test()
-        self._bot_user_id = auth["user_id"]
+        try:
+            self.app = AsyncApp(token=self.bot_token)
 
-        for name in COMMAND_NAMES:
-            self.app.command(f"/{name}")(self._make_command_handler(name))
+            auth = await self.app.client.auth_test()
+            self._bot_user_id = auth["user_id"]
 
-        self.app.event("message")(self._on_message)
-        self.app.event("app_mention")(self._on_app_mention)
+            for name in COMMAND_NAMES:
+                self.app.command(f"/{name}")(self._make_command_handler(name))
 
-        self._handler = AsyncSocketModeHandler(self.app, self.app_token)
-        await self._start_daemon_services()
-        await self._handler.connect_async()
+            self.app.event("message")(self._on_message)
+            self.app.event("app_mention")(self._on_app_mention)
+
+            self._handler = AsyncSocketModeHandler(self.app, self.app_token)
+            await self._start_daemon_services()
+            await self._handler.connect_async()
+        except BaseException as exc:
+            try:
+                await self.stop()
+            except BaseException as cleanup_error:
+                raise BaseExceptionGroup(
+                    "Slack startup failed and its cleanup failed",
+                    [exc, cleanup_error],
+                ) from None
+            if (
+                isinstance(exc, (aiohttp.ClientError, TimeoutError, OSError))
+                or (isinstance(exc, SlackApiError) and _slack_retry_delay(exc) is not None)
+            ):
+                raise PlatformNotReadyError(f"Slack is not ready: {exc}") from exc
+            raise
         logger.info(
             "Slack bot started in Socket Mode (bot_user=%s).",
             self._bot_user_id,

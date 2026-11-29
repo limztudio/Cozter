@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import sys
+import threading
 from typing import cast
 from urllib.parse import urlsplit
 
@@ -58,6 +59,7 @@ _DEFAULT_CONFIG = {
 }
 
 
+_config_cache_lock = threading.Lock()
 _config_cache_path: str | None = None
 _config_cache_mtime_ns: int | None = None
 _config_cache_size: int | None = None
@@ -78,14 +80,16 @@ def _load_config_object() -> dict:
     global _config_cache_size, _config_cache_digest, _config_cache_data
     mtime_ns, size = stat_mtime_size(CONFIG_PATH)
     snapshot = read_bytes_digest(CONFIG_PATH)
-    if (
-        mtime_ns is not None
-        and _config_cache_data is not None
-        and _config_cache_path == CONFIG_PATH
-        and mtime_ns == _config_cache_mtime_ns
-        and size == _config_cache_size
-    ):
-        if snapshot is not None and snapshot[1] == _config_cache_digest:
+    with _config_cache_lock:
+        if (
+            mtime_ns is not None
+            and _config_cache_data is not None
+            and _config_cache_path == CONFIG_PATH
+            and mtime_ns == _config_cache_mtime_ns
+            and size == _config_cache_size
+            and snapshot is not None
+            and snapshot[1] == _config_cache_digest
+        ):
             return _config_cache_data
     if snapshot is None:
         with open(CONFIG_PATH, "rb") as file_handle:
@@ -100,11 +104,12 @@ def _load_config_object() -> dict:
     # An unstatable file must still be read and validated, without trusting
     # or replacing the last successfully stamped cache entry.
     if mtime_ns is not None:
-        _config_cache_path = CONFIG_PATH
-        _config_cache_mtime_ns = mtime_ns
-        _config_cache_size = size
-        _config_cache_digest = digest
-        _config_cache_data = config_data
+        with _config_cache_lock:
+            _config_cache_path = CONFIG_PATH
+            _config_cache_mtime_ns = mtime_ns
+            _config_cache_size = size
+            _config_cache_digest = digest
+            _config_cache_data = config_data
     return config_data
 
 
@@ -158,9 +163,10 @@ def _read_config_value(key: str):
     in either mode should surface as an error rather than silently
     falling back to defaults.
     """
-    if not os.path.exists(CONFIG_PATH):
+    try:
+        return _load_config_object().get(key)
+    except FileNotFoundError:
         return None
-    return _load_config_object().get(key)
 
 
 def _get_nonempty_string(key: str) -> str:
@@ -254,12 +260,13 @@ def get_max_permission() -> str:
     (clamps the effective permission and rejects setting a higher one via
     ``/permission``).
     """
-    if not os.path.exists(CONFIG_PATH):
+    try:
+        # Missing keeps default; null never widens.
+        value = _load_config_object().get(
+            "max_permission", _DEFAULT_CONFIG["max_permission"],
+        )
+    except FileNotFoundError:
         return cast(str, _DEFAULT_CONFIG["max_permission"])
-    # Missing keeps default; null never widens.
-    value = _load_config_object().get(
-        "max_permission", _DEFAULT_CONFIG["max_permission"],
-    )
     if isinstance(value, str):
         normalized = value.strip()
         if normalized in _PERMISSION_LEVELS:

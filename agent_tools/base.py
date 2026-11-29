@@ -229,8 +229,8 @@ def resolve_workspace_entry(workspace: str, path: str) -> str:
     ``link.txt`` must affect the link itself, not its target. Intermediate
     symlinks remain resolved by the OS when the returned path is used.
     """
-    if not isinstance(path, str) or not path:
-        raise ValueError("path must be a non-empty string")
+    if not isinstance(path, str) or not path or "\x00" in path:
+        raise ValueError("path must be a non-empty string without null bytes")
     abs_ws = os.path.realpath(workspace)
     candidate = os.path.abspath(
         path if os.path.isabs(path) else os.path.join(abs_ws, path)
@@ -535,6 +535,8 @@ def iter_workspace_files(
     """
     abs_ws = os.path.realpath(workspace)
     abs_root = os.path.realpath(root)
+    norm_ws = os.path.normcase(abs_ws)
+    norm_root = os.path.normcase(abs_root)
     skip_dirs = _discovery_skip_dirs(
         pattern if discovery_pattern is None else discovery_pattern,
     )
@@ -552,12 +554,16 @@ def iter_workspace_files(
             fpath = os.path.join(abs_root, relative)
             try:
                 if (
-                    os.path.commonpath((os.path.abspath(fpath), abs_root)) != abs_root
+                    os.path.normcase(
+                        os.path.commonpath((os.path.abspath(fpath), abs_root)),
+                    ) != norm_root
                     or not os.path.lexists(fpath)
                     or os.path.isdir(fpath)
                     or (
                         not full_access
-                        and os.path.commonpath((os.path.realpath(fpath), abs_ws)) != abs_ws
+                        and os.path.normcase(
+                            os.path.commonpath((os.path.realpath(fpath), abs_ws)),
+                        ) != norm_ws
                     )
                 ):
                     continue
@@ -570,7 +576,7 @@ def iter_workspace_files(
         directory_prefix = pattern_parts[:pattern_parts.index("**")]
         max_directory_depth = None
     else:
-        # Backslash-only names have no components under separator matching.
+        # Backslash-only names collapse to zero segments on POSIX.
         filename_depth = 1 if os.sep == "\\" else 0
         max_directory_depth = max(0, len(pattern_parts) - filename_depth)
         directory_prefix = pattern_parts[:max_directory_depth]
@@ -611,7 +617,9 @@ def iter_workspace_files(
             # Check each link against the scan root.
             if not full_access:
                 try:
-                    if os.path.commonpath((os.path.realpath(fpath), abs_ws)) != abs_ws:
+                    if os.path.normcase(
+                        os.path.commonpath((os.path.realpath(fpath), abs_ws)),
+                    ) != norm_ws:
                         continue
                 except (OSError, ValueError):
                     continue
@@ -619,7 +627,7 @@ def iter_workspace_files(
             try:
                 lexical_inside = os.path.normcase(
                     os.path.commonpath((fpath, abs_ws)),
-                ) == os.path.normcase(abs_ws)
+                ) == norm_ws
             except (OSError, ValueError):
                 lexical_inside = False
             ws_rel = (
@@ -673,7 +681,7 @@ async def git_discovery_files(
             return
         proc = launch.result()
         if proc.returncode is None:
-            with suppress(ProcessLookupError):
+            with suppress(OSError):
                 proc.kill()
         close_subprocess_pipe(proc, 1)
         await proc.wait()
@@ -884,6 +892,9 @@ def write_text_after_edit(path: str, text: str, *, uses_crlf: bool) -> None:
             os.chmod(tmp_path, original_mode)
         os.replace(tmp_path, path)
     except Exception:
+        if original_mode is not None and not original_mode & stat.S_IWRITE:
+            with suppress(OSError):
+                os.chmod(tmp_path, original_mode | stat.S_IWRITE)
         with suppress(OSError):
             os.unlink(tmp_path)
         raise
@@ -1275,7 +1286,10 @@ async def read_bounded_text(
 
     body_bytes = b"".join(chunks)
     encoding = resp.charset or "utf-8"
-    return body_bytes.decode(encoding, errors="replace"), truncated
+    try:
+        return body_bytes.decode(encoding, errors="replace"), truncated
+    except LookupError:
+        return body_bytes.decode("utf-8", errors="replace"), truncated
 
 
 def with_fetch_cap_marker(text: str, capped: bool) -> str:
@@ -1335,8 +1349,15 @@ def is_public_ip(value: str) -> bool:
     except ValueError:
         return False
 
-    if isinstance(address, ipaddress.IPv6Address) and address.scope_id:
-        return False
+    if isinstance(address, ipaddress.IPv6Address):
+        if (
+            address.scope_id
+            or address.sixtofour is not None
+            or address.teredo is not None
+        ):
+            return False
+        if address.ipv4_mapped is not None:
+            return is_public_ip(str(address.ipv4_mapped))
 
     return (
         address.is_global
@@ -1624,13 +1645,11 @@ def _skip_html_raw_text(value: str, index: int, tag: str) -> int:
     length = len(value)
     tag_length = len(tag)
     while index < length:
-        if (
-            value[index] == "<"
-            and index + tag_length + 2 <= length
-            and value[index + 1:index + 2] == "/"
-            and value[index + 2:index + tag_length + 2].lower() == tag
-        ):
-            name_end = index + tag_length + 2
+        close_index = value.find("</", index)
+        if close_index < 0 or close_index + tag_length + 2 > length:
+            return length
+        if value[close_index + 2:close_index + tag_length + 2].lower() == tag:
+            name_end = close_index + tag_length + 2
             if (
                 name_end == length
                 or value[name_end] in _HTML_TAG_WHITESPACE
@@ -1638,7 +1657,7 @@ def _skip_html_raw_text(value: str, index: int, tag: str) -> int:
             ):
                 end = scan_html_tag_end(value, name_end)
                 return end if end is not None else length
-        index += 1
+        index = close_index + 2
     return length
 
 

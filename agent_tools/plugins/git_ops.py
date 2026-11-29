@@ -15,6 +15,7 @@ credential use separately.
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Any, ClassVar
 
@@ -63,6 +64,8 @@ _STASH_RE = re.compile(r"^stash@\{\d+\}$")
 def _clean_message(value: object) -> tuple[str | None, str | None]:
     if not isinstance(value, str) or not value.strip():
         return "Error: 'message' must be a non-empty string", None
+    if "\x00" in value:
+        return "Error: 'message' cannot contain null bytes", None
     text = value.strip()
     if len(text) > _MAX_MESSAGE_CHARS:
         return f"Error: 'message' is too long (max {_MAX_MESSAGE_CHARS} chars)", None
@@ -172,7 +175,7 @@ class GitOpsTool(AgentTool):
         self, workspace_path: str, action: str, args: dict,
     ) -> list[str] | str:
         """Build the fixed git argv, or return a model-facing error."""
-        base: list[str] = ["git", "-C", workspace_path]
+        base: list[str] = ["git", "-C", os.path.realpath(workspace_path)]
         if action == "add":
             all_flag = args.get("all") is True
             if all_flag:

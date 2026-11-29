@@ -169,8 +169,8 @@ def _format_fetch_result(
     final_url: str, content_type: str, body: str, fetch_capped: bool, max_chars: int,
 ) -> str:
     """Format one byte-capped fetch without doing I/O or changing shared state."""
-    title = html_to_text(first_title_contents(body))
     is_html = "html" in content_type.casefold()
+    title = html_to_text(first_title_contents(body)) if is_html else ""
     text = html_to_text(body) if is_html else body
     text = text.strip()
     # Mark after stripping HTML: a capped raw script/style/comment can

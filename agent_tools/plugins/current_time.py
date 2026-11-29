@@ -25,11 +25,14 @@ class CurrentTimeTool(AgentTool):
         if tz_name:
             if not isinstance(tz_name, str):
                 return f"Invalid timezone {tz_name!r}: must be a string"
+            normalized = tz_name.strip()
+            if not normalized:
+                return datetime.now().isoformat()
             try:
-                if tz_name.strip().upper() == "UTC":
+                if normalized.upper() == "UTC":
                     return datetime.now(UTC).isoformat()
                 from zoneinfo import ZoneInfo
-                return datetime.now(ZoneInfo(tz_name)).isoformat()
+                return datetime.now(ZoneInfo(normalized)).isoformat()
             except Exception as exc:
                 return f"Invalid timezone {tz_name!r}: {exc}"
         return datetime.now().isoformat()

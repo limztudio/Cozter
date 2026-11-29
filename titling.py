@@ -99,11 +99,11 @@ async def maybe_auto_title(
 
 def _apply_auto_title(workspace_path: str, session_id: str, title: str) -> bool:
     """Recheck a concurrent rename and persist without releasing writer ownership."""
-    latest = session.load_session(workspace_path, session_id)
-    if latest is None or not session.is_default_name(latest.get("name")):
+    if not session.set_session_name(
+        workspace_path, session_id, title, only_if_default=True,
+    ):
         logger.debug("Skipping stale auto-title for session %s", session_id)
         return False
-    session.set_session_name(workspace_path, session_id, title)
     return True
 
 

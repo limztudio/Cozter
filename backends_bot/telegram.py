@@ -34,6 +34,7 @@ from .base import (
     COMMAND_NAMES,
     MessageHandle,
     NO_WORKSPACE_TEXT,
+    PlatformNotReadyError,
     UploadTooLargeError,
     copy_file_with_limit_async,
     download_http_file,
@@ -384,6 +385,12 @@ class TelegramBot(BotPlatform):
             self.app.add_handler(
                 CommandHandler(name, self._make_command_handler(name)),
             )
+        self.app.add_handler(
+            MessageHandler(
+                filters.COMMAND & filters.UpdateType.MESSAGE,
+                self._on_command_fallback,
+            ),
+        )
 
         attachment_filter = (
             filters.Document.ALL
@@ -406,21 +413,23 @@ class TelegramBot(BotPlatform):
             ),
         )
 
-        for attempt in range(1, 6):
+        try:
+            await self.app.initialize()
+            await self.app.start()
+            await self._start_daemon_services()
+            assert self.app.updater is not None
+            await self.app.updater.start_polling(drop_pending_updates=True)
+        except BaseException as exc:
             try:
-                await self.app.initialize()
-                break
-            except NetworkError as exc:
-                if attempt == 5:
-                    raise
-                logger.warning(
-                    "Network error during init (attempt %d/5): %s",
-                    attempt, exc,
-                )
-                await asyncio.sleep(5 * attempt)
-        await self.app.start()
-        await self._start_daemon_services()
-        await self.app.updater.start_polling(drop_pending_updates=True)
+                await self.stop()
+            except BaseException as cleanup_error:
+                raise BaseExceptionGroup(
+                    "Telegram startup failed and its cleanup failed",
+                    [exc, cleanup_error],
+                ) from None
+            if isinstance(exc, NetworkError):
+                raise PlatformNotReadyError(f"Telegram is not ready: {exc}") from exc
+            raise
         logger.info("Telegram bot started polling.")
 
     async def stop(self) -> None:
@@ -457,6 +466,25 @@ class TelegramBot(BotPlatform):
                 return
             await self.dispatch_command(ctx)
         return handler
+
+    async def _on_command_fallback(
+        self, update: Update, _context: ContextTypes.DEFAULT_TYPE,
+    ) -> None:
+        if not self._precheck(update):
+            return
+        text = (update.message.text or "").strip() if update.message else ""
+        if not text.startswith("/"):
+            return
+        parts = text[1:].split(None, 1)
+        if not parts:
+            return
+        raw_cmd = parts[0]
+        command = raw_cmd if "/" in raw_cmd else raw_cmd.split("@", 1)[0]
+        args = parts[1] if len(parts) > 1 else ""
+        ctx = self._build_context(update, text="", command=command, args=args)
+        if ctx is None:
+            return
+        await self.dispatch_command(ctx)
 
     async def _on_text(
         self, update: Update, _context: ContextTypes.DEFAULT_TYPE,

@@ -11,6 +11,7 @@ import signal
 import struct
 import subprocess
 import tempfile
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable, Iterator
 from typing import Any, TypeVar
 
@@ -54,7 +55,10 @@ def is_path_within(path: object, root: object) -> bool:
     try:
         resolved_path = os.path.realpath(path)
         resolved_root = os.path.realpath(root)
-        return os.path.commonpath((resolved_path, resolved_root)) == resolved_root
+        return (
+            os.path.normcase(os.path.commonpath((resolved_path, resolved_root)))
+            == os.path.normcase(resolved_root)
+        )
     except (OSError, ValueError):
         return False
 
@@ -413,6 +417,9 @@ def _kill_process_group(group_id: int) -> bool:
     return False
 
 
+_WORKER_KILL_DEFER = threading.local()
+
+
 def terminate_process_group(proc: asyncio.subprocess.Process) -> None:
     """Force-stop a subprocess and, where possible, all of its children.
 
@@ -446,6 +453,9 @@ def terminate_process_group(proc: asyncio.subprocess.Process) -> None:
             pgid = None  # already gone or no permission - fall back below
         if pgid is not None and _kill_process_group(pgid):
             return
+    if getattr(_WORKER_KILL_DEFER, "defer", False):
+        _WORKER_KILL_DEFER.needs_kill = True
+        return
     with contextlib.suppress(OSError):
         proc.kill()
 
@@ -488,8 +498,21 @@ async def terminate_process_group_async(proc: asyncio.subprocess.Process) -> Non
     the synchronous teardown seam for callers that mock it.
     """
     pid = getattr(proc, "pid", None)
-    if os.name == "nt" and isinstance(pid, int) and pid > 0:
-        await asyncio.to_thread(terminate_process_group, proc)
+    if os.name == "nt" and isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+        def run_on_worker() -> bool:
+            prev = getattr(_WORKER_KILL_DEFER, "defer", False)
+            _WORKER_KILL_DEFER.defer = True
+            _WORKER_KILL_DEFER.needs_kill = False
+            try:
+                terminate_process_group(proc)
+                return bool(getattr(_WORKER_KILL_DEFER, "needs_kill", False))
+            finally:
+                _WORKER_KILL_DEFER.defer = prev
+                _WORKER_KILL_DEFER.needs_kill = False
+
+        if await asyncio.to_thread(run_on_worker):
+            with contextlib.suppress(OSError):
+                proc.kill()
     else:
         terminate_process_group(proc)
 

@@ -193,7 +193,11 @@ def _notes_transaction(target: str) -> Iterator[None]:
     """
     canonical = os.path.normcase(os.path.realpath(target))
     key = hashlib.sha256(os.fsencode(canonical)).hexdigest()
-    directory = os.path.join(tempfile.gettempdir(), "cozter-notes-locks")
+    getuid = getattr(os, "getuid", None)
+    lock_dirname = (
+        f"cozter-notes-locks-{getuid()}" if callable(getuid) else "cozter-notes-locks"
+    )
+    directory = os.path.join(tempfile.gettempdir(), lock_dirname)
     os.makedirs(directory, exist_ok=True)
     descriptor = os.open(os.path.join(directory, key + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -240,7 +244,7 @@ def _fit_entries(parts: list[str]) -> str:
     the keep pass instead of re-encoding every entry).
     """
     combined = "".join(parts)
-    combined_bytes = combined.encode("utf-8")
+    combined_bytes = combined.encode("utf-8", errors="replace")
     if len(combined_bytes) <= _NOTES_MAX_BYTES:
         return combined
 

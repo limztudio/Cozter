@@ -641,6 +641,11 @@ class PathBoundaryTests(unittest.TestCase):
             self.assertTrue(utils.is_path_within(inside, root))
             self.assertFalse(utils.is_path_within(sibling, root))
             self.assertFalse(utils.is_path_within(f"{root}{os.sep}\x00", root))
+            if os.name == "nt":
+                self.assertTrue(utils.is_path_within(
+                    os.path.join(root.upper(), "MissingSub", "file.txt"),
+                    root.lower(),
+                ))
 
             link = os.path.join(root, "escape")
             try:

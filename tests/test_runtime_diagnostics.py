@@ -804,7 +804,9 @@ class UpdateHandoffTests(unittest.IsolatedAsyncioTestCase):
                 )
             return AgentResult(text="Done", session_id=session_id)
 
-        entry_id = await bot._admit_queue_entry("u1", "Long task", "chat", 0)
+        admission = await bot._admit_queue_entry("u1", "Long task", "chat", 0)
+        assert admission is not None
+        entry_id = admission.entry["id"]
         with mock.patch.object(agent, "run", side_effect=run_turn):
             drain = bot._start_queue_drain("u1")
             await asyncio.wait_for(first_started.wait(), 1)
@@ -828,8 +830,8 @@ class UpdateHandoffTests(unittest.IsolatedAsyncioTestCase):
             self.pull.assert_called_once()
             self.assertFalse(bot._update_handoff_pending)
             self.assertFalse(bot._update_restart_pending)
-            for _ in range(50):
-                if calls >= 2:
+            for _ in range(200):
+                if calls >= 2 and not bot._read_queue_file():
                     break
                 await asyncio.sleep(0.005)
             await bot._stop_daemon_services()

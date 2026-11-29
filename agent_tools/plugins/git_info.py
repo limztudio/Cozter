@@ -169,7 +169,7 @@ class GitInfoTool(AgentTool):
         workspace_path: str, action: str, args: dict,
     ) -> list[str]:
         """Build the fixed read-only argv; raise ValueError for bad args."""
-        argv: list[str] = ["git", "-C", workspace_path]
+        argv: list[str] = ["git", "-C", os.path.realpath(workspace_path)]
         if action == "status":
             return argv + ["status", "--short", "--branch"]
         if action == "log":

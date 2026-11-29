@@ -187,6 +187,7 @@ _DETACHED_TASK_POLL_INTERVAL_SEC = 5.0
 _DURABLE_POLL_CONCURRENCY = 4
 _DETACHED_TERMINAL_STATES = frozenset({"done", "failed", "stopped"})
 _OUTER_REPEAT_STALL_LIMIT = 7
+_OUTER_CONTINUATION_LIMIT = 8
 # Bare resume signals must only wake held work, never become queued work.
 _RESUME_ONLY_TEXTS = frozenset({
     "resume", "resumed", "continue", "proceed", "unpause", "go on",
@@ -1054,11 +1055,11 @@ class BotPlatform(ABC):
         """Resume normal processing if an update restart is aborted."""
         self._update_restart_pending = False
         self._update_handoff_pending = False
-        if not self._daemon_services_started:
-            return
-        await self.start_scheduler()
-        for uid in list(self._message_queues):
-            self._start_queue_drain(uid)
+        if self._daemon_services_started:
+            await self.start_scheduler()
+        if not self._stopping:
+            for uid in list(self._message_queues):
+                self._start_queue_drain(uid)
 
     async def request_update_handoff(self) -> None:
         """Ask active multi-attempt turns to yield cleanly at their next checkpoint."""
@@ -1067,10 +1068,9 @@ class BotPlatform(ABC):
     async def cancel_update_handoff(self) -> None:
         """Resume any turns that yielded before an update restart began."""
         self._update_handoff_pending = False
-        if not self._daemon_services_started:
-            return
-        for uid in list(self._message_queues):
-            self._start_queue_drain(uid)
+        if not self._stopping:
+            for uid in list(self._message_queues):
+                self._start_queue_drain(uid)
 
     def has_active_turns(self) -> bool:
         """Return True while a reply or cancellation cleanup is in progress.
@@ -1608,24 +1608,32 @@ class BotPlatform(ABC):
             # Settle provider handoffs before clearing their possible ledger rows.
             await self._cancel_owned_deliveries(uid, self._detached_launch_tasks)
 
-            # Order the bump + clear against persists.
+            deferred_sessions: list[tuple[str, str]] = []
+            # Order the bump + clear against persists; delete workspace sessions
+            # only after releasing admission_lock to keep lock order acyclic.
             admission_lock = self._ensure_dispatch_admission_lock(uid)
-            async with admission_lock:
-                cancelled_uploads = max(
-                    len(uploads), await self._cancel_attachment_uploads(uid),
-                )
-                was_awaiting = uid in self._awaiting_answer
-                was_manually_paused = uid in self._manually_paused
-                self._awaiting_answer.discard(uid)
-                self._manually_paused.discard(uid)
-                drained: list = []
-                _drain_queue(self._message_queues.get(uid), collect=drained)
-                # Dropped work must not return after restart.
-                persisted = await self._clear_persistent_queue(uid)
-                # Admit the next prompt only after its predecessor's entire
-                # cancellation is finished, including delayed outbound work.
-                delayed_replies = await self._clear_reply_deliveries(uid)
-                detached_cancelled = await self._cancel_detached_tasks(uid)
+            try:
+                async with admission_lock:
+                    cancelled_uploads = max(
+                        len(uploads), await self._cancel_attachment_uploads(uid),
+                    )
+                    was_awaiting = uid in self._awaiting_answer
+                    was_manually_paused = uid in self._manually_paused
+                    self._awaiting_answer.discard(uid)
+                    self._manually_paused.discard(uid)
+                    drained: list = []
+                    _drain_queue(self._message_queues.get(uid), collect=drained)
+                    # Dropped work must not return after restart.
+                    persisted = await self._clear_persistent_queue(
+                        uid, defer_session_cleanup=deferred_sessions,
+                    )
+                    # Admit the next prompt only after its predecessor's entire
+                    # cancellation is finished, including delayed outbound work.
+                    delayed_replies = await self._clear_reply_deliveries(uid)
+                    detached_cancelled = await self._cancel_detached_tasks(uid)
+            finally:
+                if deferred_sessions:
+                    await self._delete_ephemeral_sessions(deferred_sessions)
             cleared = max(len(drained), persisted, delayed_replies)
             return task_running, bool(
                 was_awaiting or was_manually_paused or cleared or detached_cancelled
@@ -3141,16 +3149,18 @@ class BotPlatform(ABC):
     async def _pause_job_after_failure(
         self, uid: str, entry_id: str, chat_id: str, error: Exception,
     ) -> None:
-        self._paused_jobs.add(uid)
-        try:
-            job = await self._load_job_checkpoint(uid, entry_id)
-            job.update({"state": "paused", "instruction": f"Resolve this failure and finish the original job: {error}"})
-            await self._save_job_checkpoint(uid, entry_id, job)
-            await self._retain_job_entry(uid, entry_id)
-        except Exception:
-            # The original inbound entry is already durable. A failed
-            # checkpoint write must never turn it into a completed request.
-            logger.exception("Could not save failure checkpoint for unfinished job")
+        async with self._ensure_dispatch_admission_lock(uid):
+            try:
+                job = await self._load_job_checkpoint(uid, entry_id)
+                job.update({"state": "paused", "instruction": f"Resolve this failure and finish the original job: {error}"})
+                await self._save_job_checkpoint(uid, entry_id, job)
+                await self._retain_job_entry(uid, entry_id)
+            except Exception:
+                # The original inbound entry is already durable. A failed
+                # checkpoint write must never turn it into a completed request.
+                logger.exception("Could not save failure checkpoint for unfinished job")
+            finally:
+                self._paused_jobs.add(uid)
         await self._send_text_best_effort(
             chat_id, f"Current job remains unfinished: {error}. "
             "Later jobs are held; reply with guidance or use /stop to cancel.",
@@ -3182,6 +3192,7 @@ class BotPlatform(ABC):
                 "continued_status_sent",
                 "stall_count",
                 "stall_signature",
+                "continuation_count",
             ):
                 job.pop(key, None)
             self._write_queue_file(data)
@@ -3319,7 +3330,24 @@ class BotPlatform(ABC):
         except Exception:
             logger.warning("Failed to delete ephemeral session %s", sid, exc_info=True)
 
-    async def _clear_persistent_queue(self, uid: str) -> int:
+    async def _delete_ephemeral_sessions(
+        self, sessions: list[tuple[str, str]],
+    ) -> None:
+        cancelled: asyncio.CancelledError | None = None
+        for workspace_path, sid in sessions:
+            try:
+                await self._delete_ephemeral_session(workspace_path, sid)
+            except asyncio.CancelledError as error:
+                cancelled = error
+        if cancelled is not None:
+            raise cancelled
+
+    async def _clear_persistent_queue(
+        self,
+        uid: str,
+        *,
+        defer_session_cleanup: list[tuple[str, str]] | None = None,
+    ) -> int:
         sessions: list[tuple[str, str]] = []
 
         def clear() -> int:
@@ -3343,14 +3371,10 @@ class BotPlatform(ABC):
                 on_complete=lambda _: self._paused_jobs.discard(uid),
             )
         finally:
-            cancelled: asyncio.CancelledError | None = None
-            for workspace_path, sid in sessions:
-                try:
-                    await self._delete_ephemeral_session(workspace_path, sid)
-                except asyncio.CancelledError as error:
-                    cancelled = error
-            if cancelled is not None:
-                raise cancelled
+            if defer_session_cleanup is not None:
+                defer_session_cleanup.extend(sessions)
+            else:
+                await self._delete_ephemeral_sessions(sessions)
 
     async def restore_queues(self) -> None:
         """Rehydrate in-memory queues from disk and resume processing.
@@ -4458,7 +4482,12 @@ class BotPlatform(ABC):
                         continue
                     occurrence = ScheduledOccurrence(ws, uid, schedule_id, slot.isoformat())
                     receipt = watermarks.get(occurrence.key())
-                    if receipt is not None:
+                    parsed_last = schedules.parse_iso(sched.get("last_fired"))
+                    parsed_receipt = schedules.parse_iso(receipt)
+                    if (
+                        receipt is not None
+                        and (parsed_last is None or parsed_receipt is None or parsed_last < parsed_receipt)
+                    ):
                         await self._project_schedule_receipt(uid, ws, schedule_id, receipt)
                     if paused:
                         continue
@@ -4813,6 +4842,8 @@ class BotPlatform(ABC):
                 return True
 
             checkpoint = result.continuation_checkpoint or {}
+            if not isinstance(checkpoint, dict):
+                checkpoint = {}
             additions = checkpoint.get("accepted_additions", [])
             if checkpoint.get("accepted_additions_truncated"):
                 checkpoint_session = result.session_id or pinned_session
@@ -4835,8 +4866,6 @@ class BotPlatform(ABC):
                 for addition in additions:
                     if isinstance(addition, str) and addition:
                         request += "\n\n[Added while working]:\n" + addition
-            if not isinstance(checkpoint, dict):
-                checkpoint = {}
             pinned_session = result.session_id or pinned_session
             resumable = bool(result.continuation_reason or (
                 result.continue_instruction and not result.error
@@ -4844,7 +4873,9 @@ class BotPlatform(ABC):
                   and result.text.lstrip().upper().startswith("PARTIAL")))
             prerequisite_retry = result.continuation_reason == "prerequisite"
             stalled_pause = False
+            continuation_limit_pause = False
             stall_count = 0
+            continuation_count = 0
             if resumable and not prerequisite_retry:
                 stall_signature = json_digest({
                     "reason": result.continuation_reason,
@@ -4871,11 +4902,20 @@ class BotPlatform(ABC):
                 )
                 job["stall_signature"] = stall_signature
                 job["stall_count"] = stall_count
+                previous_continuations = job.get("continuation_count", 0)
+                if (not isinstance(previous_continuations, int)
+                        or isinstance(previous_continuations, bool) or previous_continuations < 0):
+                    previous_continuations = 0
+                continuation_count = previous_continuations + 1
+                job["continuation_count"] = continuation_count
                 if stall_count >= _OUTER_REPEAT_STALL_LIMIT:
                     stalled_pause = True
                     resumable = False
+                elif continuation_count >= _OUTER_CONTINUATION_LIMIT:
+                    continuation_limit_pause = True
+                    resumable = False
             else:
-                for key in ("stall_signature", "stall_count"):
+                for key in ("stall_signature", "stall_count", "continuation_count"):
                     job.pop(key, None)
             job.update({
                 "request": request, "session_id": pinned_session,
@@ -4901,10 +4941,10 @@ class BotPlatform(ABC):
                     "retry_count": retries,
                     "retry_reason": result.blocked_reason or result.continue_instruction,
                 })
-                self._paused_jobs.add(uid)
             if queue_entry_id and not await self._save_job_checkpoint(uid, queue_entry_id, job):
                 return False
             if prerequisite_retry:
+                self._paused_jobs.add(uid)
                 self.start_detached_task_watcher()
                 await self._run_status_operation(
                     self.send_status(
@@ -4919,6 +4959,11 @@ class BotPlatform(ABC):
                 if stalled_pause:
                     explanation = (
                         f"Paused after {stall_count + 1} continuation attempts without new progress.\n\n"
+                        "Latest draft:\n"
+                    )
+                elif continuation_limit_pause:
+                    explanation = (
+                        f"Paused after {continuation_count} continuation attempts without completing.\n\n"
                         "Latest draft:\n"
                     )
                 elif result.completion_verified is False:
@@ -5476,11 +5521,19 @@ class BotPlatform(ABC):
         tasks = [task for task in owned if not task.done()]
         for task in tasks:
             task.cancel()
-        for task in tasks:
+        pending = set(tasks)
+        interrupted: asyncio.CancelledError | None = None
+        while pending:
             try:
-                await asyncio.gather(task, return_exceptions=True)
-            except asyncio.CancelledError:
-                pass
+                _, pending = await asyncio.wait(pending)
+            except asyncio.CancelledError as error:
+                interrupted = error
+        for task in tasks:
+            if not task.cancelled():
+                with suppress(Exception):
+                    task.exception()
+        if interrupted is not None:
+            raise interrupted
         return len(tasks)
 
     async def _send_detached_result(
@@ -5633,8 +5686,11 @@ class BotPlatform(ABC):
                 not isinstance(entry, tuple)
                 or len(entry) != 4
                 or not isinstance(entry[0], str)
+                or not entry[0]
                 or not isinstance(entry[1], str)
+                or not entry[1]
                 or not isinstance(entry[2], str)
+                or not entry[2]
                 or not isinstance(entry[3], bool)
             ):
                 logger.warning(

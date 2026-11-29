@@ -847,11 +847,17 @@ async def main() -> None:
     def _signal_handler():
         stop_event.set()
 
+    def _threadsafe_signal_handler(*_args: object) -> None:
+        try:
+            loop.call_soon_threadsafe(stop_event.set)
+        except RuntimeError:
+            pass
+
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
             loop.add_signal_handler(sig, _signal_handler)
         except NotImplementedError:
-            signal.signal(sig, lambda *_: _signal_handler())
+            signal.signal(sig, _threadsafe_signal_handler)
 
     if hasattr(signal, "SIGUSR1"):
         try:

@@ -248,17 +248,23 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
         try:
             if proc.stdout is None or proc.stdin is None:
                 raise RuntimeError("Antigravity CLI did not open its resume streams")
+            line_error: BaseException | None = None
             try:
                 async with asyncio.timeout(_RESUME_STARTUP_TIMEOUT):
                     line = await proc.stdout.readline()
             except TimeoutError as exc:
                 raise RuntimeError("Antigravity CLI timed out before confirming its native conversation") from exc
+            except ValueError as exc:
+                line = b""
+                line_error = exc
             await asyncio.sleep(0)
             stderr_task.cancel()
             await asyncio.gather(stderr_task, return_exceptions=True)
             if original_stderr is not None:
                 proc.stderr = _StartupStderr(bytes(diagnostics), original_stderr)
             try:
+                if line_error is not None:
+                    raise line_error
                 event = json.loads(line)
             except (ValueError, UnicodeError) as exc:
                 detail = bytes(diagnostics).decode("utf-8", errors="replace").strip()

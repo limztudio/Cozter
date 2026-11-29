@@ -126,6 +126,29 @@ class OpenAIRetryLoopTests(unittest.TestCase):
             self._run(once)
         self.assertEqual(calls["n"], 3)
 
+    def test_exhausted_transport_retry_surfaces_translated_error(self) -> None:
+        async def once(*args, **kwargs):
+            try:
+                raise TimeoutError("read timed out")
+            except TimeoutError as exc:
+                raise oa._RetryableError("provider timed out") from exc
+
+        with self.assertRaisesRegex(RuntimeError, r"test request timed out"):
+            self._run(once)
+
+    def test_sse_null_error_field_does_not_abort_valid_stream(self) -> None:
+        response = SseResponse([
+            b'data: {"choices":[{"delta":{"content":"ok"}}],"error":null}\n\n',
+            b'data: [DONE]\n\n',
+        ])
+        with mock.patch.object(
+            oa.aiohttp, "ClientSession", side_effect=[SseSession(response)],
+        ):
+            result = asyncio.run(oa._stream_completion(
+                "http://x/chat/completions", {}, {}, 0, "test",
+            ))
+        self.assertEqual(result, ("ok", "", []))
+
 
 class _SseContent:
     def __init__(self, chunks: list[bytes]) -> None:

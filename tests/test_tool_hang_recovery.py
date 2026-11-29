@@ -99,7 +99,11 @@ class ToolHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
                             {pattern_key: "tests/../**/*.cpp"},
                         ]
                         if name == "grep":
-                            broad.append({"pattern": "cause"})
+                            broad.extend((
+                                {"pattern": "cause"},
+                                {"pattern": "cause", "glob": 123},
+                                {"pattern": "cause", "glob": "/**/*.py"},
+                            ))
                         for args in broad:
                             with self.subTest(name=name, args=args):
                                 result = await agent_tools.execute_tool(
@@ -120,6 +124,27 @@ class ToolHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
                         name, {pattern_key: "**/*.cpp"}, workspace, "full", lambda _event: None,
                     ), "narrow result")
                 self.assertEqual(execute.await_count, 4)
+
+    async def test_diagnostic_rejects_6to4_ipv6_ssrf_and_unknown_charset(self) -> None:
+        from Cozter.agent_tools import base as tool_base
+
+        self.assertFalse(tool_base.is_public_ip("2002:7f00:1::"))
+        self.assertFalse(tool_base.is_public_ip("2002:a9fe:a9fe::"))
+        self.assertIsNotNone(tool_base.validate_public_url("http://[2002:7f00:1::]/"))
+
+        class BadCharsetResponse:
+            charset = "bogus-unknown-charset"
+
+            class content:
+                _chunks = [b"hello", b""]
+
+                @classmethod
+                async def read(cls, _n):
+                    return cls._chunks.pop(0) if cls._chunks else b""
+
+        text, capped = await tool_base.read_bounded_text(BadCharsetResponse())  # type: ignore[arg-type]
+        self.assertEqual(text, "hello")
+        self.assertFalse(capped)
 
     async def test_diagnostic_search_budget_settles_cleanup_before_returning_feedback(self) -> None:
         cleaning = asyncio.Event()

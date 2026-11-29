@@ -1,7 +1,7 @@
 """Workspace Markdown skills, portable native discovery, and owned CLI bridges."""
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 import hashlib
@@ -222,6 +222,7 @@ def discover(workspace_path: str) -> SkillCatalog:
     entries: list[Skill] = []
     seen_paths: set[Path] = set()
     scanned = 0
+    limit_warned = False
 
     def warn(message: str) -> None:
         if len(warnings) < 50:
@@ -230,8 +231,11 @@ def discover(workspace_path: str) -> SkillCatalog:
             warnings.append("Further skill warnings omitted; inspect source roots.")
 
     def add(path: Path, root: Path, source: str) -> None:
+        nonlocal limit_warned
         if len(entries) >= MAX_SKILLS:
-            warn(f"Skill catalog limit reached ({MAX_SKILLS}); remaining sources are omitted.")
+            if not limit_warned:
+                warn(f"Skill catalog limit reached ({MAX_SKILLS}); remaining sources are omitted.")
+                limit_warned = True
             return
         try:
             text, revision, resolved = _read_utf8(path, root)
@@ -587,7 +591,8 @@ async def _prepare_catalog(workspace_path: str) -> SkillCatalog:
                 await asyncio.shield(task)
             except asyncio.CancelledError:
                 continue
-        task.result()
+        with suppress(Exception):
+            task.result()
         raise
 
 

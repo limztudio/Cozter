@@ -274,15 +274,38 @@ async def _scan_in_subprocess_async(
         workspace_path, search_root, file_glob, regex, max_results + 1, offset,
         source_files,
     )
+    poll_task: asyncio.Task[bool] | None = None
     try:
         supervision.attach_process(proc, details)
         while True:
-            if await asyncio.to_thread(receive_conn.poll, 0.1):
+            poll_task = asyncio.create_task(
+                asyncio.to_thread(receive_conn.poll, 0.1),
+            )
+            ready = await poll_task
+            poll_task = None
+            if ready:
                 return _read_scan_payload(receive_conn)
             if not proc.is_alive():
                 # Silent child exit is a scan failure.
                 raise RuntimeError("grep worker exited without a result")
     finally:
+        interrupted: asyncio.CancelledError | None = None
+        if poll_task is not None:
+            while not poll_task.done():
+                try:
+                    await asyncio.wait((poll_task,))
+                except asyncio.CancelledError as exc:
+                    interrupted = exc
+            if not poll_task.cancelled():
+                poll_task.exception()
         receive_conn.close()
         # Reap off-loop so no worker outlives a dead turn.
-        await asyncio.to_thread(_stop_scan_worker, proc)
+        reap = asyncio.create_task(asyncio.to_thread(_stop_scan_worker, proc))
+        while not reap.done():
+            try:
+                await asyncio.wait((reap,))
+            except asyncio.CancelledError as exc:
+                interrupted = exc
+        reap.result()
+        if interrupted is not None:
+            raise interrupted

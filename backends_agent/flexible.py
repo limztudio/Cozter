@@ -23,6 +23,7 @@ class FlexibleBackend(Backend):
     default_model = ""
     default_summary_model = ""
     effort_levels = ()
+    supports_internal_calls = False
 
     def health_check(self) -> tuple[bool, str]:
         """Always ready: the tiers' own health is what actually matters."""

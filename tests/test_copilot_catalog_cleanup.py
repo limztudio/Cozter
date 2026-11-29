@@ -76,21 +76,29 @@ class CopilotCatalogCleanupTests(unittest.TestCase):
         stop = threading.Event()
         stream = mock.Mock()
         stream.fileno.return_value = 123
+        selector = mock.MagicMock()
+        selector.__enter__.return_value = selector
+        selector.select.return_value = [(None, copilot.selectors.EVENT_READ)]
         with (
-            mock.patch.object(copilot.select, "select", return_value=([123], [], [])),
+            mock.patch.object(copilot.selectors, "DefaultSelector", return_value=selector),
             mock.patch.object(copilot.os, "read", side_effect=[b'first\n\xe2', b'\x82\xac', b'']),
         ):
             self.assertEqual(list(copilot._poll_acp_lines(stream, stop)), ["first\n", "€"])
+        selector.register.assert_called_once_with(123, copilot.selectors.EVENT_READ)
 
     def test_posix_poll_stop_does_not_wait_for_retained_pipe(self):
         stop = threading.Event()
         stream = mock.Mock()
+        stream.fileno.return_value = 123
+        selector = mock.MagicMock()
+        selector.__enter__.return_value = selector
 
-        def retained_pipe(*_args):
+        def retained_pipe(*_args, **_kwargs):
             stop.set()
-            return [], [], []
+            return []
 
-        with mock.patch.object(copilot.select, "select", side_effect=retained_pipe):
+        selector.select.side_effect = retained_pipe
+        with mock.patch.object(copilot.selectors, "DefaultSelector", return_value=selector):
             self.assertEqual(list(copilot._poll_acp_lines(stream, stop)), [])
 
     def test_production_reader_closes_its_stream_when_stopped(self):

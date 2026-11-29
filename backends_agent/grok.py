@@ -264,17 +264,19 @@ class GrokBackend(CachedModelCatalog, Backend):
             await record.save(native_session_id=native_id, native_resume_supported=True,
                               native_resume_attempted=native_id is not None,
                               native_tools_started=False, native_resume_unavailable=False)
-# Grok parses .json prompts as ACP blocks; file avoids argv caps.
-        prompt_json: str | None = None
-        if self.supports_vision and not compaction:
-            image_paths = attachment_image_paths(prompt, workspace_path)
-            if image_paths:
-                prompt_json = grok_prompt_json(prompt, image_paths)
-        if prompt_json is not None:
-            prompt_path = _write_prompt_file(prompt_json, suffix=".json")
-        else:
+        # Grok parses .json prompts as ACP blocks; file avoids argv caps.
+        def prepare_prompt_file() -> str:
+            prompt_json: str | None = None
+            if self.supports_vision and not compaction:
+                image_paths = attachment_image_paths(prompt, workspace_path)
+                if image_paths:
+                    prompt_json = grok_prompt_json(prompt, image_paths)
+            if prompt_json is not None:
+                return _write_prompt_file(prompt_json, suffix=".json")
             # Prompt arg last; file avoids argv caps.
-            prompt_path = _write_prompt_file(prompt)
+            return _write_prompt_file(prompt)
+
+        prompt_path = await asyncio.to_thread(prepare_prompt_file)
         cmd += ["--prompt-file", prompt_path]
         try:
             proc = await create_captured_subprocess(

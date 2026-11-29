@@ -582,7 +582,10 @@ def _find_session(
     key = target.strip().casefold()
     if key in _NEWEST_ALIASES:
         return sessions[0], None
-    exact_id = [session for session in sessions if session["id"] == target.strip()]
+    exact_id = [
+        session for session in sessions
+        if session["id"] == target.strip() or session["id"].casefold() == key
+    ]
     if exact_id:
         return exact_id[0], None
     exact_name = [session for session in sessions if session["name"].casefold() == key]
@@ -590,7 +593,7 @@ def _find_session(
         return exact_name[0], None
     prefix = [
         session for session in sessions
-        if session["id"].startswith(key) or session["name"].casefold().startswith(key)
+        if session["id"].casefold().startswith(key) or session["name"].casefold().startswith(key)
     ]
     if len(prefix) == 1:
         return prefix[0], None

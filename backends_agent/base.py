@@ -363,6 +363,7 @@ def attachment_image_paths(
         return []
     seen: set[str] = set()
     found: list[str] = []
+    seen_targets: set[str] = set()
     try:
         root = os.path.realpath(workspace_path)
     except OSError:
@@ -375,7 +376,10 @@ def attachment_image_paths(
             continue
         try:
             candidate = os.path.realpath(os.path.join(workspace_path, rel))
-            if os.path.commonpath([candidate, root]) != root:
+            target_key = os.path.normcase(candidate)
+            if target_key in seen_targets:
+                continue
+            if os.path.normcase(os.path.commonpath([candidate, root])) != os.path.normcase(root):
                 continue
             if not os.path.isfile(candidate):
                 continue
@@ -383,6 +387,7 @@ def attachment_image_paths(
                 continue
         except (OSError, ValueError):
             continue
+        seen_targets.add(target_key)
         found.append(candidate)
         if len(found) >= VISION_MAX_IMAGES_PER_TURN:
             break
@@ -734,7 +739,7 @@ def apply_terminal_result_event(
             and cost >= 0
         ):
             result.usage["total_cost_usd"] = cost
-    if event.get("is_error"):
+    if event.get("is_error") or str(event.get("subtype", "")).startswith("error"):
         if error_message is None:
             error_message = event.get("error") or event.get("result")
         record_backend_error(result, error_message)

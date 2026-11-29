@@ -840,6 +840,42 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bot._read_queue_file(), {})
         self.assertIn("Full original request completed", self.bot.sent)
 
+    async def test_outer_continuation_limit_pauses_varying_judge_limit_loops_and_resets_on_guidance(self):
+        original = "Finish varying loop task"
+        entry = await self.enqueue(original)
+        calls = 0
+
+        async def run_turn(_prompt, _ws, *, session_id=None, **_kwargs):
+            nonlocal calls
+            calls += 1
+            if calls <= 8:
+                result = self.partial(reason="judge_limit", sid=session_id)
+                result.text = f"PARTIAL variation {calls}"
+                result.continue_instruction = f"Varying remainder {calls}"
+                result.events = [ChatEvent(kind="tool", content=f"$ check {calls}")]
+                return result
+            return self.final(sid=session_id)
+
+        with mock.patch.object(agent, "run", side_effect=run_turn):
+            await asyncio.wait_for(self.bot._drain_message_queue("u1"), timeout=2)
+            saved = await self.bot._load_job_checkpoint("u1", entry)
+            self.assertEqual(calls, 8)
+            self.assertEqual(saved["state"], "paused")
+            self.assertEqual(saved["stall_count"], 0)
+            self.assertEqual(saved["continuation_count"], 8)
+            self.assertTrue(any("without completing" in text for text in self.bot.sent))
+
+            with mock.patch.object(self.bot, "_start_queue_drain"):
+                resumed = await self.bot._resume_paused_job("u1", "chat", "Focus on final check", 0)
+            self.assertTrue(resumed)
+            saved_after = await self.bot._load_job_checkpoint("u1", entry)
+            self.assertNotIn("continuation_count", saved_after)
+            await asyncio.wait_for(self.bot._drain_message_queue("u1"), timeout=2)
+
+        self.assertEqual(calls, 9)
+        self.assertEqual(self.bot._read_queue_file(), {})
+        self.assertIn("Full original request completed", self.bot.sent)
+
     async def test_update_handoff_pending_yields_active_continuation_without_closing_gate(self):
         original = "Continue after yielding for update"
         entry = await self.enqueue(original)

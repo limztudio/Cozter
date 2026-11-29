@@ -345,3 +345,45 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertFalse(third.error)
             self.assertIn("DIRECT_CHECKPOINT_BLOB", self.attempts[-1]["prompt"])
+
+    async def test_low_owner_escalates_on_repeated_judge_followups_and_judge_limit(self):
+        self.tiers = {
+            "low": ("codex", "gpt-6-low"),
+            "mid": ("codex", "gpt-6-mid"),
+            "high": ("codex", "gpt-6-high"),
+        }
+        workspace.set_flexible_reasoning_effort(self.ws, "mid", 60)
+        sid = self._conversation()
+        self.plan = owner_plan(tier="low", specialists=[])
+        job = "low-owner-judge-escalation"
+        original = "FULL-LOW-ESCALATE-SCOPE"
+        judge_calls = 0
+
+        async def judge(*_args, **_kwargs):
+            nonlocal judge_calls
+            judge_calls += 1
+            if judge_calls <= 4:
+                return flexible.JudgeVerdict(True, "Tests still fail", "FIX-AND-VERIFY-SCOPE"), False
+            return flexible.JudgeVerdict(False, verified=True), False
+
+        with mock.patch.object(agent, "_judge_draft", side_effect=judge):
+            partial = await self.run_job(sid, job=job, request=original)
+
+        self.assertEqual(partial.continuation_reason, "judge_limit")
+        self.assertEqual([row["effort"] for row in self.attempts], [20, 20, 60, 60])
+        self.assertEqual(self.attempts[1]["previous_id"], self.attempts[0]["native_id"])
+        self.assertNotEqual(self.attempts[2]["record_key"], self.attempts[1]["record_key"])
+        self.assertEqual(self.attempts[3]["previous_id"], self.attempts[2]["native_id"])
+        self.assertEqual(self.record.get("queue")[0]["tier"], "high")
+        rows = self.record.get("owner_obligations")["0"]
+        self.assertEqual(len({row["scope"] for row in rows}), 1)
+        self.assertEqual([row["resolved"] for row in rows], [True, True, True, False])
+
+        with mock.patch.object(agent, "_judge_draft", side_effect=judge):
+            final = await self.run_job(sid, job=job, request=partial.continue_instruction, original=original)
+
+        self.assertFalse(final.error)
+        self.assertTrue(final.completion_verified)
+        self.assertEqual(self.attempts[-1]["effort"], 100)
+        self.assertIn("FIX-AND-VERIFY-SCOPE", self.attempts[-1]["prompt"])
+        self.assertEqual(len(self.planner_prompts), 1)

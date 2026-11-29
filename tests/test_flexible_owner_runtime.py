@@ -447,3 +447,40 @@ class FlexibleOwnerRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertCountEqual(self.record.get("owner_completed_work"), completed_reads)
         self.assertEqual(self.record.get("cursor"), 0)
         self.assertEqual(self.internal_labels, ["Flexible planner"])
+
+    async def test_owner_followup_cap_stops_churn_with_changing_work_and_rewritten_followups(self):
+        self.plan = owner_plan(specialists=[])
+        calls = 0
+        interrupted = False
+
+        async def drive(*_args, **_kwargs):
+            nonlocal calls, interrupted
+            calls += 1
+            if calls == 5 and not interrupted:
+                interrupted = True
+                raise asyncio.CancelledError
+            result = AgentResult(
+                text=f"Partial step {calls}\n[followup:low] Rewritten next item {calls}",
+                usage={"input_tokens": 1},
+            )
+            record_completed_work(result, "command", f"step-{calls}")
+            return result, False
+
+        with self.assertRaises(asyncio.CancelledError):
+            await self.invoke(drive)
+        self.assertEqual(self.record.get("owner_followup_rounds")["0"], 4)
+
+        result, restarting = await self.invoke(drive)
+
+        self.assertFalse(restarting)
+        self.assertEqual(result.error, agent._OWNER_FOLLOWUP_ERROR)
+        self.assertFalse(result.completion_verified)
+        self.assertEqual(calls, 2 + agent._OWNER_FOLLOWUP_LIMIT)
+        self.assertIn("exceeded 8 follow-up continuations", result.text)
+        self.assertNotIn("[followup:", result.text)
+
+        cached, restarting = await self.invoke(drive)
+
+        self.assertFalse(restarting)
+        self.assertEqual((cached.error, cached.text), (result.error, result.text))
+        self.assertEqual(calls, 2 + agent._OWNER_FOLLOWUP_LIMIT)

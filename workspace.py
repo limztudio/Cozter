@@ -51,13 +51,13 @@ def _workspace_state_dir(path: str, *, create: bool = False) -> tuple[str, str]:
     state_dir = os.path.join(root, COZTER_DIR)
     if not is_path_within(state_dir, root):
         raise ValueError("workspace state directory escapes the workspace")
-    try:
-        if create:
+    if create:
+        try:
             os.makedirs(state_dir, exist_ok=True)
-    except OSError as exc:
-        raise ValueError(f"could not create workspace state directory: {exc}") from exc
-    if not is_path_within(state_dir, root):
-        raise ValueError("workspace state directory escapes the workspace")
+        except OSError as exc:
+            raise ValueError(f"could not create workspace state directory: {exc}") from exc
+        if not is_path_within(state_dir, root):
+            raise ValueError("workspace state directory escapes the workspace")
     return root, os.path.realpath(state_dir)
 
 

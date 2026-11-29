@@ -658,9 +658,14 @@ class OpenAIChatBackend(Backend):
             max_segments = 1
         tool_repeat_limit = self._tool_repeat_limit()
         request_model = self._request_model(model)
-        context_window = cfg.get_model_context_window(self.name, request_model)
+        window_model = (
+            request_model
+            if request_model is not None
+            else (model or self.default_model or None)
+        )
+        context_window = cfg.get_model_context_window(self.name, window_model)
         if context_window is None:
-            context_window = self.context_window_tokens(request_model)
+            context_window = self.context_window_tokens(window_model)
         input_budget = (
             context_budget(context_window)
             if isinstance(context_window, int) and not isinstance(context_window, bool)
@@ -857,6 +862,8 @@ class OpenAIChatBackend(Backend):
                     with supervision.operation_scope(ticket):
                         while True:
                             protected_floor_probe = False
+                            before_bytes: int | None = None
+                            after_bytes: int | None = None
                             try:
                                 projected = (
                                     project_payload(payload, input_budget, archive_path)
@@ -866,17 +873,27 @@ class OpenAIChatBackend(Backend):
                                 # JSON bytes only estimate tokens. Let the provider
                                 # decide whether the exact protected floor fits.
                                 projected = exc.minimum_payload
+                                before_bytes = exc.original_bytes
+                                after_bytes = exc.minimum_bytes
                                 protected_floor_probe = True
-                            before_bytes = payload_bytes(payload)
-                            after_bytes = payload_bytes(projected)
+                            changed = projected is not payload
+                            if after_bytes is None and (
+                                changed or rejected_payloads
+                                or last_rejected_bytes is not None or context_recoveries
+                            ):
+                                after_bytes = payload_bytes(projected)
                             fingerprint = (
                                 hashlib.sha256(_compact_json(projected).encode("utf-8")).hexdigest()
                                 if rejected_payloads else None
                             )
                             if (fingerprint in rejected_payloads or last_rejected_bytes is not None
-                                    and after_bytes >= last_rejected_bytes):
+                                    and after_bytes is not None and after_bytes >= last_rejected_bytes):
                                 raise irreducible_context()
-                            if before_bytes != after_bytes or context_recoveries or protected_floor_probe:
+                            if changed or context_recoveries or protected_floor_probe:
+                                if before_bytes is None:
+                                    before_bytes = payload_bytes(payload) if changed else after_bytes
+                                if after_bytes is None:
+                                    after_bytes = payload_bytes(projected)
                                 performance_logger.info(
                                     "stage=http_context backend=%s model=%s before_bytes=%d "
                                     "after_bytes=%d budget=%s reason=%s",
@@ -896,10 +913,14 @@ class OpenAIChatBackend(Backend):
                                     return request.result()
                                 break
                             except ContextLengthError as exc:
+                                rejected_bytes = (
+                                    after_bytes if after_bytes is not None
+                                    else payload_bytes(projected)
+                                )
                                 rejected_payloads.add(
                                     fingerprint or hashlib.sha256(_compact_json(projected).encode("utf-8")).hexdigest()
                                 )
-                                last_rejected_bytes = after_bytes
+                                last_rejected_bytes = rejected_bytes
                                 if protected_floor_probe:
                                     raise irreducible_context() from exc
                                 if context_recoveries >= _CONTEXT_RECOVERY_LIMIT:
@@ -909,8 +930,8 @@ class OpenAIChatBackend(Backend):
                                         "the exact execution history is preserved."
                                     ) from exc
                                 context_recoveries += 1
-                                smaller = max(1, after_bytes * 7 // 10)
-                                if smaller >= after_bytes:
+                                smaller = max(1, rejected_bytes * 7 // 10)
+                                if smaller >= rejected_bytes:
                                     raise RuntimeError(
                                         f"{self.name} cannot reduce the rejected context any further; "
                                         "the exact execution history is preserved."
@@ -1193,13 +1214,29 @@ class OpenAIChatBackend(Backend):
                         ),
                     })
             else:
-                proc.emit({
-                    "type": "error",
-                    "message": (
+                if stopped_on_refusals:
+                    error_message = (
+                        f"{self.name} stopped after {_BLOCKED_TOOL_ROUND_LIMIT}"
+                        " consecutive rounds where every tool call was refused"
+                        " and failed to produce a final answer."
+                    )
+                elif stop_reason != "Tool limit reached.":
+                    error_message = (
+                        f"{self.name} stopped ({stop_reason})"
+                        " and failed to produce a final answer."
+                    )
+                else:
+                    error_message = (
                         f"{self.name} agent exceeded {max_agent_turns} "
                         "tool-call turns and failed to produce a final answer."
-                    ),
-                })
+                    )
+                proc.emit({"type": "error", "message": error_message})
+
+    async def cleanup_process(
+        self, proc: asyncio.subprocess.Process,
+    ) -> None:
+        if isinstance(proc, HttpAgentProcess):
+            await proc.wait()
 
     def parse_event(self, event: dict, result: AgentResult) -> None:
         if not isinstance(event, dict):
@@ -1421,6 +1458,8 @@ async def _stream_completion(
                 return result
             except _RetryableError as exc:
                 if retries >= max_retries:
+                    if isinstance(exc.__cause__, (aiohttp.ClientError, TimeoutError)):
+                        raise exc.__cause__
                     raise
                 retries += 1
                 delay = _backoff_delay(retries, exc.retry_after)
@@ -1540,7 +1579,7 @@ async def _post_completion_stream(
                 # Ignore malformed events; still surface explicit errors.
                 if not isinstance(event_data, dict):
                     continue
-                if "error" in event_data:
+                if event_data.get("error") is not None:
                     error = event_data["error"]
                     message = (
                         error.get("message")

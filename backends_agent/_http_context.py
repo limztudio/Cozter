@@ -117,10 +117,13 @@ def project_payload(
         if calls:
             if not isinstance(calls, list):
                 raise RuntimeError("HTTP context projection found invalid tool calls.")
-            expected = [call.get("id") for call in calls if isinstance(call, dict)]
+            expected = [
+                call.get("id") or ""
+                for call in calls if isinstance(call, dict)
+            ]
             actual = []
             while position < len(messages) and messages[position].get("role") == "tool":
-                actual.append(messages[position].get("tool_call_id"))
+                actual.append(messages[position].get("tool_call_id") or "")
                 position += 1
             if len(expected) != len(calls) or actual != expected:
                 raise RuntimeError("HTTP context projection requires complete ordered tool results.")

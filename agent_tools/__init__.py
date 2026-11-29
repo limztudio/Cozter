@@ -252,9 +252,14 @@ def _diagnostic_search_refusal(name: str, args: dict, workspace_path: str) -> st
     """Avoid recursive root scans without abandoning a threaded glob owner."""
     if name not in {"glob", "grep"}:
         return None
-    pattern = args.get("glob") or "**/*" if name == "grep" else args.get("pattern")
-    if not isinstance(pattern, str):
-        return None  # The normal tool validates malformed arguments.
+    if name == "grep":
+        raw_glob = args.get("glob")
+        pattern = raw_glob if isinstance(raw_glob, str) and raw_glob else "**/*"
+    else:
+        raw_pattern = args.get("pattern")
+        if not isinstance(raw_pattern, str):
+            return None  # The normal tool validates malformed arguments.
+        pattern = raw_pattern
     drive, tail = os.path.splitdrive(pattern.replace("\\", "/"))
     parts = [part for part in tail.split("/") if part and part != "."]
     if "**" not in parts:
@@ -268,7 +273,7 @@ def _diagnostic_search_refusal(name: str, args: dict, workspace_path: str) -> st
         with tool_permission_scope("confirm"):
             root = resolve_inside_workspace(workspace_path, args.get("path") or ".")
             literal_prefix = os.path.join(*prefix) if prefix else "."
-            if tail.startswith("/"):
+            if tail.startswith("/") and name != "grep":
                 literal_prefix = "/" + literal_prefix
             search_root = resolve_inside_workspace(
                 workspace_path, os.path.join(root, drive + literal_prefix),

@@ -199,7 +199,13 @@ async def git_once(
                 reader.result()
     except BaseException:
         if proc.returncode is None or has_managed_process_group(proc):
-            await kill_and_wait(proc)
+            cleanup = asyncio.create_task(kill_and_wait(proc))
+            while not cleanup.done():
+                try:
+                    await asyncio.wait((cleanup,))
+                except asyncio.CancelledError:
+                    continue
+            cleanup.result()
         raise
     finally:
         close_subprocess_pipe(proc, 1)

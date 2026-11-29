@@ -72,6 +72,8 @@ _CONTINUATION_CHECKPOINT_ITEMS = flexible.MAX_SUBTASKS * 4
 _DEFAULT_PENDING_SCOPE = "Verify completion of the full original request and finish any remaining work."
 _OWNER_REPEAT_LIMIT = 3
 _OWNER_REPEAT_ERROR = "Flexible owner repeatedly returned unresolved obligations."
+_OWNER_FOLLOWUP_LIMIT = 8
+_OWNER_FOLLOWUP_ERROR = "Flexible owner exceeded follow-up pass limit without completing."
 _OWNER_OBLIGATION_CHARS = 12_000
 _OWNER_CAPACITY_ERROR = "Flexible owner obligation capacity reached; unfinished scope is retained."
 
@@ -2609,7 +2611,9 @@ def _owner_obligation_numbers(rows: list[dict[str, Any]], *, resolved: bool) -> 
     return text if len(text) <= 1000 else f"{len(numbers)} obligations; see the saved registry"
 
 
-def _owner_repeat_details(obligations: list[dict[str, Any]], report: str) -> str:
+def _owner_repeat_details(
+    obligations: list[dict[str, Any]], report: str, *, lead: str | None = None,
+) -> str:
     open_items = sorted(
         (item for item in obligations if not item["resolved"]),
         key=lambda item: item["repeats"], reverse=True,
@@ -2623,7 +2627,7 @@ def _owner_repeat_details(obligations: list[dict[str, Any]], report: str) -> str
         line for line in report.splitlines() if not flexible.parse_followups(line)
     ).strip()
     evidence = flexible.bounded_draft_excerpt(evidence, limit=2000)
-    details = (
+    details = lead or (
         f"The owner kept reporting the same unfinished work after {_OWNER_REPEAT_LIMIT}"
         " continuations. Its progress is saved."
     )
@@ -2671,7 +2675,15 @@ def _prune_resolved_obligations(
                 delivery[delivery_key] = max(0, min(len(kept), shifted))
 
 
-async def _continue_flexible_owner(instruction: str, draft: str) -> bool:
+def _judge_followup_scope(verdict: flexible.JudgeVerdict) -> str:
+    next_text = (verdict.next_instruction or "").strip()
+    missing_text = (verdict.missing or "").strip()
+    return f"{missing_text} -- {next_text}" if missing_text else next_text
+
+
+async def _continue_flexible_owner(
+    instruction: str, draft: str, *, escalate_tier: bool = False,
+) -> bool:
     """Reopen the same owner with remaining work and a fresh phase outcome."""
     saved = await execution_state.record("flexible_plan")
     if saved is None or saved.get("owner_mode") is not True:
@@ -2704,12 +2716,31 @@ async def _continue_flexible_owner(instruction: str, draft: str) -> bool:
         errors.append(output["error"])
     audit = [flexible.truncate_report(error) for error in (audit + errors)[-8:]]
     output["error"] = None
-    await saved.save(
-        active=True, cursor=0, reports=[], worker_outputs={}, owner_obligations=obligations,
-        owner_delivery=delivery,
-        phase_previous_draft=flexible.bounded_draft_excerpt(draft),
-        worker_errors=[], blocked=[], output=output, owner_error_audit=audit,
-    )
+    updates: dict[str, Any] = {
+        "active": True,
+        "cursor": 0,
+        "reports": [],
+        "worker_outputs": {},
+        "owner_obligations": obligations,
+        "owner_delivery": delivery,
+        "owner_followup_rounds": {},
+        "phase_previous_draft": flexible.bounded_draft_excerpt(draft),
+        "worker_errors": [],
+        "blocked": [],
+        "output": output,
+        "owner_error_audit": audit,
+    }
+    if escalate_tier:
+        next_tier = flexible.next_tier(tasks[0].tier)
+        if next_tier is not None:
+            previous_tier = tasks[0].tier
+            tasks[0] = dataclasses.replace(tasks[0], tier=next_tier)
+            updates["queue"] = [flexible.task_record(tasks[0])]
+            performance_logger.info(
+                "stage=flexible_routing event=escalate tier=%s next_tier=%s worker_index=1",
+                previous_tier, next_tier,
+            )
+    await saved.save(**updates)
     return True
 
 
@@ -2938,6 +2969,7 @@ async def _run_flexible(
     interim_followups: dict[str, list[dict[str, Any]]] = {}
     owner_obligations: dict[str, list[dict[str, Any]]] = {}
     owner_delivery: dict[str, int] = {}
+    owner_followup_rounds: dict[str, int] = {}
     owner_completed_work: set[str] = set()
 
     def encode_output(value: AgentResult, *, text: bool = False) -> dict:
@@ -3014,6 +3046,12 @@ async def _run_flexible(
         interim_followups = saved_plan.get("interim_followups", {})
         owner_obligations = saved_plan.get("owner_obligations", {})
         owner_delivery = saved_plan.get("owner_delivery", {})
+        owner_followup_rounds = saved_plan.get("owner_followup_rounds", {})
+        if (not isinstance(owner_followup_rounds, dict)
+                or any(not isinstance(key, str) or key not in {str(index) for index in range(len(queue))}
+                       or not isinstance(count, int) or isinstance(count, bool) or count < 0
+                       for key, count in owner_followup_rounds.items())):
+            raise ValueError("Saved Flexible owner follow-up state is invalid")
         owner_completed_work = _restore_completed_work(saved_plan.get("owner_completed_work", []))
         if (not isinstance(owner_obligations, dict) or not isinstance(owner_delivery, dict)
                 or any(not isinstance(key, str) or key not in {str(index) for index in range(len(queue))}
@@ -3129,6 +3167,7 @@ async def _run_flexible(
             owner_mode=owner_mode, owner_reason=plan.owner_reason,
             owner_request=request if owner_mode else None,
             owner_obligations=owner_obligations, owner_delivery=owner_delivery,
+            owner_followup_rounds=owner_followup_rounds,
             owner_completed_work=sorted(owner_completed_work),
         )
 
@@ -3770,19 +3809,18 @@ async def _run_flexible(
             if (escalation is not None and not sub_result.error
                     and not sub_result.continuation_reason and not worker_awaiting
                     and not sub_result.detached_tasks):
-                tier_index = flexible.TIERS.index(task.tier)
+                next_tier = flexible.next_tier(task.tier)
                 if budget is not None:
                     scope = _checkpoint_scope(task.instruction, request)
                     if scope not in budget.pending:
                         budget.pending.append(scope)
-                if tier_index == len(flexible.TIERS) - 1:
+                if next_tier is None:
                     return await hold_current(
                         "Flexible reasoning escalation exhausted at high; the current task remains unfinished.",
                         "The remaining work could not be resolved after the available reasoning tiers.\n"
                         f"Remaining work: {escalation.remaining}\n"
                         f"Evidence: {escalation.evidence}\n",
                     )
-                next_tier = flexible.TIERS[tier_index + 1]
                 routing_evidence.setdefault(str(done), []).append({
                     "tier": task.tier, "report": flexible.truncate_report(report),
                     **dataclasses.asdict(escalation),
@@ -3813,6 +3851,20 @@ async def _run_flexible(
                         _OWNER_REPEAT_ERROR,
                         _owner_repeat_details(obligations, cached_output.get("text", "")),
                     )
+                followup_rounds = owner_followup_rounds.get(str(done), 0) + 1
+                if followup_rounds > _OWNER_FOLLOWUP_LIMIT:
+                    return await hold_current(
+                        _OWNER_FOLLOWUP_ERROR,
+                        _owner_repeat_details(
+                            obligations,
+                            cached_output.get("text", ""),
+                            lead=(
+                                f"The owner exceeded {_OWNER_FOLLOWUP_LIMIT} follow-up"
+                                " continuations without completing. Its progress is saved."
+                            ),
+                        ),
+                    )
+                owner_followup_rounds[str(done)] = followup_rounds
                 if budget is not None:
                     scope = _checkpoint_scope(task.instruction, request)
                     if scope not in budget.pending:
@@ -3846,6 +3898,7 @@ async def _run_flexible(
                 nonlocal done
                 done += 1
                 interim_followups.pop(str(done - 1), None)
+                owner_followup_rounds.pop(str(done - 1), None)
                 worker_outputs.pop(str(done - 1), None)
                 await save_progress()
 
@@ -4908,6 +4961,8 @@ async def _run_turn_impl(
             if result.error and "tool budget exhausted" in result.error.casefold():
                 raise _TurnBudgetExhaustedError(result.error)
         judged_rounds = 0
+        seen_judge_scopes: set[str] = set()
+        judge_escalated = False
         while judged_rounds < flexible.JUDGE_MAX_CONTINUES:
             draft = result.text
             draft_clean, draft_awaiting = extract_await(draft or "")
@@ -4956,7 +5011,19 @@ async def _run_turn_impl(
             )
             previous_result = result
             if is_flexible:
-                await _continue_flexible_owner(followup.strip(), draft)
+                followup_scope = _judge_followup_scope(verdict)
+                scope_identity = json_digest(
+                    flexible.instruction_identity(followup_scope)
+                )
+                repeated_judge_scope = scope_identity in seen_judge_scopes
+                seen_judge_scopes.add(scope_identity)
+                escalate_on_repeat = repeated_judge_scope and not judge_escalated
+                if escalate_on_repeat:
+                    judge_escalated = True
+                await _continue_flexible_owner(
+                    followup_scope, draft,
+                    escalate_tier=escalate_on_repeat,
+                )
             continuation_prompt = _build_continuation_prompt(
                 contextual_prompt, effective_prompt, draft, followup,
                 draft_limit=history_budget,
@@ -5025,7 +5092,10 @@ async def _run_turn_impl(
                         )
                         result.continuation_reason = "judge_limit"
                         if is_flexible:
-                            await _continue_flexible_owner(result.continue_instruction, result.text)
+                            await _continue_flexible_owner(
+                                _judge_followup_scope(tail_verdict), result.text,
+                                escalate_tier=True,
+                            )
                         if budget is not None:
                             budget.pending = [result.continue_instruction]
                             result.continuation_checkpoint = budget.checkpoint(

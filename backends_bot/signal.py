@@ -782,6 +782,8 @@ class SignalBot(BotPlatform):
         timeout: int | float | None = 60,
     ) -> Any:
         for attempt in range(2):
+            if self._stop_requested.is_set() and not self._jsonrpc_connected():
+                raise SignalCliError("signal-cli JSON-RPC is stopping")
             await self._connect_jsonrpc(resubscribe=True)
             try:
                 return await self._rpc_request_once(

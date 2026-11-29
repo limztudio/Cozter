@@ -1,6 +1,7 @@
 """Recovery and lifecycle regressions found in the 2026-10-13 bot audit."""
 
 from types import SimpleNamespace
+import asyncio
 import unittest
 from unittest import mock
 
@@ -29,6 +30,44 @@ class ReplyRecoveryQueueTests(unittest.IsolatedAsyncioTestCase):
             [queue.get_nowait() for _ in range(queue.qsize())],
             [*malformed, later],
         )
+
+    async def test_drain_drops_empty_pause_marker_without_running_turn(self):
+        bot = OfflineBot(["user"])
+        queue = bot._ensure_message_queue("user")
+        queue.put_nowait(("", "", "stale-empty", False))
+        ran = []
+        with mock.patch.object(bot, "_run_turn", side_effect=lambda *a, **kw: ran.append((a, kw))):
+            await bot._drain_message_queue("user")
+        self.assertEqual(ran, [])
+        self.assertTrue(queue.empty())
+
+    async def test_cancelled_attachment_upload_teardown_still_settles_and_reraises(self):
+        bot = OfflineBot(["user"])
+        started = asyncio.Event()
+        release = asyncio.Event()
+        settled = asyncio.Event()
+
+        async def upload():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await release.wait()
+                settled.set()
+                raise
+
+        bot._attachment_tasks["user"] = {asyncio.create_task(upload())}
+        await started.wait()
+        teardown = asyncio.create_task(bot._cancel_attachment_uploads("user"))
+        await asyncio.sleep(0)
+        teardown.cancel()
+        await asyncio.sleep(0)
+        self.assertFalse(teardown.done())
+        self.assertFalse(settled.is_set())
+        release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await teardown
+        self.assertTrue(settled.is_set())
 
 
 class TelegramRichFallbackTests(unittest.IsolatedAsyncioTestCase):

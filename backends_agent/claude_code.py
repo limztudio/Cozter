@@ -325,7 +325,9 @@ def _iter_bounded_transcript_lines(path: str):
                     break
 
 
-def _local_background_output(workspace_path: str, task_id: str) -> str:
+def _local_background_output(
+    workspace_path: str, task_id: str, *, state: dict | None = None,
+) -> str:
     """Read the visible result from Claude's durable background transcript.
 
     ``claude logs`` renders an interactive terminal transcript on current CLI
@@ -333,7 +335,8 @@ def _local_background_output(workspace_path: str, task_id: str) -> str:
     JSONL transcript is the same durable source the supervisor resumes from
     and preserves just the assistant's actual response text.
     """
-    state = _local_background_state(workspace_path, task_id)
+    if state is None:
+        state = _local_background_state(workspace_path, task_id)
     if state is None:
         return ""
     session_id = state.get("sessionId")
@@ -713,7 +716,9 @@ class ClaudeCodeBackend(Backend):
                 "Claude Code background task listing failed for %s: %s",
                 task_id, stderr or stdout,
             )
-            local = _local_background_status(workspace_path, task_id)
+            local = await asyncio.to_thread(
+                _local_background_status, workspace_path, task_id,
+            )
             if local is not None:
                 return local
             return DetachedTaskStatus("unknown")
@@ -750,7 +755,9 @@ class ClaudeCodeBackend(Backend):
                 waiting_for=waiting_for if isinstance(waiting_for, str) else "",
             )
         # Claude's daemon can retire a worker before the next poll.
-        return _local_background_status(workspace_path, task_id)
+        return await asyncio.to_thread(
+            _local_background_status, workspace_path, task_id,
+        )
 
     async def get_detached_task_output(
         self,
@@ -758,12 +765,20 @@ class ClaudeCodeBackend(Backend):
         task_id: str,
     ) -> str:
         """Retrieve a detached task's visible result without terminal ANSI."""
-        if _local_background_state(workspace_path, task_id) is None:
+        def read_local() -> str | None:
+            state = _local_background_state(workspace_path, task_id)
+            if state is None:
+                return None
+            return _local_background_output(
+                workspace_path, task_id, state=state,
+            )
+
+        local = await asyncio.to_thread(read_local)
+        if local is None:
             raise RuntimeError(
                 "Claude Code background task has no trusted local job state "
                 "for this workspace",
             )
-        local = _local_background_output(workspace_path, task_id)
         if local:
             return local
 

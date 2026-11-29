@@ -138,9 +138,11 @@ _OWNER_ROUTING_RULES = (
     " Your brief and advisory reports never narrow the user's original scope."
     " Keep design, edits, tests, documentation, and authorized publication in this"
     " owner conversation; do not assign workflow stages to new writers. Finish"
-    " discovered work here. If it must carry forward, list exact remaining items"
-    " as [followup:<low|mid|high>] lines; they remain with this owner, and the tier"
-    " label does not create a replacement writer. Use LEASE for focused advice or"
+    " all requested and discovered work in this run; do not split work into"
+    " incremental [followup:...] handoffs. Only if an unrecoverable limit forces"
+    " an incomplete stop, list exact remaining items as [followup:<low|mid|high>]"
+    " lines; they remain with this owner, and the tier label does not create a"
+    " replacement writer. Use LEASE for focused advice or"
     " ESCALATE for a demonstrated whole-obligation reasoning limit.\n"
     f"{_RUBRIC}\n"
     f"{_ESCALATION_RULES}"
@@ -616,6 +618,15 @@ def normalize_tier(value: str) -> str | None:
         return None
     tier = value.strip().lower()
     return tier if tier in TIERS else None
+
+
+def next_tier(tier: str) -> str | None:
+    """Return the next higher tier after *tier*, or None at the top."""
+    normalized = normalize_tier(tier)
+    if normalized is None:
+        return None
+    index = TIERS.index(normalized)
+    return TIERS[index + 1] if index + 1 < len(TIERS) else None
 
 
 def _parse_subtask_line(

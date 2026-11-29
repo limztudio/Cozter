@@ -81,7 +81,13 @@ class BashTool(AgentTool):
             else:
                 await wait_for_process_exit(proc)
         except BaseException:
-            await _kill_command_tree(proc)
+            cleanup = asyncio.create_task(_kill_command_tree(proc))
+            while not cleanup.done():
+                try:
+                    await asyncio.wait((cleanup,))
+                except asyncio.CancelledError:
+                    continue
+            cleanup.result()
             raise
         finally:
             close_subprocess_pipe(proc, 1)

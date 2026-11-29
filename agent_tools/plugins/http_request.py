@@ -17,8 +17,7 @@ import re
 import urllib.parse
 from typing import Any, ClassVar
 
-import aiohttp
-
+from .. import _http_types
 from ..base import (
     REDIRECT_STATUSES as _REDIRECT_STATUSES,
     AgentTool,
@@ -108,7 +107,7 @@ def _url_origin(url: str) -> tuple[str, str | None, int]:
 
 
 async def _request_following_redirects(
-    session: aiohttp.ClientSession,
+    session: _http_types.ClientSession,
     method: str,
     url: str,
     headers: dict[str, str],

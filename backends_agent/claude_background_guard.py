@@ -239,14 +239,14 @@ def _command_substitutions(command: str, *, literal_text: bool = False) -> list[
     return substitutions
 
 
-def _has_background_operator(command: str) -> bool:
+def _has_background_operator(command: str, *, cleaned: str | None = None) -> bool:
     """Detect an unquoted shell ``&`` control operator.
 
     ``&&`` and ``&>``/``>&`` are not background operators.  Quoted strings,
     comments, and common here-document bodies are ignored so normal source
     generation commands keep working.
     """
-    command = _without_heredoc_bodies(command)
+    command = _without_heredoc_bodies(command) if cleaned is None else cleaned
     quote = ""
     index = 0
     while index < len(command):
@@ -278,10 +278,10 @@ def _has_background_operator(command: str) -> bool:
     return False
 
 
-def _shell_tokens(command: str) -> list[str]:
+def _shell_tokens(command: str, *, cleaned: str | None = None) -> list[str]:
     """Best-effort shell tokenization without executing the command."""
     # Here-document bodies are data, including '&' and launcher-like text.
-    command = _without_heredoc_bodies(command)
+    command = _without_heredoc_bodies(command) if cleaned is None else cleaned
     # Preserve shell command boundaries; shlex consumes newlines/comments.
     fragments: list[str] = []
     quote = ""
@@ -374,8 +374,11 @@ def _skip_command_wrappers(segment: list[str]) -> int:
                     index += 1
                     continue
                 if token.startswith("-"):
-                    # ``env -u NAME`` takes an argument.
-                    if token in {"-u", "--unset"} and index + 1 < len(segment):
+                    # Options taking a separate argument must not promote it as the command.
+                    if (
+                        token in {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}
+                        and index + 1 < len(segment)
+                    ):
                         index += 2
                     else:
                         index += 1
@@ -417,6 +420,10 @@ def _segment_background_mechanism(segment: list[str]) -> str | None:
                 return "a nested `claude --bg` launch"
     if executable in _SHELL_COMMANDS:
         return _nested_shell_mechanism(segment, executable_index)
+    if executable == "eval" and executable_index + 1 < len(segment):
+        mechanism = _background_mechanism(" ".join(segment[executable_index + 1:]))
+        if mechanism is not None:
+            return mechanism
     if executable in {"eval", "source", "."}:
         for argument in segment[executable_index + 1:]:
             mechanism = _background_mechanism(argument)
@@ -427,13 +434,14 @@ def _segment_background_mechanism(segment: list[str]) -> str | None:
 
 def _background_mechanism(command: str) -> str | None:
     """Return the first ordinary background-launch mechanism in *command*."""
-    if _has_background_operator(command):
+    cleaned = _without_heredoc_bodies(command)
+    if _has_background_operator(command, cleaned=cleaned):
         return "a shell `&` background operator"
-    for substitution in _command_substitutions(_without_heredoc_bodies(command)):
+    for substitution in _command_substitutions(cleaned):
         mechanism = _background_mechanism(substitution)
         if mechanism is not None:
             return mechanism
-    for segment in _command_segments(_shell_tokens(command)):
+    for segment in _command_segments(_shell_tokens(command, cleaned=cleaned)):
         mechanism = _segment_background_mechanism(segment)
         if mechanism is not None:
             return mechanism
