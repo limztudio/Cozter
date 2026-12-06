@@ -1,4 +1,4 @@
-# Restartable Task Scheduler entry: keeps Cozter alive, restarts venv after updates/failures.
+# Task Scheduler entry: keeps Cozter running and restarts on updates/errors.
 
 $ErrorActionPreference = "Stop"
 $projectRoot = $PSScriptRoot
@@ -10,8 +10,7 @@ if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
     throw "Cozter virtual-environment Python was not found: $python"
 }
 
-# Own the job here even with an inherited marker, so stopping this
-# supervisor also stops its descendants.
+# Own a job here so stopping this launcher stops all child processes.
 Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -21,8 +20,7 @@ namespace Cozter
 {
     public static class SupervisorLaunchJob
     {
-        // Retain the noninheritable handle until Windows tears down this process.
-        // Closing it explicitly would also terminate this supervisor.
+        // Keep handle open until process exit; closing it kills this launcher.
         private static IntPtr jobHandle = IntPtr.Zero;
         private static string jobName;
         private static readonly object gate = new object();
@@ -106,7 +104,7 @@ namespace Cozter
 
                 string name = "Local\\CozterLaunch-" + GetCurrentProcessId() +
                     "-" + Guid.NewGuid().ToString("N");
-                // NULL security attributes make the handle noninheritable.
+                // NULL attributes make handle non-inheritable.
                 IntPtr handle = CreateJobObjectW(IntPtr.Zero, name);
                 if (handle == IntPtr.Zero)
                     throw Failure("CreateJobObjectW");
@@ -129,7 +127,7 @@ namespace Cozter
                 }
                 catch
                 {
-                    // Assignment did not succeed, so closing cannot kill us.
+                    // Assign failed, so closing cannot kill us.
                     CloseHandle(handle);
                     throw;
                 }

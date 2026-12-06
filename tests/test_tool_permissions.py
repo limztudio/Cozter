@@ -134,8 +134,7 @@ class FileToolPermissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("outside.txt", result)
         self.assertIn("second.txt", result)
 
-        # Run the actual spawned worker: thread-only coverage would miss
-        # permissions being lost at the multiprocessing boundary.
+        # Run real worker process to catch permission loss across process boundary.
         result = await self._execute("grep", {
             "path": str(self.outside), "pattern": "needle", "glob": "**/*.txt",
         })
@@ -237,8 +236,7 @@ class FileToolPermissionTests(unittest.IsolatedAsyncioTestCase):
         source.chmod(0o444)
 
         def restore_permissions() -> None:
-            # Windows refuses removal of read-only files. Restore permissions
-            # before TemporaryDirectory cleanup, including a failed temp copy.
+            # Restore writable mode so TemporaryDirectory cleanup works on Windows.
             for directory in (self.workspace, self.outside):
                 for path in directory.iterdir():
                     if path.is_file():
@@ -523,7 +521,6 @@ class FileToolPermissionTests(unittest.IsolatedAsyncioTestCase):
             try:
                 await self._execute("waiting_read", {"path": str(self.outside_file)})
             except asyncio.CancelledError:
-                # Verify permissions reset after scope exits.
                 return await ReadFileTool().run(
                     str(self.workspace), {"path": str(self.outside_file)},
                 )
@@ -587,8 +584,7 @@ class WindowsDiscoveryPathTests(unittest.TestCase):
                 def bounded_split(path: str) -> tuple[str, str]:
                     nonlocal split_calls
                     split_calls += 1
-                    # Bound this regression even if splitting a magical
-                    # anchor stops making progress and would loop forever.
+                    # Stop test if glob prefix split loops forever.
                     if split_calls > 32:
                         raise AssertionError("glob prefix splitting did not terminate")
                     return ntpath.split(path)

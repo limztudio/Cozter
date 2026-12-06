@@ -95,8 +95,7 @@ def _heredoc_delimiters(line: str) -> list[tuple[str, bool, bool]]:
             cursor += 1
         if cursor >= len(line):
             break
-        # Quoting any part of the delimiter disables body expansion, including
-        # mixed forms such as E'OF' and escaped forms such as \EOF.
+        # Quoted or escaped delimiters (E'OF', \EOF) disable body expansion.
         delimiter_parts: list[str] = []
         delimiter_quote = ""
         literal = False
@@ -280,7 +279,7 @@ def _has_background_operator(command: str, *, cleaned: str | None = None) -> boo
 
 def _shell_tokens(command: str, *, cleaned: str | None = None) -> list[str]:
     """Best-effort shell tokenization without executing the command."""
-    # Here-document bodies are data, including '&' and launcher-like text.
+    # Treat heredoc bodies as data, not shell commands.
     command = _without_heredoc_bodies(command) if cleaned is None else cleaned
     # Preserve shell command boundaries; shlex consumes newlines/comments.
     fragments: list[str] = []
@@ -291,8 +290,7 @@ def _shell_tokens(command: str, *, cleaned: str | None = None) -> list[str]:
         if advanced is not None:
             next_index, quote = advanced
             if command.startswith("$(", index) or command[index] == "`":
-                # Each substitution is inspected in its own shell scope.
-                # Its inner quotes must not alter the surrounding token.
+                # Inspect substitutions separately so inner quotes stay isolated.
                 fragments.append("__cozter_substitution__")
             else:
                 fragments.append(command[index:next_index])
@@ -322,8 +320,7 @@ def _command_segments(tokens: list[str]) -> list[list[str]]:
     segments: list[list[str]] = []
     current: list[str] = []
     for token in tokens:
-        # shlex groups adjacent punctuation (e.g. a semicolon followed by
-        # our preserved newline); every such control group is a boundary.
+        # Split any token made only of control chars (like ";\n").
         if token and all(char in _COMMAND_SEPARATOR_CHARS for char in token):
             if current:
                 segments.append(current)
@@ -361,8 +358,7 @@ def _skip_command_wrappers(segment: list[str]) -> int:
                     index += 2
                     continue
                 if option.startswith("-"):
-                    # command -v/-V only inspect names; unknown wrapper flags
-                    # must not turn their arguments into executed commands.
+                    # Stop at lookup flags (command -v/-V) or unknown wrapper flags.
                     return wrapper_index
                 break
             continue
@@ -374,7 +370,7 @@ def _skip_command_wrappers(segment: list[str]) -> int:
                     index += 1
                     continue
                 if token.startswith("-"):
-                    # Options taking a separate argument must not promote it as the command.
+                    # Skip wrapper flags that take a separate value arg.
                     if (
                         token in {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}
                         and index + 1 < len(segment)

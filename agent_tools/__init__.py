@@ -290,7 +290,7 @@ def _diagnostic_search_refusal(name: str, args: dict, workspace_path: str) -> st
     else:
         raw_pattern = args.get("pattern")
         if not isinstance(raw_pattern, str):
-            return None  # The normal tool validates malformed arguments.
+            return None  # Let tool report bad args.
         pattern = raw_pattern
     drive, tail = os.path.splitdrive(pattern.replace("\\", "/"))
     parts = [part for part in tail.split("/") if part and part != "."]
@@ -311,7 +311,7 @@ def _diagnostic_search_refusal(name: str, args: dict, workspace_path: str) -> st
                 workspace_path, os.path.join(root, drive + literal_prefix),
             )
     except (OSError, TypeError, ValueError):
-        return None  # Preserve the tool's ordinary path validation feedback.
+        return None  # Let tool report bad path.
     if os.path.normcase(search_root) != os.path.normcase(os.path.realpath(workspace_path)):
         return None
     return (
@@ -394,7 +394,7 @@ async def execute_tool(
         and tool is not None
         and not _is_auto_allowed(tool)
     ):
-        # Re-check at execution: block hallucinated full-only calls.
+        # Re-check at run time: block disallowed full-only calls.
         logger.info("auto mode blocked full-only tool: %s", name)
         result = (
             f"Blocked: '{name}' requires full permission because it can "
@@ -407,8 +407,7 @@ async def execute_tool(
     if tool is None:
         result = f"Unknown tool: {name}"
     else:
-        # Supervision can return a diagnosed hang to the model after the
-        # owned operation has settled. Elapsed time alone is not a deadline.
+        # Supervision reports hangs after wait_owned settles; no wall timeout.
         started = time.monotonic()
         outcome = "ok"
         tool_task: asyncio.Task[Any] | None = None
@@ -424,15 +423,14 @@ async def execute_tool(
                     if isinstance(summary, str):
                         details = summary[:4_000]
                 except Exception:
-                    pass  # A status formatter must not prevent tool execution.
+                    pass  # Status errors must not stop the tool.
             ticket = supervision.new_operation(
                 workspace_path, kind=f"tool:{name}", **({"details": details} if details else {}),
             )
             with tool_permission_scope(approval), supervision.operation_scope(ticket):
                 tool_task = asyncio.create_task(tool.run(workspace_path, args))
                 try:
-                    # Grep owns a killable subprocess. Other readers use threads,
-                    # so do not pretend their cancellation settles the real read.
+                    # Only grep owns a killable process; thread readers cannot truly cancel.
                     budget = _DIAGNOSTIC_GREP_BUDGET_SECONDS if diagnostic_reading_active() and name == "grep" else None
                     async with asyncio.timeout(budget):
                         diagnosis = await supervision.wait_owned(tool_task, ticket)
@@ -495,7 +493,7 @@ async def execute_tool(
             isinstance(declared_limit, int) and not isinstance(declared_limit, bool)
             and declared_limit > 0
         ):
-            # Args never set this cap; clamp bad plugin values.
+            # Clamp plugin caps; args cannot raise them.
             result_limit = min(declared_limit, 64 * 1024)
     if tool is not None and not getattr(tool, "is_plugin", True):
         result_limit = max(result_limit, {

@@ -239,6 +239,6 @@ class HtmlToTextTests(unittest.TestCase):
         )
 
     def test_handles_repeated_unclosed_script_tags(self) -> None:
-        # Former regex rescanned this shape's suffix; assert safe output, not timing.
+        # Old regex was slow here; assert clean output, not timing.
         malformed = "<script>" * 4_096 + "hidden text"
         self.assertEqual(html_to_text(malformed), "")

@@ -791,7 +791,6 @@ class SignalBot(BotPlatform):
                 )
             except Exception as exc:
                 if attempt == 0 and _is_jsonrpc_transport_error(exc):
-                    # Close so the next request reconnects.
                     await self._close_jsonrpc_transport()
                     if method in _NON_IDEMPOTENT_RPC_METHODS:
                         raise
@@ -1388,7 +1387,7 @@ def _md_to_signal_body_and_spans(
         while offset < len(inline_source):
             marker = _signal_inline_marker_at(inline_source, offset)
             if marker is None:
-                # Append plain runs at once; the parser handles each possible marker.
+                # Append plain text runs up to the next marker.
                 next_marker = _SIGNAL_INLINE_START_RE.search(inline_source, offset + 1)
                 end = next_marker.start() if next_marker is not None else len(inline_source)
                 append(inline_source[offset:end])
@@ -1833,12 +1832,11 @@ def _attachment_declared_size(attachment: dict[str, Any]) -> int | None:
 def _strip_attachment_whitespace(payload: str) -> str:
     """Normalize base64 whitespace without a regex scan for ordinary payloads."""
     if payload.isascii():
-        # Signal normally sends unbroken ASCII base64. Reuse that string
-        # without another attachment-sized allocation when nothing is removed.
+        # Reuse ASCII string directly if it has no whitespace to strip.
         if not any(character in payload for character in _SIGNAL_ATTACH_ASCII_WHITESPACE):
             return payload
         return payload.translate(_SIGNAL_ATTACH_ASCII_WHITESPACE_DELETE)
-    # Keep the Unicode whitespace accepted by the existing import path.
+    # Keep Unicode whitespace handling from old path.
     return _SIGNAL_ATTACH_WHITESPACE_RE.sub("", payload)
 
 

@@ -57,8 +57,7 @@ class FlexibleInstructionIdentityTests(unittest.TestCase):
                 self.assertEqual(flexible.instruction_identity(embedded), legacy_identity(embedded))
 
     def test_large_unclosed_escaped_runs_finish_in_a_bounded_child_process(self):
-        # The old splitter takes tens of seconds per 100K-character case.
-        # Isolate the deadline so a regression cannot freeze the test runner.
+        # Old code took ~10s for 100K chars; bound in a child process.
         code = """import json
 from Cozter.flexible import instruction_identity
 results = []

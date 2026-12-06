@@ -142,7 +142,7 @@ class FlexibleInjectionContinuationTests(unittest.IsolatedAsyncioTestCase):
         )
         for changed in cases:
             with self.subTest(changed=changed):
-                # Start a distinct execution to avoid reusing a preceding case.
+                # Fresh temp dir avoids reusing the previous case.
                 directory = self.enterContext(tempfile.TemporaryDirectory())
                 previous_workspace, self.workspace_path = self.workspace_path, directory
                 try:

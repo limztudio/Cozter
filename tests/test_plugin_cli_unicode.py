@@ -33,14 +33,13 @@ FixtureTool.run_as_script()
 class PluginCliUnicodeTests(unittest.TestCase):
     def run_cli(self, args):
         environment = dict(os.environ)
-        # GitLab CI symlinks the checkout to a `Cozter` dir on PYTHONPATH;
-        # replacing it would hide the package from child processes.
+        # Keep GitLab symlinked Cozter path in PYTHONPATH.
         package_parent = str(Path(__file__).resolve().parents[2])
         inherited_pythonpath = environment.get("PYTHONPATH", "")
         environment['PYTHONPATH'] = os.pathsep.join(
             entry for entry in (package_parent, inherited_pythonpath) if entry
         )
-        # Reproduce an ordinary Windows redirected stream even on UTF-8 CI.
+        # Mimic Windows redirected stream even on UTF-8 hosts.
         environment['PYTHONIOENCODING'] = 'cp1252'
         with tempfile.TemporaryDirectory() as directory:
             return subprocess.run(

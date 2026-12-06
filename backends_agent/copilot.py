@@ -62,8 +62,7 @@ def _preserve_personal_skill_roots(environment: dict[str, str]) -> None:
     personal_skills = os.path.join(source_home, "skills")
     if not os.path.isdir(personal_skills):
         return
-    # This is Copilot's documented skills-only search path. It grants no
-    # additional shell/file permissions and does not share session history.
+    # Copilot's own skills-only env var; adds no permissions or shared history.
     directories = [part.strip() for part in environment.get("COPILOT_SKILLS_DIRS", "").split(",") if part.strip()]
     normalized = {os.path.normcase(os.path.realpath(part)) for part in directories}
     if os.path.normcase(os.path.realpath(personal_skills)) not in normalized:
@@ -153,11 +152,11 @@ class CopilotBackend(Backend):
     # ``auto`` is the policy-aware pre-catalog default.
     default_model = "auto"
     default_summary_model = "auto"
-    # No static tiers: unset tiers use the policy-aware default.
+    # No fixed tiers; unset tiers use default.
     tier_models: dict[str, str] = {}
-    # An ACP list is authoritative; ignore unverified ``extra_models``.
+    # Live ACP catalog overrides unverified extra_models.
     allow_unverified_extra_models = False
-    # effort=0 omits the flag. The CLI names the option --reasoning-effort.
+    # effort=0 omits --reasoning-effort.
     effort_flag = "--reasoning-effort"
     effort_levels = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
@@ -274,7 +273,6 @@ class CopilotBackend(Backend):
                 return cached
 
             self._prune_workspace_model_caches(now, keep_key=workspace_key)
-            # Failed refresh falls back to ``auto``.
             self._workspace_model_catalogs.pop(workspace_key, None)
             models = self._discover_models(workspace_path)
             if models is not None:
@@ -342,15 +340,13 @@ class CopilotBackend(Backend):
                 ],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                # ACP speaks on stdout only; DEVNULL stderr.
                 stderr=subprocess.DEVNULL,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
                 cwd=workspace_path,
                 env=environment,
-                # Retain group ownership even if the catalog parent exits
-                # before a descendant releases the captured stdout pipe.
+                # Keep own process group if parent exits with stdout held open.
                 start_new_session=os.name != "nt",
             )
             if process.stdout is None:
@@ -411,7 +407,6 @@ class CopilotBackend(Backend):
                 )
                 return None
 
-            # Catalog-only session: free session resources when supported.
             _close_acp_session_if_supported(
                 process,
                 messages,
@@ -453,18 +448,16 @@ class CopilotBackend(Backend):
             raise RuntimeError("Copilot session must remain inside its execution home")
         if (native_id is not None and native_home is not None
                 and not os.path.isdir(os.path.join(native_home, "session-state", native_id))):
-            # This is our exact private home and documented native state path.
-            # Missing local persistence is known before any provider/tool runs.
+            # Missing state in our private home means exact session cannot resume.
             assert record is not None
             await record.save(
                 native_session_id=None, native_resume_attempted=False,
                 native_resume_unavailable=True, native_unavailable_session_id=native_id,
                 native_tools_started=False,
             )
-            # Only the shared driver has the complete bootstrap prompt. A
-            # fresh subprocess here could receive only incremental guidance.
+            # Only outer driver has full prompt; this turn may only have new delta.
             raise NativeSessionUnavailableError(self.name, native_id)
-        # Resolve images before launch; prompt bytes stay intact on stdin.
+        # Find images before launch; prompt bytes stay unchanged on stdin.
         image_paths = (
             attachment_image_paths(prompt, workspace_path)
             if self.supports_vision and not compaction else []
@@ -475,7 +468,6 @@ class CopilotBackend(Backend):
             "--output-format",
             "json",
             "--no-color",
-            # Keep this private session local; never export it remotely.
             "--sync-session=off",
         ]
         self.append_launch_options(command, model, effort, approval)
@@ -512,8 +504,7 @@ class CopilotBackend(Backend):
             if record is None:
                 _remove_isolated_copilot_home(isolated_home)
             elif private_home is not None:
-                # Durable turns never run cleanup_process for a process that
-                # was never spawned; remove the private home we created.
+                # Delete private home if spawn failed before cleanup_process owned it.
                 _remove_isolated_copilot_home(private_home)
             raise
 
@@ -670,7 +661,7 @@ def _catalog_model_ids(values: object, *, key: str) -> tuple[str, ...]:
     models: list[str] = []
     seen: set[str] = set()
     inspected = 0
-    # Iterative DFS: preserves order without copying lists or recursing.
+    # Depth-first scan without recursion or list copies.
     pending: list[tuple[list, int, int]] = [(values, 0, 0)]
     while pending and len(models) < _MAX_ACP_MODEL_OPTIONS:
         options, index, depth = pending[-1]
@@ -773,8 +764,7 @@ def _read_acp_stdout(
         return
     finally:
         if stop is not None:
-            # Only the reader closes its buffered stream. Closing it from the
-            # cleanup thread can otherwise wait forever for readline's lock.
+            # Only reader thread may close stdout (avoids readline lock hang).
             try:
                 getattr(stdout, "close")()
             except (AttributeError, OSError, ValueError):
@@ -783,8 +773,7 @@ def _read_acp_stdout(
         try:
             messages.put_nowait(None)
         except queue.Full:
-            # A request consumes at most this queue's capacity, then fails.
-            # Never block the reader after discovery has already stopped.
+            # Fail once full without blocking the reader thread.
             pass
 
 
@@ -936,8 +925,7 @@ def _stop_acp_process(
         reader_stop.set()
     if reader is not None:
         reader.join(timeout=2)
-    # A Windows descendant outside the original tree can retain stdout. Its
-    # daemon reader owns closure; never acquire its buffered lock here.
+    # On Windows a child can hold stdout; let reader thread close it.
     streams = (process.stderr,) if reader is not None else (process.stdout, process.stderr)
     for stream in streams:
         if stream is not None:

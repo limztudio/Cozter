@@ -99,7 +99,6 @@ _BACKGROUND_GUARD_TIMEOUT_SEC = 5
 # A supervisor may keep pipes open.
 _DETACHED_COMMAND_STREAM_DRAIN_TIMEOUT_SEC = 1.0
 _DETACHED_COMMAND_EXIT_CLEANUP_TIMEOUT_SEC = 1.0
-# Small metadata commands: bound each stream.
 _MAX_DETACHED_COMMAND_OUTPUT_BYTES = 1 * 1024 * 1024
 _DETACHED_COMMAND_READ_BYTES = 64 * 1024
 # Durable JSONL can dwarf the text: bound both.
@@ -140,7 +139,6 @@ def _background_guard_settings() -> str:
                 "matcher": "Bash",
                 "hooks": [{
                     "type": "command",
-                    # Direct exec form (no shell).
                     "command": sys.executable,
                     "args": [guard_path],
                     "timeout": _BACKGROUND_GUARD_TIMEOUT_SEC,
@@ -190,7 +188,6 @@ def _truncate_utf8_text(
         prefix_limit = limit - len(ellipsis)
         text = encoded[:prefix_limit].decode("utf-8", errors="ignore") + "…"
         return text, True, len(text.encode("utf-8", errors="replace"))
-    # Ignore incomplete UTF-8 bytes at the cut.
     text = (
         encoded[:prefix_limit].decode("utf-8", errors="ignore")
         + (marker if prefix_limit != limit else "")
@@ -351,7 +348,6 @@ def _local_background_output(
     pattern = os.path.join(_claude_home(), "projects", "*", f"{session_id}.jsonl")
     candidates.extend(glob.glob(pattern))
 
-    # Expand symlinks and check each path under projects.
     paths: list[str] = []
     for candidate in candidates:
         real_path = os.path.realpath(candidate)
@@ -513,7 +509,7 @@ async def _stop_claude_command_launcher(process: asyncio.subprocess.Process) -> 
         try:
             process.kill()
         except ProcessLookupError:
-            # Launcher may exit between check and kill; cleanup still observes it.
+            # Process may exit before kill; cleanup handles it.
             pass
     close_subprocess_pipe(process, 1)
     close_subprocess_pipe(process, 2)
@@ -603,7 +599,6 @@ class ClaudeCodeBackend(Backend):
             return _LONG_CONTEXT_WINDOW_TOKENS
         return None
 
-    # Reported as kind="file" events.
     _FILE_TOOLS = frozenset({
         "Write", "Edit", "MultiEdit", "NotebookEdit",
     })
@@ -824,7 +819,6 @@ class ClaudeCodeBackend(Backend):
             return
 
         if event_type == "result":
-            # Terminal event: streamed text else cumulative 'result'.
             apply_terminal_result_event(event, result)
             return
 

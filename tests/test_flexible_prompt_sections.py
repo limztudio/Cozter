@@ -15,8 +15,7 @@ class FlexiblePromptSectionsTests(unittest.TestCase):
         ))
 
     def test_sections_join_to_the_canonical_complete_prompt(self) -> None:
-        # Snapshots include the tier policy and terminal control messages.
-        # Both roles still join exactly, including repeated evidence.
+        # Covers tier policy, control tags, and repeated inputs.
         cases = (
             (0, [], None, "50b3bc5f26a49b951cf5eb698a9591c949e0052658d8077746933fb0314491d1"),
             (1, ["report A", "report B"], "Previous verified result",

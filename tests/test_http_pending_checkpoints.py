@@ -34,8 +34,7 @@ class _ObservedRecord:
     async def save(self, **values):
         self.submitted_fields.append(set(values))
         if self.expand_pending and set(values) == {"http_pending_results"}:
-            # Reconstruct exactly the previous full-history barrier so both
-            # implementations can be compared using real atomic disk writes.
+            # Rebuild full-history checkpoint so both paths compare with real disk writes.
             values = {key: self.record.get(key) for key in (
                 "http_identity", "http_messages", "http_prompt_digest",
             )} | values

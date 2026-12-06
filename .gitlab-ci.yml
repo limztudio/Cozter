@@ -1,5 +1,4 @@
-# GitLab CI mirrors .github/workflows/ci.yml (ruff, mypy, unittest on 3.11/3.12).
-# Symlink checkout to a `Cozter` dir on PYTHONPATH so `from Cozter...` imports resolve.
+# Mirrors .github/workflows/ci.yml; symlink checkout as Cozter for package imports.
 
 variables:
   PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
@@ -24,8 +23,7 @@ test:
     matrix:
       - PYTHON_VERSION: ["3.11", "3.12"]
   before_script:
-    # python:*-slim images ship without git, which the Git tool/plugin,
-    # CLI /version, and updater tests need; install it explicitly.
+    # python:*-slim images lack git needed by git tools, /version, and updater tests.
     - apt-get update && apt-get install -y --no-install-recommends git
     - git --version
     - COZTER_LINK_DIR="$(mktemp -d)"
@@ -35,6 +33,6 @@ test:
     - python -m pip install -r requirements.txt ruff mypy
   script:
     - ruff check .
-    # Type-check the matrix's own Python version, not mypy.ini's default.
+    # Match matrix Python version instead of mypy.ini default.
     - mypy --config-file mypy.ini --python-version "$PYTHON_VERSION" -p Cozter
     - python -m unittest discover -s tests -v

@@ -89,8 +89,7 @@ def _kernel32():
 
 
 def _last_error() -> int:
-    # These ctypes helpers exist only on Windows; resolve them lazily so
-    # imports and static checks on other platforms remain safe.
+    # Resolve Windows-only ctypes helper lazily for non-Windows imports.
     return int(getattr(ctypes, "get_last_error")())
 
 

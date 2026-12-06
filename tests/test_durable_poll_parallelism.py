@@ -239,7 +239,6 @@ class DurablePollParallelismTests(unittest.IsolatedAsyncioTestCase):
             calls[owner] = calls.get(owner, 0) + 1
             if owner == "slow" and calls[owner] == 1:
                 try:
-                    # Model the existing bounded provider control operation.
                     await fire_deadline.wait()
                     raise TimeoutError
                 except TimeoutError:

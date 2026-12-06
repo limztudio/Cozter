@@ -138,8 +138,7 @@ class GitProcessOutputTests(unittest.IsolatedAsyncioTestCase):
         with open(pid_path, encoding="utf-8") as file_handle:
             pid = int(file_handle.read())
         if os.name == "nt":
-            # taskkill spawns a child process (~0.1s); keep it off the
-            # loop so asyncio debug mode does not flag this teardown.
+            # Run taskkill off-loop so asyncio debug mode stays happy.
             await asyncio.to_thread(utils.terminate_windows_process_tree, pid)
         else:
             import signal
@@ -211,8 +210,7 @@ class GitProcessOutputTests(unittest.IsolatedAsyncioTestCase):
                 release.set()
                 with self.assertRaises(asyncio.CancelledError):
                     await asyncio.wait_for(task, timeout=1)
-                # Flush callbacks so a consumed launch failure cannot become
-                # an "exception in shielded future" diagnostic on Python 3.14.
+                # Flush callbacks so Python 3.14 does not warn on orphaned future error.
                 await asyncio.sleep(0)
                 self.assertEqual(diagnostics, [])
             finally:

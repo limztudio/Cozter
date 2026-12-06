@@ -601,8 +601,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(session.load_session(self.workspace_path, session_id))
                 self.assertTrue(native_path.is_file())
                 self.assertTrue(any("Failed to clean native state" in line for line in logs.output))
-                # A retry can remove the orphan despite the session file
-                # already being absent; its boolean still describes unlink.
+                # Retry deletes orphan state even if session file is gone (returns False).
                 self.assertFalse(session.delete_session(self.workspace_path, session_id))
                 self.assertFalse(native_path.exists())
 

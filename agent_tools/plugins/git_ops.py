@@ -104,8 +104,7 @@ def _require_pathspecs(workspace_path: str, args: dict) -> list[str]:
     resolved: list[str] = []
     for entry in raw_paths:
         try:
-            # Git pathspecs name repository entries, including final symlinks.
-            # Keep the same containment checks without staging the link target.
+            # Check pathspecs without resolving final symlinks.
             resolved.append(resolve_workspace_entry(workspace_path, entry))
         except ValueError as exc:
             raise ValueError(f"Error: {exc}") from exc
@@ -199,8 +198,7 @@ class GitOpsTool(AgentTool):
                 argv = base + ["checkout", "-b", branch]
                 _append_optional_ref(argv, args)
                 return argv
-            # Keep the branch-only form a revision: without the separator a
-            # missing branch matching a tracked filename becomes a path checkout.
+            # Keep "--" so missing branch matching a file name does not check out files.
             return base + ["checkout", branch, "--"]
         if action == "branch-create":
             branch = _require_ref(args.get("branch"), what="branch")

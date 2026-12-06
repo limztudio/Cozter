@@ -139,8 +139,7 @@ class FlexibleEffortRoutingTests(unittest.IsolatedAsyncioTestCase):
 
         async def drive(_backend, _workspace_path, prompt, *_args, effort, **_kwargs):
             observed.append(effort)
-            # Mid-run edits affect the next invocation, never later workers
-            # in an invocation whose checkpoint signature is already saved.
+            # Mid-run changes apply next turn, not inside current saved signature.
             workspace.set_flexible_reasoning_effort(self.workspace_path, "high", 20)
             return AgentResult(text="Completed worker evidence"), False
 

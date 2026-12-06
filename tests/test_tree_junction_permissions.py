@@ -130,8 +130,7 @@ class TreeJunctionPermissionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual("external.txt" in nested,
                                      permission == "full" and recurses_junction)
             finally:
-                # Remove only the junction entries, before recursive cleanup
-                # of the fixture parent. Never remove their target contents.
+                # Unlink junctions before temp cleanup so targets stay safe.
                 for link in reversed(links):
                     if os.path.lexists(link):
                         os.rmdir(link)

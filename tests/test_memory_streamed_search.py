@@ -96,8 +96,7 @@ class StreamedMemorySearchTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 tracemalloc.stop()
             self.assertIn("Found 40 match(es)", result)
-            # The fixture contains 5 MiB of message text. Eager loading kept
-            # all of it; streaming plus one selected reread stays well below it.
+            # Streamed search uses far less memory than the 5 MiB input.
             self.assertLess(peak, 2 * 1024 * 1024)
 
     async def test_final_search_page_has_no_artificial_remainder_warning(self) -> None:
@@ -134,9 +133,7 @@ class StreamedMemorySearchTests(unittest.IsolatedAsyncioTestCase):
             directory = Path(temp_dir, ".cozter", "sessions")
             _write_session(directory, "aaaaaaaa1111", name="Timestamp fixture", summary="needle original")
             path = directory / "aaaaaaaa1111.json"
-            # Keep modification and creation times distinct. Simulate the
-            # observed Windows 3.12 handle/path ctime disagreement explicitly
-            # so the regression does not depend on filesystem clock ticks.
+            # Set fixed utime and patch fstat to mimic Windows ctime mismatch.
             os.utime(path, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
             original_fstat = os.fstat
             path_ctime = path.stat().st_ctime_ns

@@ -128,8 +128,7 @@ def _rich_telegram_chunks(text: str) -> list[str]:
             closing = token.startswith("</")
             tag = token[2:-1] if closing else token[1:-1]
             if closing and (not tags or tags[-1] != tag):
-                # Malformed nested Markdown can render crossing tags. Preserve
-                # its text without carrying invalid tag state across chunks.
+                # Fall back to plain escaped text on broken nested tags.
                 return [
                     escape_html_entities(chunk)
                     for chunk in split_text_chunks(
@@ -230,7 +229,6 @@ class TelegramBot(BotPlatform):
         if not text:
             return None
         if not rich:
-            # Plain replies can exceed the cap: split losslessly.
             last: MessageHandle | None = None
             for chunk in split_text_chunks(text, _TELEGRAM_TEXT_LIMIT):
                 sent_message = await self.app.bot.send_message(
@@ -250,8 +248,7 @@ class TelegramBot(BotPlatform):
                     chat_id=chat_id, text=chunk, parse_mode="HTML",
                 )
             except BadRequest:
-                # Rejected markup is safe to resend as plain text. Network
-                # errors can lose the acknowledgement of an accepted send.
+                # Only resend plain text on BadRequest; network errors may have succeeded.
                 plain = strip_html_markup(chunk)
                 if not plain.strip():
                     continue

@@ -68,8 +68,7 @@ class HttpOwnedMutationCancellationTests(unittest.IsolatedAsyncioTestCase):
                 try:
                     self.assertTrue(await asyncio.to_thread(entered.wait, 3))
                     owner.cancel("first cancellation")
-                    # Wait until the dispatcher has cancelled its child and
-                    # is waiting for the blocked real write to settle.
+                    # Wait until child write task enters cancelling state.
                     async with asyncio.timeout(3):
                         while not tool_tasks[0].cancelling():
                             await asyncio.sleep(0)
@@ -91,9 +90,7 @@ class HttpOwnedMutationCancellationTests(unittest.IsolatedAsyncioTestCase):
                     release.set()
                     await asyncio.gather(owner, *tool_tasks, return_exceptions=True)
 
-            # Cancellation can race a successful physical write before its
-            # result becomes durable. Resume must retain the saved intent as
-            # unknown, inspect the workspace, and never automatically replay.
+            # Pre-save cancel leaves result unknown instead of auto-replaying.
             self.assertEqual(record.values["http_pending_results"], {})
             restored, _ = openai_agent._restore_owned_http_messages(record.values["http_messages"], {})
             tool_messages = [message for message in restored if message["role"] == "tool"]

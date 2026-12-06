@@ -60,7 +60,7 @@ class WebHtmlScanTests(unittest.TestCase):
         self.assertNotIn("later.example", result)
 
     def test_five_megabyte_malformed_documents_finish_in_killable_process(self):
-        # Child bounds this test; slow hosts get 10s.
+        # Run in killable child with 10s limit.
         script = """
 import json
 from Cozter.agent_tools.html_scan import first_title_contents
@@ -123,8 +123,7 @@ class WebHtmlOffloadTests(unittest.IsolatedAsyncioTestCase):
             task = asyncio.create_task(web_fetch.WebFetchTool().run("", {"url": "https://public.example/"}))
             try:
                 self.assertTrue(await asyncio.to_thread(started.wait, 5))
-                # Only the event-loop coroutine can reach this cancellation
-                # while the CPU worker waits for its release barrier.
+                # Cancel event-loop waiter while CPU worker stays paused.
                 self.assertTrue(closed.is_set())
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):

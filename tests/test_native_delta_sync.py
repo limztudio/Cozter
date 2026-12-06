@@ -20,8 +20,7 @@ CASES = native_turns.CASES
 class NativeDeltaSyncMixin(native_turns.NativeSessionTurnsMixin):
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        # Keep the real driver, provider parsers, native scopes and disk writes.
-        # Only subprocess creation, byte transport and OS teardown are fixtures.
+        # Keep real driver, parsers, and disk writes; mock only spawn and streams.
         self.enterContext(mock.patch.object(agent, "_drive_backend_impl", new=_REAL_DRIVE))
         self.enterContext(mock.patch.object(agent, "iter_process_json_events", side_effect=self._events))
         self.enterContext(mock.patch.object(agent, "drain_text_stream", new=mock.AsyncMock(return_value="")))
@@ -110,8 +109,7 @@ class NativeDeltaSyncMixin(native_turns.NativeSessionTurnsMixin):
             ))
             process.returncode = 1
             return
-        # These provider activity events deliberately emit no ChatEvent.
-        # Receipts must follow accepted work, not require visible output.
+        # Activity events emit no ChatEvent; receipts still record work.
         yield self._activity(module)
         await record.flush()
         self.activity_receipts.append(self._disk_values(record))
@@ -149,8 +147,7 @@ class NativeDeltaSyncTests(NativeDeltaSyncMixin, unittest.IsolatedAsyncioTestCas
                     with self.assertRaises(asyncio.CancelledError):
                         await task
                 self.mode = "complete"
-                # agent.run constructs another Execution and reloads the saved
-                # pin/receipt as a recovered queue job would after daemon loss.
+                # Fresh agent.run reloads saved state like a crashed daemon restart.
                 await agent.run(
                     "LONG-RUNNING-REQUEST", self.workspace_path, 7, model=self.models[backend_class.name], approval="full",
                     backend_name=backend_class.name, summary_backend_name="codex", summary_model="offline-summary",

@@ -185,8 +185,7 @@ class NativePrompt:
         # Rules stay fresh though known; skip in receipts.
         if self.turn_instructions:
             parts.append(self.turn_instructions)
-        # Identical new jobs remain actionable; an interrupted durable job can
-        # continue from the full request already in this exact native session.
+        # Interrupted jobs can continue from the request already sent.
         parts.append("New message:\n" + self._request_text_for_ledger(ledger if resumed else None))
         return "\n\n".join(parts)
 

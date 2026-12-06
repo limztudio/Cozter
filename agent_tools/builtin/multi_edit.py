@@ -74,7 +74,6 @@ class MultiEditTool(AgentTool):
         for edit_index, edit in enumerate(edits):
             old = edit["old_string"]
             new = edit["new_string"]
-            # Only explicit JSON true enables replace_all.
             replace_all = edit.get("replace_all") is True
             content, count, replacements = apply_string_replacement(
                 content, old, new, replace_all=replace_all,

@@ -1,5 +1,4 @@
-# Minimal local config; gates live in CI workflows, mypy in mypy.ini.
-# Explicit Ruff rule set preserves the E4/E7/E9/F contract as Ruff evolves.
+# Minimal config; CI holds test gates. Keep E4/E7/E9/F explicit as Ruff evolves.
 
 [tool.ruff]
 target-version = "py311"

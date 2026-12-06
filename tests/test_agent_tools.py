@@ -82,7 +82,6 @@ class AgentToolHelperTests(unittest.TestCase):
         )
 
     def test_explicit_zero_clamps_to_minimum_not_default(self) -> None:
-        # Pass args.get(key, DEFAULT) raw so explicit 0 clamps.
         self.assertEqual(
             coerce_int_arg(0, default=100, minimum=1, maximum=500),
             1,

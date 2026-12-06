@@ -36,8 +36,7 @@ def load_main_module():
 
     with (
         mock.patch.object(subprocess, "check_call", return_value=0),
-        # Import as a virtual-environment runtime even when the test runner
-        # uses system Python. A reexec marker alone is not proof of a venv.
+        # Simulate venv even when test runner uses system Python.
         mock.patch.object(sys, "base_prefix", sys.prefix + "-test-base"),
     ):
         import importlib
@@ -1244,8 +1243,7 @@ class PlatformStartupReadinessTests(unittest.IsolatedAsyncioTestCase):
             [call.args[1] for call in backoff.call_args_list],
             [1, 2, 4, 8, 16, 30, 30, 30],
         )
-        # Each platform attempt owns its cleanup; don't separately stop a bot
-        # between attempts or tear down a successfully initialized retry.
+        # Each platform attempt cleans up itself; do not stop a healthy retry.
         bot.stop.assert_not_awaited()
 
     async def test_failed_cleanup_is_fatal_even_when_original_failure_is_retryable(self):

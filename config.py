@@ -101,8 +101,7 @@ def _load_config_object() -> dict:
     validate_json_nesting(config_data)
     if not isinstance(config_data, dict):
         raise ValueError("config.json must contain a JSON object")
-    # An unstatable file must still be read and validated, without trusting
-    # or replacing the last successfully stamped cache entry.
+    # Still read unstatable config without updating the cache stamp.
     if mtime_ns is not None:
         with _config_cache_lock:
             _config_cache_path = CONFIG_PATH
@@ -143,7 +142,7 @@ def _create_default_config() -> None:
     os.makedirs(config_dir, mode=0o700, exist_ok=True)
     _restrict_config_permissions(config_dir, 0o700)
 
-    # os.open's mode guarantees no group/other read bits.
+    # os.open mode gives owner-only read permissions.
     file_descriptor = os.open(
         CONFIG_PATH,
         os.O_WRONLY | os.O_CREAT | os.O_EXCL,
@@ -190,8 +189,7 @@ def _get_https_url(key: str) -> str:
     value = _get_nonempty_string(key)
     try:
         parsed = urlsplit(value)
-        # urlsplit defers malformed/out-of-range port validation until this
-        # property is read. Reject those overrides before request construction.
+        # Reading parsed.port triggers ValueError on bad ports.
         parsed.port
     except ValueError:
         return cast(str, _DEFAULT_CONFIG[key])

@@ -66,7 +66,7 @@ _MAX_COMPLETION_BUFFER_BYTES = 8 * 1024 * 1024
 _MAX_TOOL_CALL_ID_CHARS = 512
 _MAX_TOOL_NAME_CHARS = 512
 _MAX_AGENT_MESSAGE_BYTES = 32 * 1024 * 1024
-# Also bounds bookkeeping for malformed index-spam streams.
+# Also caps index-spam streams.
 _MAX_TOOL_CALLS_PER_COMPLETION = 128
 _MAX_MODEL_DISCOVERY_BYTES = 1 * 1024 * 1024
 _MAX_MODEL_ID_CHARS = 512
@@ -79,7 +79,7 @@ _BLOCKED_TOOL_ROUND_LIMIT = 3
 _PARALLEL_READ_TOOLS = 4
 _GENERATION_HANG_RECOVERY_LIMIT = 3
 _CONTEXT_RECOVERY_LIMIT = 3
-# Bound error bodies without imposing a generation deadline.
+# Cap error body reads (no total timeout).
 _MAX_HTTP_ERROR_BODY_BYTES = 8 * 1024
 _EOF_SUCCESS_FINISH_REASONS = frozenset({
     "stop", "length", "tool_calls", "function_call", "content_filter",
@@ -230,7 +230,6 @@ def _compact_json(payload: object) -> str:
 
 def _message_payload_bytes(message: dict[str, Any]) -> int:
     """Return the approximate UTF-8 JSON size retained for one chat message."""
-    # Match compact JSON bytes sent over HTTP.
     return len(_compact_json(message).encode("utf-8"))
 
 
@@ -618,8 +617,7 @@ class OpenAIChatBackend(Backend):
         compaction: bool,
         effort: int,
     ) -> None:
-        # Pool tool connections only inside this worker. Every borrow still
-        # creates a new session, keeping per-call cookies and auth isolated.
+        # Pool HTTP connections per worker; each borrow keeps its own session.
         bootstrap_prompt = _HTTP_CONTINUATION_BOOTSTRAP.get()
         with http_continuation_scope(None):
             async with public_http_pool_scope():
@@ -674,12 +672,10 @@ class OpenAIChatBackend(Backend):
             entry["function"]["name"] for entry in tools_schema
         ) if tools_schema else ()
 
-        # Translate 0-100 effort into provider fields (empty = server default).
         effort_fields = self._effort_fields(effort, request_model)
         preserve_reasoning = self._preserve_reasoning_content(request_model)
 
-        # The execution record is scoped to this queued job/worker/provider.
-        # Compaction calls remain stateless and never acquire tool history.
+        # Record belongs to this job/worker/provider; compaction stays stateless.
         execution = None if compaction else current_run()
         identity = hashlib.sha256(_compact_json({
             "backend": self.name,
@@ -708,7 +704,6 @@ class OpenAIChatBackend(Backend):
         if not restored and bootstrap_prompt is not None and not compaction:
             prompt = bootstrap_prompt
         prompt_digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
-        # Vision backends attach image bytes from the selected delta or bootstrap.
         user_content: str | list[dict[str, Any]] = prompt
         if (
             getattr(self, "supports_vision", False)
@@ -763,7 +758,7 @@ class OpenAIChatBackend(Backend):
             if execution is not None:
                 await execution.save(
                     http_identity=identity,
-                    # save() owns its snapshot; another copy would block the event loop.
+                    # save() copies off-loop.
                     http_messages=messages[1:],
                     http_prompt_digest=prompt_digest,
                     http_pending_results=dict(pending_results),
@@ -863,8 +858,7 @@ class OpenAIChatBackend(Backend):
                                     if input_budget is not None else payload
                                 )
                             except ContextProjectionError as exc:
-                                # JSON bytes only estimate tokens. Let the provider
-                                # decide whether the exact protected floor fits.
+                                # JSON bytes only estimate tokens; let the provider judge floor size.
                                 projected = exc.minimum_payload
                                 before_bytes = exc.original_bytes
                                 after_bytes = exc.minimum_bytes
@@ -989,15 +983,13 @@ class OpenAIChatBackend(Backend):
                         return
                     tool_rounds += 1
 
-                    # Stop before running tools if history hits the cap.
                     if not append_message(assistant_message):
                         emit_message_limit_error()
                         return
                     pending_results.clear()
                     await save_transcript()
 
-                    # Batch consecutive reads and whole-tool read-only plugin
-                    # opt-ins; writes and undeclared plugins remain barriers.
+                    # Run consecutive reads in batches; writes and other plugins stay serial.
                     batch_names: list[str] = []
                     batch_args: list[dict] = []
                     batch_skipped: list[bool] = []
@@ -1021,9 +1013,7 @@ class OpenAIChatBackend(Backend):
                         call_results[run_index] = result
                         pending_results[str(run_index)] = result
                         if checkpoint:
-                            # A mutation's outcome must be durable before any
-                            # later tool can begin. Independent reads instead
-                            # share one checkpoint per bounded wave.
+                            # Save each write before next tool runs; reads save once per wave.
                             await save_pending_results()
 
                     call_results: list[str | None] = [None] * len(tool_calls)
@@ -1046,7 +1036,7 @@ class OpenAIChatBackend(Backend):
                             if not batch_skipped[position]:
                                 read_indices.append(position)
                             position += 1
-                        # Bounded task creation also bounds filesystem threads.
+                        # Cap queued read tasks to limit open file threads.
                         read_tasks = [
                             asyncio.create_task(run_tool_call(index, checkpoint=False))
                             for index in read_indices
@@ -1054,9 +1044,7 @@ class OpenAIChatBackend(Backend):
                         try:
                             await asyncio.gather(*read_tasks)
                         except BaseException:
-                            # gather does not cancel siblings after an I/O or
-                            # checkpoint error. Settle this batch before its
-                            # execution record can leave the owning worker.
+                            # gather leaves siblings running on error; settle batch before exit.
                             for task in read_tasks:
                                 if not task.done():
                                     task.cancel()
@@ -1066,9 +1054,7 @@ class OpenAIChatBackend(Backend):
                                     await asyncio.shield(cleanup)
                                 except asyncio.CancelledError:
                                     continue
-                            # Retain every read that finished before its wave
-                            # was interrupted. Missing outcomes still recover
-                            # as unknown and never trigger automatic replays.
+                            # Save reads that finished before the error; missing ones stay unknown.
                             await save_pending_results()
                             raise
                         if position < len(tool_calls):
@@ -1114,8 +1100,7 @@ class OpenAIChatBackend(Backend):
                     pending_results.clear()
                     await save_transcript()
 
-                    # A skipped-only round cannot add evidence. Do not spend
-                    # hundreds of completions asking for the same blocked calls.
+                    # Stop if all calls were skipped so blocked loops end.
                     if all(batch_skipped):
                         stop_reason = "Repeated tool calls made no further progress."
                         break
@@ -1186,15 +1171,13 @@ class OpenAIChatBackend(Backend):
                 await save_transcript()
                 process.emit({"type": "assistant_text", "text": assistant_text})
                 if stopped_on_budget:
-                    # The final report survives, but another judge must not
-                    # restart the same work with a fresh tool allowance.
+                    # Keep report text, but stop judges from restarting an exhausted budget.
                     process.emit({
                         "type": "error",
                         "message": f"Tool budget exhausted after {tool_rounds} tool rounds.",
                     })
                 if stopped_on_refusals:
-                    # Preserve the report but prevent judge/auto-chain from
-                    # retrying a scope that permissions/tool availability block.
+                    # Keep report text, but stop retries on a blocked scope.
                     process.emit({
                         "type": "error",
                         "message": (
@@ -1685,8 +1668,7 @@ async def _post_completion_stream(
         raise _RetryableError(f"{label}: {exc}") from exc
     except (_SseEventTooLargeError, _CompletionTooLargeError) as exc:
         if terminal_finish_reason == "content_filter":
-            # The filtered terminal delta may itself exceed a buffer cap.
-            # Its explicit refusal remains deterministic even in that case.
+            # Even if oversized, a content_filter stop still counts as a refusal.
             raise RuntimeError(
                 f"{label} stream ended with content_filter; response was incomplete",
             ) from exc
@@ -1709,8 +1691,7 @@ async def _post_completion_stream(
             f"{label} stream ended with length while a tool call was pending",
         )
 
-    # A filtered completion can truncate argument JSON mid-call. Never
-    # execute it, and do not retry a deterministic provider refusal.
+    # content_filter can cut tool JSON mid-call; never run or retry it.
     if terminal_finish_reason == "content_filter" and tool_buffers:
         raise RuntimeError(
             f"{label} stream ended with content_filter while a tool call was pending; "
@@ -1749,7 +1730,7 @@ async def _drain_completion_tail(response: aiohttp.ClientResponse) -> None:
     try:
         await asyncio.wait_for(drain(), timeout=_COMPLETION_TAIL_DRAIN_SECONDS)
     except (TimeoutError, aiohttp.ClientError):
-        # Closing the response discards this connection when EOF did not arrive.
+        # Closing drops the connection if EOF never arrived.
         pass
 
 

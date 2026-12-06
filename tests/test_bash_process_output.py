@@ -15,8 +15,7 @@ from Cozter.agent_tools.builtin import bash
 
 class BashProcessOutputTests(unittest.IsolatedAsyncioTestCase):
     async def _run_script(self, path: str, script: str) -> str:
-        # Windows venv redirectors retain their own stdio handles. Use the
-        # interpreter itself so the fixture models a single exiting parent.
+        # Use base python to avoid Windows venv redirector keeping extra handles.
         executable = getattr(sys, "_base_executable", sys.executable)
         with mock.patch.object(bash, "_find_shell", return_value=[
             executable, "-u", "-c",

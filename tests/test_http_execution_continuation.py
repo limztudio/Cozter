@@ -301,8 +301,7 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(openai_agent.tools, "execute_tool", side_effect=read),
         ):
             await self._run()
-        # Initial request, durable call intent, complete ordered results, and
-        # final answer. A read's completion no longer rewrites the full history.
+        # Four snapshots total: initial, call intent, ordered results, final answer.
         self.assertEqual(len(record.snapshots), 4)
         self.assertEqual(sum(message["role"] == "tool" for message in record.values["http_messages"]), 4)
 

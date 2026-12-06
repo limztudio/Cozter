@@ -189,8 +189,7 @@ class GitInfoTool(AgentTool):
                 tail.append(_checked_ref(ref.strip()))
             return argv + tail
         if action == "diff":
-            # Repository-configured diff/textconv commands can execute arbitrary
-            # programs even for a read-only patch request. Use Git's own diff.
+            # Block repo diff/textconv hooks that could run commands.
             tail = ["diff", "--no-ext-diff", "--no-textconv"]
             if args.get("patch") is True:
                 tail.append("HEAD")

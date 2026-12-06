@@ -18,8 +18,7 @@ class GitColdImportTests(unittest.TestCase):
     def test_real_status_stays_cold_and_keeps_unicode_output(self):
         package_parent = str(Path(__file__).resolve().parents[2])
         inherited_pythonpath = os.environ.get("PYTHONPATH", "")
-        # GitLab CI symlinks the checkout to a `Cozter` dir on PYTHONPATH;
-        # replacing it would hide the package from child processes.
+        # Keep GitLab symlinked Cozter path in PYTHONPATH.
         pythonpath = os.pathsep.join(
             entry for entry in (package_parent, inherited_pythonpath) if entry
         )

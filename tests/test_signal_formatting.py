@@ -253,7 +253,7 @@ class SignalReceiveStartupTests(unittest.TestCase):
 
             reconnect_mock = mock.AsyncMock(side_effect=reconnect)
 
-            # Simulate reader clearing transport mid-subscribe, before receive goes active.
+            # Simulate transport closing right after subscribe.
             bot._subscribe_receive = mock.AsyncMock(return_value=41)  # type: ignore[method-assign]
             bot._jsonrpc_connected = mock.Mock(return_value=False)  # type: ignore[method-assign]
             bot._connect_jsonrpc = reconnect_mock  # type: ignore[method-assign]

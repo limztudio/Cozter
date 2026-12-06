@@ -1660,9 +1660,7 @@ warning: ignored after the catalog
             def launch_ready_fixture(*args, **kwargs):
                 process = real_popen(*args, **kwargs)
                 if args and args[0][:2] == [node, launcher]:
-                    # Exercise timeout cleanup after the fixture owns a real
-                    # native child. Node cold startup on a busy Windows host
-                    # must not consume this separate 0.5-second ACP deadline.
+                    # Wait for real child PID so slow Node startup does not use the 0.5s deadline.
                     ready_deadline = time.monotonic() + 5
                     while not pids and process.poll() is None and time.monotonic() < ready_deadline:
                         try:

@@ -477,8 +477,7 @@ class OpenAIStreamShapeTests(unittest.TestCase):
                 "arguments": '{"path":"x.txt","content":"partial"}',
             },
         }]}
-        # A filter can terminate either alongside the last delta or after
-        # earlier arguments. Valid JSON alone does not prove completion.
+        # Filter can cut valid-looking JSON mid-call without finishing.
         for same_event in (False, True):
             with self.subTest(same_event=same_event):
                 events = [] if same_event else [{

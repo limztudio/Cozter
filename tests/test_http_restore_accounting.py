@@ -131,8 +131,7 @@ class HttpRestoreIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
                 async def stream(_endpoint, payload, *_args, **_kwargs):
                     payloads.append(copy.deepcopy(payload))
-                    # Mutating the provider's private request cannot reach the
-                    # original record object through restored nested values.
+                    # Changing outgoing request does not mutate saved record history.
                     payload["messages"][2]["tool_calls"][0]["id"] = "private-change"
                     self.assertEqual(original_history[1]["tool_calls"][0]["id"], "known")
                     return "verified", "", []
@@ -157,9 +156,7 @@ class HttpRestoreIntegrationTests(unittest.IsolatedAsyncioTestCase):
         record.values["http_messages"] = saved
         record.values["http_pending_results"] = {}
         system = {"role": "system", "content": "fresh policy"}
-        # The saved intent fits; its generated unknown-outcome message does
-        # not. This remains the worker's total-limit error, not a saved-state
-        # validation error, and no model request or tool may start.
+        # Saved intent fits, but adding unknown-outcome text hits worker cap first.
         limit = sum(openai_agent._message_payload_bytes(message) for message in saved + [system]) + 1
         before = copy.deepcopy(record.values)
         with (

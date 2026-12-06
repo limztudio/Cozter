@@ -138,9 +138,7 @@ class ImageSnapshotMetadataTests(unittest.TestCase):
             self.assertEqual(set(agent._snapshot_attachment_images(str(workspace))), {target})
 
     def test_canonical_alias_boundaries_are_checked_without_requiring_symlink_privilege(self):
-        # Run these boundary branches even on Windows hosts which cannot create
-        # file symlinks. Each mocked resolution models the same canonical path
-        # returned by realpath for an actual link; metadata reads remain real.
+        # Test symlink boundaries without Windows symlink privileges.
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             workspace = root / "workspace"

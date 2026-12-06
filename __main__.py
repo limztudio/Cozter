@@ -69,8 +69,7 @@ if __name__ == "__main__":
         raise SystemExit(2)
     _validate_launch_args(sys.argv[1:])
     if os.name == "nt":
-        # Task Scheduler terminates the entry process, not subprocess.call's
-        # module/venv descendants. Tie that entire chain to this first owner.
+        # Task Scheduler kills only the launcher; tie children to this job.
         import_module(f"{__package__}.launch_job").ensure_launch_job()
 
 
@@ -179,8 +178,7 @@ def _ensure_venv_and_reexec() -> None:
         return
 
     python = _venv_python()
-    # Shell tools keep the reexec marker: only spot a bad
-    # interpreter, never skip venv repair or loop on links.
+    # Keep reexec marker for shell tools; still fix bad python or loops.
     if (
         os.environ.get(_VENV_REEXEC_ENV) == "1"
         and os.path.normcase(os.path.abspath(sys.executable))
@@ -294,8 +292,7 @@ def setup_logging() -> None:
     root.addHandler(file_handler)
     root.addHandler(console_handler)
 
-    # Stage timings contain metadata only. Keep provider bodies, prompts and
-    # tool arguments out of this separately rotated diagnostic file.
+    # Keep prompts, tool args, and bodies out of this performance log.
     performance = logging.getLogger("Cozter.performance")
     for old_handler in performance.handlers[:]:
         performance.removeHandler(old_handler)
@@ -565,8 +562,7 @@ async def _restart_after_update(
 
     def pull_update() -> bool:
         nonlocal checkout_changed
-        # run_owned_worker settles this physical operation even when its
-        # awaiter is cancelled. Preserve the outcome for shutdown policy.
+        # run_owned_worker finishes pull even on cancel; keep result for shutdown.
         checkout_changed = updater.fetch_and_pull()
         return checkout_changed
 
@@ -596,8 +592,7 @@ async def _restart_after_update(
                 await bot.begin_update_restart()
             if not any(bot.has_active_turns() for bot in bots):
                 break
-            # A turn started between the idle observation and gate closure.
-            # Let it and every other room make progress before waiting again.
+            # A turn started before gate closed; let it run first.
             await release_intake()
         changed = await run_owned_worker(pull_update)
         if not changed:
@@ -607,13 +602,11 @@ async def _restart_after_update(
         try:
             await run_owned_worker(updater.install_requirements)
         except Exception:
-            # HEAD already changed. Resume through startup's dependency repair
-            # rather than running old modules against a different checkout.
+            # HEAD moved; restart so startup installs updated dependencies.
             logger.exception("Updated requirements could not be installed; restarting for startup dependency repair")
     except BaseException as error:
         if checkout_changed:
-            # Cancellation now belongs to parent shutdown, which owns all
-            # platform stops. Never reopen old workers against changed source.
+            # Source already changed; let parent shutdown stop all workers.
             raise
         try:
             await release_intake()
@@ -878,8 +871,7 @@ async def main() -> None:
                 if task not in completed:
                     continue
                 pending.remove(task)
-                # The updater joins in-flight starts before closing bots for
-                # a confirmed restart. Real startup failures still propagate.
+                # Updater joins starts before closing bots; real failures still raise.
                 if not task.cancelled():
                     task.result()
             if stop_event.is_set():
@@ -913,7 +905,6 @@ async def main() -> None:
 
 def run() -> None:
     setup_logging()
-    # Dump C backtraces first on hard stalls.
     _enable_faulthandler()
     try:
         asyncio.run(main())

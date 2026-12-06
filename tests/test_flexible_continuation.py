@@ -102,8 +102,7 @@ class FlexibleContinuationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(delivered[0].usage, {"input_tokens": 10})
         self.assertTrue(any(event.kind == "attachment" for event in delivered[0].events))
         self.assertEqual(bot._read_queue_file(), {})
-        # Final delivery acknowledges/removes the job's on-disk state. The
-        # last merge still holds its record, which must already be inactive.
+        # Final delivery deletes the queue job; last merge record is inactive.
         saved = self.plan_records[-1]
         self.assertFalse(saved.get("active"))
         self.assertEqual(saved.get("cursor"), 4)

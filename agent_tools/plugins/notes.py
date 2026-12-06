@@ -66,8 +66,7 @@ class NotesTool(AgentTool):
             return "Error: 'action' must be one of append, read, clear"
 
         try:
-            # Clearing deletes the named notes entry. Content operations may
-            # follow an allowed symlink, but clear must preserve its target.
+            # Clear unlinks the named path; edits follow allowed symlinks.
             resolver = (
                 resolve_workspace_entry if action == "clear"
                 else resolve_inside_workspace
@@ -83,8 +82,7 @@ class NotesTool(AgentTool):
         return await run_owned_worker(self._mutate, target, action, args)
 
     def _mutate(self, target: str, action: str, args: dict) -> str:
-        # Own the complete transaction, including waiting for another CLI
-        # process, until it settles even when our asyncio caller is cancelled.
+        # Keep lock until write settles even if caller is cancelled.
         try:
             with _notes_transaction(target):
                 if action == "clear":
@@ -277,7 +275,7 @@ def _fit_entries(parts: list[str]) -> str:
         kept.append(text)
         used += size
     kept.reverse()
-    # Entries carry trailing blanks; concat reproduces append format.
+    # Entries already end with blank lines.
     return "".join(kept)
 
 

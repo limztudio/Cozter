@@ -267,8 +267,7 @@ class IsolatedToolsRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     await invoke("git_ops", {"action": "reset", "mode": "soft", "ref": "HEAD"}, "OK")
                     await invoke("git_ops", {"action": "merge", "branch": "audit-renamed", "ff_only": True}, "up to date")
                     await invoke("git_ops", {"action": "rebase", "branch": "audit-renamed"}, "up to date")
-                    # No rebase exists in the fixture: the expected refusal also
-                    # exercises the public abort path without inventing a conflict.
+                    # Exercise rebase-abort failure path without inventing a conflict.
                     await invoke("git_ops", {"action": "rebase-abort"}, "Error: git rebase-abort")
                     await invoke("git_ops", {"action": "tag-create", "tag": "audit-tag"}, "OK")
                     await invoke("git_ops", {"action": "tag-delete", "tag": "audit-tag"}, "audit-tag")
@@ -303,8 +302,7 @@ class IsolatedToolsRuntimeTests(unittest.IsolatedAsyncioTestCase):
                             await invoke("git_sync", {"action": action}, "requires full")
                         sync_runner.assert_not_awaited()
                 self.assertEqual(exercised_git_ops, set(git_ops._ACTIONS))
-                # Real loopback fixture; only this test's session and address gate
-                # are replaced. Production public-address policy is verified below.
+                # Mock only session/URL check for loopback test; public policy tested below.
                 with (
                     mock.patch.object(web_fetch, "_validate_public_url", return_value=None),
                     mock.patch.object(web_fetch, "_open_public_http_session", _fixture_session),

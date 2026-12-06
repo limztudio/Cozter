@@ -238,7 +238,6 @@ def _oversized_first_message_prefix(
     prefix = session.format_message_line(
         {"role": first.get("role"), "content": ""}, cap=None,
     )
-    # Leave room for the oversized-message marker.
     if budget <= len(_OVERSIZED_MESSAGE_MARKER):
         marker_len = 1
     else:
@@ -492,7 +491,6 @@ def _apply_compaction(
     oversized_first: tuple[str, int] | None, keep_recent: int,
 ) -> int | None:
     """Recheck and persist a snapshot while its caller retains the writer lock."""
-    # Skip if another rename happened first.
     latest = session.load_session(workspace_path, session_id)
     if latest is None:
         return None
@@ -519,7 +517,6 @@ def _apply_compaction(
             keep_recent=keep_recent,
             long_term_rewrite=new_long_term,
             title=title_to_save,
-            # Trim only the prefix actually sent; later messages stay raw.
             summarized_count=covered_count,
         )
     else:

@@ -162,8 +162,7 @@ class ScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.gather(active, return_exceptions=True)
 
     async def test_simultaneous_idle_dispatches_follow_the_committed_fifo_order(self) -> None:
-        # Both observe an idle turn lock while the first durable admission is
-        # waiting; execution ownership must still follow admission order.
+        # Second dispatch waits on queue lock so order follows admission.
         await self.bot._queue_file_lock.acquire()
         first = asyncio.create_task(self.bot._dispatch_ai(
             self.bot.make_context("u1", "chat"), "active",

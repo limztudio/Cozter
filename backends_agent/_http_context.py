@@ -185,7 +185,7 @@ def project_payload(
                 visible.append(message)
         return dict(payload, messages=visible)
 
-    # Keep the newest two assistant/tool waves, including opaque reasoning.
+    # Keep newest two assistant/tool steps, including opaque reasoning.
     for start, end in omittable:
         selected = f"{start - 1}:{end - 2}"
         range_bytes += len(selected) + (2 if ranges else 0)

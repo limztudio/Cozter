@@ -20,8 +20,7 @@ class ModuleEntrypointLaunchTests(unittest.TestCase):
 
     def run_entrypoint(self, args):
         environment = os.environ.copy()
-        # GitLab CI symlinks the checkout to a `Cozter` dir on PYTHONPATH;
-        # replacing it would hide the package from child processes.
+        # Keep GitLab symlinked Cozter path in PYTHONPATH.
         inherited_pythonpath = environment.get("PYTHONPATH", "")
         package_parent = str(Path(__file__).resolve().parents[2])
         environment["PYTHONPATH"] = os.pathsep.join(

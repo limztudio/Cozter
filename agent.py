@@ -543,8 +543,7 @@ def _iter_attachment_markers(text: str) -> Iterator[tuple[int, int, str]]:
         if content_start == len(text):
             return
         if text[content_start] == "]":
-            # Optional whitespace can give the required capture one whitespace
-            # character, but the capture cannot contain a newline.
+            # Trim trailing spaces inside marker, stopping at newlines.
             capture_start = content_start - 1
             while capture_start >= prefix.end() and text[capture_start] == "\n":
                 capture_start -= 1
@@ -878,7 +877,6 @@ def _copy_generated_image_into_workspace(
         return source_real
 
     try:
-        # Re-resolve: symlinks must not escape the workspace.
         destination_dir = workspace_module.ensure_workspace_state_dir(
             workspace_path, "generated_images",
         )
@@ -2053,8 +2051,7 @@ async def _drive_backend(
                             or event.kind == "text" and event.content.strip() not in {
                                 failure_text, f"Error: {failure_text}",
                             } for event in result.events) and not result.detached_tasks):
-            # Only a provider-confirmed missing exact session, before any
-            # activity, permits one fresh launch. Never retry ambiguous work.
+            # Only retry fresh if provider confirmed session missing before any work.
             await state.save(native_resume_unavailable=False, native_session_id=None)
             logger.info("%s exact native session unavailable before work; recovering from saved evidence", backend.name)
             bootstrap_context = context_template.for_record(None) if context_template is not None else None
@@ -2276,8 +2273,7 @@ async def _drive_backend_process(
     if has_managed_process_group(process) and not result.detached_tasks:
         await terminate_process_group_async(process)
 
-    # A partial reply never turns a failed run green.
-    # Keep provider errors more specific than a generic exit status.
+    # Keep specific provider error over exit code.
     stale_error = getattr(result, "_antigravity_stale_error", None)
     if (isinstance(stale_error, str) and stale_error.strip() and not result.error
             and (process.returncode != 0 or (stderr and "[AGENT_ERROR]" in stderr))):
@@ -2835,15 +2831,13 @@ async def _run_flexible(
         if on_event:
             await on_event(ChatEvent(kind="tool", content=text))
 
-    # A durable cursor is authoritative across allowance boundaries. Resume
-    # the pending worker without another planner or replaying completed work.
+    # Resume saved worker from cursor instead of replanning.
     resume_context = ""
     resumed_owner_request = None
     if restored:
         assert restored_tasks is not None and saved_plan is not None
         if not injected:
-            # Further allowances still represent the same accepted requirements.
-            # Retain the original bounded proof, without accumulating aliases.
+            # Same accepted request across allowances; reuse compact signature list.
             folded_signatures = saved_folded_signatures
         owner_mode = saved_plan.get("owner_mode", False)
         owner_reason = saved_plan.get("owner_reason", "")
@@ -3214,8 +3208,7 @@ async def _run_flexible(
         backend_name, model = tiers[task.tier]
         backend = backends_agent.get_backend(backend_name)
         if not task.read_only:
-            # A writer can invalidate previously inspected inputs even if it
-            # is interrupted before producing a completed report.
+            # Clear read cache even if a writer stops mid-run.
             completed_read_scopes.clear()
         cached = worker_outputs.get(str(index))
         if cached is not None and cached.get("complete"):
@@ -3238,9 +3231,7 @@ async def _run_flexible(
             "confirm" if task.read_only and approval in {"auto", "full", "confirm"}
             else approval
         )
-        # The plan changes when guidance changes, but an identical remaining
-        # role can keep its native conversation and receive that new guidance.
-        # Backend records separately isolate provider/model/approval/effort.
+        # Keep same-role native chat across plan edits; records isolate settings.
         scope = worker_scope(index)
         worker_sections = flexible.build_subtask_sections(
             request, plan, index, earlier, previous_draft=previous_draft,
@@ -3323,8 +3314,7 @@ async def _run_flexible(
                 backend, request, shared_session, shared_colony,
                 budget=shared_budget, collaborative=False, is_scheduled=True,
                 skills_catalog=native_skills_catalog,
-                # A long saved checkpoint must not consume the separately
-                # bounded context needed to join split worker conversations.
+                # Exclude long saved request here so split worker contexts keep room.
                 budget_includes_request=False,
                 previous_draft=previous_draft if owner_mode else None,
             )
@@ -3393,9 +3383,7 @@ async def _run_flexible(
                 inject_queue=None if parallel else inject_queue,
                 injected=None if parallel else injected, on_process=on_process,
                 native_context=worker_context,
-                # Job scope pins retain their detailed task identity. Native
-                # writers reuse the compatible conversation, while inspectors
-                # have distinct slots so independent work stays concurrent.
+                # Job pins keep details; writers share main slot while readers use own slots.
                 native_worker=((f"flexible:reader:{index}" if task.read_only else "main")
                                if worker_context is not None else None),
                 http_worker_instructions=http_worker_instructions if http_resume else None,
@@ -3429,9 +3417,7 @@ async def _run_flexible(
                 await save_progress()
                 raise
             if parallel:
-                # Siblings save independently, so one cancelled reader cannot
-                # erase another reader's completed evidence. Serial workers
-                # save once below, after advancing the durable cursor.
+                # Parallel readers save separately so one cancel never drops another's work.
                 await save_progress()
         return sub_result, restarting
 
@@ -3607,8 +3593,7 @@ async def _run_flexible(
                    and can_inspect(end) and tiers[queue[end].tier] not in unavailable_models):
                 scope = worker_scope(end)
                 if scope in wave_scopes:
-                    # Normalized duplicate wording can share an existing job
-                    # pin. Keep those occurrences sequential across old plans.
+                    # Run duplicate task wordings serially so job pins stay separate.
                     break
                 wave_scopes.add(scope)
                 end += 1
@@ -3904,15 +3889,12 @@ async def _run_flexible(
                 await advance_completed_worker()
                 continue
 
-            # Keep every distinct leftover, but consolidate compatible adjacent
-            # scopes instead of multiplying a report into dozens of workers.
+            # Merge nearby same-tier followups instead of spawning too many workers.
             followup_report = "\n".join(
                 f"[followup:{extra['tier']}] {extra['instruction']}"
                 for extra in interim_followups.get(str(done), [])
             )
-            # Completed checks may need a legitimate rerun after a repair.
-            # Only still-queued scope and duplicates inside this report can
-            # be elided without assuming unchanged inputs.
+            # Only skip reads still queued or duplicated here; repairs may re-check.
             if can_inspect(done) and not sub_result.error and not worker_awaiting:
                 completed_read_scopes.add(flexible.task_identity(task))
             known_scopes = set(completed_read_scopes)
@@ -3958,7 +3940,7 @@ async def _run_flexible(
         len(worker_errors) == len(queue)
         or any(_terminal_provider_error(error) for error in worker_errors)
     ):
-        # Terminal worker failures must not become new judge/auto-chain work.
+        # Keep worker error so judges do not rerun a failed turn.
         result.error = "; ".join(dict.fromkeys(worker_errors))
 
     async def finish(final: str, *, awaiting: bool) -> tuple[AgentResult, bool]:
@@ -4179,8 +4161,7 @@ async def _persist_turn_log_with_native_snapshot(
         nonlocal logged_native_data
         logged = _log_to_session(workspace_path, session_id, prompt_text, result)
         if logged and execution is not None and execution.native_request_deliveries():
-            # Capture our exact pair while holding the session write lock.
-            # A detached completion can append as soon as that lock releases.
+            # Reload session under lock before a detached task can append.
             logged_native_data = session.load_session(workspace_path, session_id)
         return logged
 
@@ -4264,7 +4245,7 @@ async def launch_detached(
             colony.get_items(workspace_path),
             budget=workspace_module.get_history_budget(workspace_path),
         )
-        # Keep the handshake owned on cancel so we can still stop the provider task.
+        # Keep launch owned on cancel so we can stop the provider task.
         handshake = asyncio.create_task(backend.launch_detached(
             workspace_path,
             _build_backend_prompt(
@@ -4303,8 +4284,7 @@ async def launch_detached(
                 lambda: _log_to_session(workspace_path, session_id, prompt, started),
             ):
                 raise RuntimeError("Could not log the detached task's session")
-            # Deliver cancellation requested during session logging
-            # before the task identifier leaves this cleanup owner's scope.
+            # Yield once for cancel during logging before leaving this scope.
             await asyncio.sleep(0)
             return DetachedTaskLaunch(
                 backend_name=backend.name,
@@ -4568,8 +4548,7 @@ async def _acknowledge_native_user_messages(
     for record, native_id, requests in execution.native_request_deliveries():
         if content not in requests:
             continue
-        # A detached interruption write can outlive deletion of its queue job.
-        # Conversation records have their own lifetime and reject late writes.
+        # Detached writes can outlive deleted jobs; chat records reject late writes.
         if conversation_only and record.execution.namespace != "native_sessions":
             continue
         if execution_state.native_session_id(record.get("native_session_id")) != native_id:
@@ -4857,8 +4836,7 @@ async def _run_turn_impl(
         """Drive initial and continuation phases with the same turn policy."""
         nonlocal native_skills_catalog, phase_started
         if phase_started:
-            # An accepted injection is a new user request inside the existing
-            # run scope. Continuations also need current skill sources.
+            # Refresh skills on injections and continuations.
             catalog = await skills.refresh(workspace_path)
             native_skills_catalog = skills.catalog_prompt(catalog, cli=True)
         phase_started = True
@@ -5030,8 +5008,7 @@ async def _run_turn_impl(
                     backend.name, injected, inject_queue, _stream_event,
                 )
                 break
-            # The new draft replaces prior text, but artifacts and accounting
-            # still belong to the same user turn.
+            # New draft replaces text; artifacts and usage stay on this turn.
             if budget is not None:
                 budget.latest_draft = flexible.bounded_draft_excerpt(result.text)
                 if not is_flexible:

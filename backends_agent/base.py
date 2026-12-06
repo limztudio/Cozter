@@ -73,11 +73,10 @@ VISION_RULE = (
     " of guessing."
 )
 
-# One curated CLI fallback row (pre-live-catalog).
+# Curated fallback model spec.
 FallbackModelSpec = tuple[str, tuple[str, ...], int]
 
-# npm's standard Windows shim ends with this exact Node forwarding command.
-# Resolving that interpreter/script pair avoids cmd.exe's argument rewriting.
+# Match npm Windows shim to run Node directly without cmd.exe.
 _NPM_NODE_SHIM_TARGET_RE = re.compile(
     r'^endLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & '
     r'"%_prog%"\s+"%dp0%\\(?P<script>node_modules\\[^"\r\n]+)"\s+%\*\s*\Z',
@@ -499,7 +498,7 @@ class AgentResult:
     error: str | None = None
     # Backend-shaped usage dict; None when unreported.
     usage: dict | None = None
-    # Provider jobs outliving the stream; tracked in a durable ledger.
+    # Background jobs still running; saved in ledger.
     detached_tasks: list[DetachedTaskRef] = field(default_factory=list)
     # Requests to launch provider tasks post-stream.
     detached_task_requests: list[DetachedTaskRequest] = field(
@@ -509,14 +508,14 @@ class AgentResult:
     detached_task_tool_use_ids: set[str] = field(
         default_factory=set, repr=False,
     )
-    # Remaining work after an execution allowance or judge loop exhausts.
+    # Work left after hitting a turn limit.
     continue_instruction: str = ""
-    # Explicitly distinguish resumable allowance exhaustion from provider errors.
+    # Marks stopped-at-limit runs as resumable, unlike hard errors.
     continuation_reason: ContinuationReason | None = None
     continuation_checkpoint: ContinuationCheckpoint | None = None
-    # None for raw backend results; orchestration needs an explicit DONE verdict.
+    # None for raw runs; only done checks set a bool.
     completion_verified: bool | None = None
-    # A streamed CLI can require a final result before accepting its draft.
+    # Streamed CLI can require terminal result before trusting draft.
     terminal_result_received: bool = False
     # A missing fix stays open; never mark it done or gated.
     blocked_reason: str = ""
@@ -710,7 +709,6 @@ def apply_messages_assistant_content(
         elif block_type == "tool_use" and on_tool_use is not None:
             on_tool_use(block)
     if texts:
-        # Keep every text block; preserve status order.
         result.text = "\n".join(texts)
 
 
@@ -837,7 +835,7 @@ class Backend(ABC):
     # True = consumes TOOL_SCHEMA directly (OpenAI-shape HTTP).
     supports_typed_plugins: bool = False
 
-    # Readers overlap only on a read-only surface.
+    # Parallel readers share only read-only tools.
     supports_read_only_workers: bool = False
     supports_internal_calls: bool = True
 
@@ -845,7 +843,7 @@ class Backend(ABC):
 
     supports_vision: bool = False
 
-    # Provider-owned jobs queryable after our subprocess exits.
+    # Provider jobs queryable after process exit.
     supports_detached_tasks: bool = False
 
     # CLI permission flags (HTTP backends leave None).

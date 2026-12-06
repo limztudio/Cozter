@@ -198,7 +198,7 @@ def _split_slack_markdown(
 
     max_opener = 0
     max_marker = 0
-    # One pre-scan for reserves; the chunk loop replays fence state below.
+    # Pre-scan for safe markers; chunk loop tracks fences below.
     for line in text.splitlines():
         fence = _fence_open(line)
         if fence is None:

@@ -95,8 +95,7 @@ class OwnedWorkerTests(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(run_owned_worker(operation))
         try:
             self.assertTrue(await asyncio.to_thread(started.wait, 5))
-            # asyncio.run cancels every Task at shutdown. There must be no
-            # child to_thread Task whose cancellation abandons the real write.
+            # Wait runs in this single task so asyncio.run cancel covers the write.
             self.assertEqual(asyncio.all_tasks() - before, {task})
             task.cancel()
             await asyncio.sleep(0)

@@ -29,9 +29,8 @@ _MAX_STREAM_LINE_BYTES = 4 * 1024 * 1024
 # Escaped JSON can bloat text; cap the line.
 HTTP_EVENT_LINE_MAX_BYTES = 32 * 1024 * 1024
 _HTTP_EVENT_STREAM_TOKEN = object()
-# Keep decoded state safe for deepcopy, normalization, and JSON serialization.
+# Cap nesting so deepcopy and JSON dumps stay safe.
 _MAX_JSON_NESTING_DEPTH = 100
-# A spawned CLI leads the group.
 _PROCESS_GROUP_ID_ATTR = "_cozter_process_group_id"
 # After signalling the group, allow a short pipe-shutdown grace.
 _POST_EXIT_STREAM_DRAIN_TIMEOUT = 1.0
@@ -172,7 +171,6 @@ def probe_image_dimensions(path: str) -> tuple[int, int, str] | None:
             size = _webp_dimensions(head)
             if size is not None and all(size):
                 return (*size, "WEBP")
-        # JPEG: scan SOF markers for height/width.
         elif kind == ".jpg":
             offset = 2
             while offset + 1 < len(head):
@@ -477,7 +475,6 @@ def mark_process_group_leader(process: asyncio.subprocess.Process) -> None:
     pid = getattr(process, "pid", None)
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
         return
-    # asyncio's Process permits custom attributes; stay defensive.
     with contextlib.suppress(AttributeError, TypeError):
         setattr(process, _PROCESS_GROUP_ID_ATTR, pid)
 
@@ -537,7 +534,6 @@ def terminate_process_group(process: asyncio.subprocess.Process) -> None:
     """
     pid = getattr(process, "pid", None)
     if os.name == "nt":
-        # taskkill walks the tree; keep it off-loop.
         if terminate_windows_process_tree(pid):
             return
     elif has_managed_process_group(process):
@@ -1044,7 +1040,6 @@ async def iter_process_json_events(
     def _account_event_line(line: str) -> None:
         nonlocal post_exit_bytes
         if parent_exited:
-            # Re-encoded size approximates the post-exit byte budget.
             post_exit_bytes += len(line.encode("utf-8", errors="replace"))
 
     events = iter_json_events(
@@ -1390,8 +1385,7 @@ async def drain_llm_subprocess(
             finished = True
     except TimeoutError:
         finished = True
-        # Maintenance callers replace durable memory from this result.
-        # A reply streamed before timeout is incomplete recovery data.
+        # Maintenance callers replace saved state; drop partial timeout output.
         raw = ""
         active_log.warning("%s timed out after %ss", label, timeout)
     finally:
@@ -1497,7 +1491,6 @@ async def run_internal_backend(
         async with asyncio.timeout(timeout):
             return await supervised_call()
     except TimeoutError:
-        # The drain's finally reaps a launched child before this returns.
-        # Discard any partial response, as memory jobs may replace durable data.
+        # drain handles cleanup; drop partial timeout output for memory callers.
         log.warning("%s timed out after %ss (including startup)", label, timeout)
         return ""

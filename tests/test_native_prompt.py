@@ -236,8 +236,7 @@ class NativePromptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             prompt.render(self.record), "New message:\nJudge follow-up: verify the remaining target.",
         )
-        # A provider-confirmed missing session or a changed native identity
-        # must restore the complete request and evidence for its fresh start.
+        # Missing session or new ID sends full request and evidence fresh.
         for native_id in (None, _OTHER_SESSION_ID):
             with self.subTest(native_id=native_id):
                 await self.record.save(native_session_id=native_id)
@@ -481,8 +480,7 @@ class NativePromptTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(native_prompt.message_is_known_from_ledger(
             native_prompt.matching_ledger(self.record), "12", source, "first partial",
         ))
-        # A partial receipt cannot hide a different preview until the full
-        # source is proven.
+        # Partial receipt stays partial until full source is sent.
         self.assertFalse(self.record.get("native_prompt_ledger")["message_sources"]["12"]["complete"])
         await supply("full canonical message", complete=True)
         self.assertTrue(native_prompt.message_is_known_from_ledger(
@@ -673,8 +671,7 @@ class NativePromptTests(unittest.IsolatedAsyncioTestCase):
 
         expanded = build(4_000).for_record(self.record)
         self.assertEqual([row[0] for row in expanded.messages], ["0", "1"])
-        # The ordinary 800-character display cap is still partial, even when
-        # the surrounding turn budget can fit both entire displayed views.
+        # 800-char view stays partial even if turn budget could fit it.
         self.assertTrue(all(not complete for _, complete in expanded.message_sources.values()))
         await expanded.acknowledge(self.record)
         self.assertEqual(build(350).for_record(self.record).messages, [])

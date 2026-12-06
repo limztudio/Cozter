@@ -157,7 +157,7 @@ class AgentTool(ABC):
         import asyncio
         import json
 
-        # UTF-8 for CLI backends; locale breaks on Unicode paths.
+        # Use UTF-8 for CLI tools on Windows locale streams.
         for stream in (sys.stdout, sys.stderr):
             reconfigure = getattr(stream, "reconfigure", None)
             if callable(reconfigure):
@@ -165,8 +165,7 @@ class AgentTool(ABC):
 
         raw = sys.argv[1] if len(sys.argv) > 1 else "{}"
         if raw in ("--help", "-h"):
-            # CLI backends can discover exact argument choices/ranges in one
-            # cheap call instead of guessing or loading the plugin source.
+            # Let CLI backends read exact arg schemas in one fast call.
             print(json.dumps({
                 "name": cls.name, "description": cls.description,
                 "parameters": cls.parameters,
@@ -290,16 +289,14 @@ def utf8_byte_limit_exceeded(
     Counts incrementally (no large encoded copy). With *restore_crlf*, a
     lone LF counts as the CRLF the atomic writer will restore.
     """
-    # Every character needs at least one byte. Reject huge arguments before
-    # scanning them; encode only small chunks for the remaining exact count.
+    # Every char needs >=1 byte; fail fast before chunk encoding.
     if len(text) > limit:
         return bool(text)
     used = 0
     previous_cr = False
     for index in range(0, len(text), 4096):
         chunk = text[index:index + 4096]
-        # Match the former codepoint count for lone JSON surrogates. The
-        # strict file writer still reports unencodable content separately.
+        # Count lone surrogates like codepoints; file writer checks strict UTF-8.
         used += len(chunk.encode("utf-8", errors="surrogatepass"))
         if restore_crlf:
             used += chunk.count("\n") - chunk.count("\r\n")
@@ -572,14 +569,14 @@ def iter_workspace_files(
         directory_prefix = pattern_parts[:pattern_parts.index("**")]
         max_directory_depth = None
     else:
-        # Backslash-only names collapse to zero segments on POSIX.
+        # Backslash-only names have 0 path parts on POSIX.
         filename_depth = 1 if os.sep == "\\" else 0
         max_directory_depth = max(0, len(pattern_parts) - filename_depth)
         directory_prefix = pattern_parts[:max_directory_depth]
 
     for dirpath, dirnames, filenames in os.walk(resolved_root):
         dirnames[:] = [dirname for dirname in dirnames if dirname not in skip_dirs]
-        # Prune directories that cannot match a nonrecursive depth.
+        # Skip dirs deeper than a non-recursive pattern.
         if directory_prefix or max_directory_depth is not None:
             directory_relative = os.path.relpath(dirpath, resolved_root)
             directory_depth = (
@@ -618,7 +615,7 @@ def iter_workspace_files(
                         continue
                 except (OSError, ValueError):
                     continue
-            # Lexical display containment, independent of the link target.
+            # Check path text containment without following links.
             try:
                 lexical_inside = os.path.normcase(
                     os.path.commonpath((file_path, resolved_workspace)),
@@ -950,8 +947,7 @@ def copy_file_atomically(source_path: str, target_path: str) -> bool:
         pass
     file_descriptor, temp_path = tempfile.mkstemp(dir=parent, suffix=".tmp")
     try:
-        # Windows fsync requires a writable descriptor. Flush before copying
-        # metadata, which may make a read-only source's destination read-only.
+        # Windows fsync needs write access; flush before chmod/metadata copy.
         with (
             os.fdopen(file_descriptor, "wb") as temp_file,
             open(source_path, "rb") as source_file,
@@ -977,14 +973,13 @@ def _publish_new_file_no_clobber(
         and preserve_metadata
         and not os.stat(temp_path).st_mode & stat.S_IWRITE
     ):
-        # A read-only hard-linked temp cannot unlink on Windows without
-        # touching the published file; rename atomically instead.
+        # Windows can't unlink a read-only hard link safely; rename instead.
         try:
             os.rename(temp_path, target_path)
         except FileExistsError:
             return False
         finally:
-            # A failed publication leaves only our unpublished temp behind.
+            # Make failed temp writable so outer cleanup can delete it.
             with suppress(OSError):
                 os.chmod(temp_path, stat.S_IWRITE)
         return True
@@ -1009,8 +1004,7 @@ def _new_text_temp_file(parent: str) -> tuple[int, str]:
     0666 masked by the process umask, so reserve our random temporary name
     with that same mode before it becomes the final hard-linked file.
     """
-    # A valid target component may already approach NAME_MAX. Including its
-    # basename here would make our temporary component exceed that limit.
+    # Keep temp name short so long targets stay under NAME_MAX.
     prefix = ".cozter"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     for _ in range(100):
@@ -1035,7 +1029,6 @@ def _hard_link_unsupported(error: OSError) -> bool:
         unsupported_errnos.add(enotsup)
     if error.errno in unsupported_errnos:
         return True
-    # Hard links unsupported here; other errors raise.
     return getattr(error, "winerror", None) in {1, 50}
 
 
@@ -1090,15 +1083,13 @@ def _copy_file_metadata_to_fd(source_path: str, target_fd: int) -> None:
     try:
         if fchmod is not None:
             fchmod(target_fd, stat.S_IMODE(source_stat.st_mode))
-        # Windows accepts only paths here. Keep the reserved destination
-        # private by skipping unsupported fd metadata operations.
+        # Skip fd metadata calls unsupported on Windows so target stays private.
         if os.utime in os.supports_fd:
             os.utime(
                 target_fd,
                 ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns),
             )
     except (AttributeError, OSError):
-        # Bytes + no-clobber matter more than metadata here.
         return
 
 
@@ -1142,10 +1133,9 @@ def _move_regular_file_no_clobber(source_path: str, target_path: str) -> bool:
     """Move a regular file without replacing a concurrent destination."""
     source_stat = os.stat(source_path, follow_symlinks=False)
     if os.name == "nt" and not source_stat.st_mode & stat.S_IWRITE:
-        # Windows rename handles read-only files; hard-link publish cannot.
+        # Windows rename handles read-only files; hard links cannot.
         return _rename_path_no_clobber(source_path, target_path)
     try:
-        # Fails if another file raced into place.
         os.link(source_path, target_path, follow_symlinks=False)
         target_stat = source_stat
     except FileExistsError:
@@ -1215,7 +1205,6 @@ def _rename_unavailable_error(detail: str) -> OSError:
 def _rename_path_no_clobber(source_path: str, target_path: str) -> bool:
     """Use a platform-native no-replace rename for supported path types."""
     if os.name == "nt":
-        # Windows rename fails if the destination exists.
         try:
             os.rename(source_path, target_path)
         except FileExistsError:
@@ -1520,8 +1509,7 @@ async def open_public_http_session() -> AsyncIterator[_http_types.ClientSession]
             yield session
         return
 
-    # CLI plugins and callers outside a worker retain the original one-call
-    # lifetime, including their independently owned resolver and connector.
+    # Callers outside a worker keep a fresh resolver and session per call.
     resolver = _http_types.PublicResolver()
     connector = aiohttp.TCPConnector(
         resolver=resolver,
@@ -1532,7 +1520,7 @@ async def open_public_http_session() -> AsyncIterator[_http_types.ClientSession]
             headers=HTTP_USER_AGENT_HEADERS,
             connector=connector,
             trust_env=False,
-            # Override the library's implicit 300s request deadline.
+            # Disable aiohttp's 300s default timeout.
             timeout=aiohttp.ClientTimeout(total=None),
         ) as session:
             yield session

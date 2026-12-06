@@ -15,7 +15,7 @@ from Cozter import colony, config, schedules, session, utils, workspace
 INVALID_JSON_VALUES = (
     '{"number":' + "9" * 5_000 + "}",
     '{"nested":' + "[" * 2_000 + "0" + "]" * 2_000 + "}",
-    # CPython 3.12+ allows substantially deeper C decoder stacks than 3.11.
+    # CPython 3.12+ allows deeper JSON nesting than 3.11.
     '{"nested":' + "[" * 100_000 + "0" + "]" * 100_000 + "}",
 )
 

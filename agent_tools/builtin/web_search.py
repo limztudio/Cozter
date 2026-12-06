@@ -20,7 +20,6 @@ from ..base import (
 )
 
 
-# Two DDG frontends as per-query retry.
 _SEARCH_ENDPOINTS = (
     "https://html.duckduckgo.com/html/?{qs}",
     "https://lite.duckduckgo.com/lite/?{qs}",
@@ -132,7 +131,6 @@ class WebSearchTool(AgentTool):
             await asyncio.gather(*tasks, return_exceptions=True)
 
         if saw_page:
-            # A 200 with no parseable results means no results.
             return "No search results found."
         return "Search failed: " + "; ".join(dict.fromkeys(failures))
 

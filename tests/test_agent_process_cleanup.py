@@ -277,7 +277,6 @@ class AgentProcessCleanupTests(unittest.TestCase):
                     completed = True
                     return result, restarting, child_pid
                 finally:
-                    # Clean up child PID if the test fails early.
                     if not completed and os.path.exists(pid_path):
                         with open(pid_path, encoding="utf-8") as file_handle:
                             child_pid = int(file_handle.read())

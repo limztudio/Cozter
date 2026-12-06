@@ -17,7 +17,7 @@ class CliCommandOrderingTests(unittest.IsolatedAsyncioTestCase):
     async def test_version_returns_while_native_input_reader_waits_for_next_line(self):
         """Inherited stdin must not wedge Git while the CLI reader awaits input."""
         package_parent = str(Path(__file__).resolve().parents[2])
-        # Non-`Cozter` basenames (GitLab symlink layout) lose the temp alias.
+        # Keep GitLab symlinked Cozter path in PYTHONPATH.
         existing_pythonpath = os.environ.get("PYTHONPATH", "")
         if not existing_pythonpath:
             pythonpath = package_parent
@@ -45,8 +45,7 @@ class CliCommandOrderingTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(b"Version:", first)
             second = await asyncio.wait_for(process.stdout.readline(), timeout=8)
             self.assertIn(b"Updated:", second)
-            # The response was checked with stdin still open. Now let the
-            # reader observe EOF so its daemon thread ends before shutdown.
+            # Close stdin now so reader thread sees EOF and exits.
             process.stdin.close()
             await asyncio.wait_for(process.communicate(), timeout=8)
             self.assertEqual(process.returncode, 0)

@@ -9,7 +9,6 @@ logger = logging.getLogger(__name__)
 MODULE_ROOT = os.path.dirname(__file__)
 REQUIREMENTS_PATH = os.path.join(MODULE_ROOT, "requirements.txt")
 
-# Commit snapshot captured by init_startup_commit at runtime startup.
 _startup_commit: str | None = None
 
 
@@ -20,9 +19,7 @@ WINDOWS_SUPERVISOR_ENV = "COZTER_WINDOWS_SUPERVISED"
 
 def _git(*args: str) -> subprocess.CompletedProcess:
     """Run a git command, returning the CompletedProcess."""
-    # Update checks cannot answer a terminal or credential-manager dialog.
-    # Cached credentials remain available; process-local overrides leave the
-    # operator's interactive Git configuration and environment unchanged.
+    # Disable interactive prompts without changing user git config.
     environment = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="0")
     return subprocess.run(
         ["git", *args],
@@ -128,7 +125,6 @@ def _head_changed() -> bool:
     return False
 
 
-# One wording for every git-transport failure path.
 _GIT_UNAVAILABLE_MESSAGE = "git not available, skipping update check"
 
 
@@ -206,8 +202,7 @@ def check_for_update() -> bool:
     live while this check runs. Pulling is deliberately deferred until the
     runtime has paused new turns and existing turns have finished.
     """
-    # An operator's already-applied update needs no network round trip before
-    # the runtime can begin its normal safe-boundary restart.
+    # Skip fetch if HEAD already moved locally.
     if _head_changed():
         return True
     fetched = _fetch_origin()

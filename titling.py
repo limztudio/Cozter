@@ -124,7 +124,6 @@ async def generate(
     if data is None:
         return None
 
-    # Bound input; reserve half for the exchange.
     prompt_prefix = f"{TITLE_PROMPT}\n\n"
     context_budget = max(0, TITLE_CONTEXT_CHARS - len(prompt_prefix))
     recent_reserve = context_budget // 2

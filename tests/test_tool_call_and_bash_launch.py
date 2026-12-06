@@ -32,8 +32,7 @@ class ToolCallParsingTests(unittest.TestCase):
 
     def test_plugin_cli_reports_decoder_limits_without_a_traceback(self) -> None:
         package_parent = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-        # Python 3.14's decoder accepts deeper nesting than older versions;
-        # the integer limit is explicitly fixed for this native CLI fixture.
+        # Python 3.14 nests deeper; set int limit for this subprocess.
         for raw in ('{"number":' + '9' * 5_000 + '}',):
             with self.subTest(raw_length=len(raw)):
                 result = subprocess.run(

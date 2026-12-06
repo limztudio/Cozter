@@ -49,8 +49,7 @@ class NotesOwnedWorkerTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.gather(task, return_exceptions=True)
             self.assertTrue(finished.is_set())
             self.assertIn("first durable entry", target.read_text(encoding="utf-8"))
-            # A follow-on job sees the completed mutation rather than racing
-            # a cancelled caller's still-running read/modify/write thread.
+            # Next call waits for cancelled write instead of racing its thread.
             result = await notes.NotesTool().run(temp_dir, {"action": "append", "text": "second durable entry"})
             self.assertTrue(result.startswith("Noted"), result)
             saved = target.read_text(encoding="utf-8")

@@ -54,8 +54,7 @@ class ProcessDrainTests(unittest.TestCase):
                 nonlocal elapsed
                 elapsed += 0.25
 
-            # Charge deterministic reader work while each next event remains
-            # immediately ready; no byte cutoff or wall-clock timing is involved.
+            # Charge fake time per ready event; no wall clock or byte limit used.
             drain_clock = SimpleNamespace(time=lambda: elapsed)
             with (
                 mock.patch.object(
@@ -433,8 +432,7 @@ class AsyncProcessTerminationTests(unittest.IsolatedAsyncioTestCase):
 
         class OwnedHttpProcess(HttpAgentProcess):
             def kill(self) -> None:
-                # asyncio.Task.cancel is not a cross-thread API. Catch the
-                # wrong-thread call before it can strand its cancelled waiter.
+                # Fail fast if HTTP cancel runs from wrong thread.
                 if threading.get_ident() != owner_thread:
                     raise AssertionError("HTTP cancellation left its owning event loop")
                 super().kill()

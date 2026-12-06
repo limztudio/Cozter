@@ -146,7 +146,7 @@ class NativeSessionTurnsMixin:
             summary_model="offline-summary", backend_name=name, summary_backend_name="codex",
             session_id=session_id, execution_id=job,
         )
-        # The bot removes only the completed queue job; native state must survive.
+        # Deleting completed job must leave native state intact.
         await execution_state.discard_execution(target_workspace, job)
         await asyncio.sleep(0)
         return result
@@ -206,8 +206,7 @@ class NativeSessionTurnsTests(NativeSessionTurnsMixin, unittest.IsolatedAsyncioT
                 appended = True
                 lock = agent.workspace_module.get_lock(workspace_path)
                 self.assertFalse(lock.locked())
-                # A detached provider can finish after the foreground append
-                # releases the file lock, before its native acknowledgment.
+                # Detached provider finishes after unlock, before foreground save.
                 async with lock:
                     session.append_messages(workspace_path, session_id, [
                         {"role": "user", "content": "DETACHED-COMPLETION-REQUEST-MARKER"},

@@ -16,7 +16,7 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12"]
     steps:
-      # Checkout dir must be named "Cozter" so `from Cozter...` imports resolve.
+      # Name checkout "Cozter" so `from Cozter...` imports resolve.
       - uses: actions/checkout@v6
         with:
           path: Cozter
@@ -39,7 +39,7 @@ jobs:
         run: ruff check .
 
       - name: Type check (mypy)
-        # Run from parent so `Cozter` resolves; pass matrix version (mypy.ini defaults locally).
+        # Run from parent for `Cozter` imports; pass matrix Python version.
         run: PYTHONPATH="$PWD" mypy --config-file Cozter/mypy.ini --python-version ${{ matrix.python-version }} -p Cozter
 
       - name: Tests (unittest)

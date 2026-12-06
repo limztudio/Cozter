@@ -95,7 +95,7 @@ class GitTextWindow:
     def text(self) -> str:
         return "".join(self.parts)
 
-# Allowed ref chars; markers/edge checks below reject git-special cases.
+# Basic ref chars; special git syntax is rejected below.
 REF_RE = re.compile(r"^[A-Za-z0-9._\-/]+$")
 _REF_MARKERS = (
     "..", "@{", "~", "^", ":", "?", "*", "[", "\\",
@@ -188,8 +188,7 @@ async def git_once(
                 pending_tasks, return_when=asyncio.FIRST_COMPLETED,
             )
             for reader in completed:
-                # Surface a broken pipe reader immediately while the parent
-                # is alive; successful EOF alone must still await its exit.
+                # Raise reader errors early, but still wait for exit on EOF.
                 reader.result()
         await exited
         _, pending = await asyncio.wait(

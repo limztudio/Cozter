@@ -35,8 +35,7 @@ class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
 
         def capture(coroutine, *, name, log=None):
             task = original_background(coroutine, name=name, log=log)
-            # Retaining the normal session-write Task would itself retain
-            # that task's deliberately inherited foreground context.
+            # Only track maintenance task; keeping write Task retains foreground state.
             if name.startswith("post-turn-maintenance:"):
                 tasks.append(task)
             return task
@@ -53,8 +52,7 @@ class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
             async with execution_state.backend_scope(_MaintenanceContextBackend.name, "worker-model", "full", 50) as record:
                 self.assertIs(execution_state.current_run(), record)
                 await record.save(native_session_id="saved-provider-session")
-                # The fixture mimics a large retained HTTP conversation,
-                # without provider calls or an unnecessarily large disk file.
+                # Simulate large retained history without real network or disk bloat.
                 payload = "x" * (8 * 1024 * 1024)
                 record._values["http_messages"] = [payload]
                 budget.latest_draft = payload
@@ -84,8 +82,7 @@ class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
                 data = session.create_session(workspace, name="Manual")
                 with (
                     mock.patch.object(agent.backends_agent, "get_backend", return_value=_MaintenanceContextBackend()),
-                    # Plain functions avoid Mock call-history retaining the
-                    # streamed-event closure and its normal-write Task.
+                    # Plain helpers avoid Mock holding closures and write tasks.
                     mock.patch.object(agent, "_drive_backend", new=drive),
                     mock.patch.object(agent, "_judge_draft", new=judge),
                     mock.patch.object(agent, "create_background_task", new=capture),
@@ -114,8 +111,7 @@ class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(disk["values"]["native_session_id"], "saved-provider-session")
                         await asyncio.sleep(0)
                         gc.collect()
-                        # The maintenance task is still blocked, but both
-                        # heavy foreground owners must already be collectable.
+                        # Maintenance stays blocked while heavy foreground objects are freed.
                         self.assertTrue(all(reference() is None for reference in execution_refs))
                         self.assertTrue(all(reference() is None for reference in budget_refs))
                         release.set()

@@ -458,8 +458,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(self.bot._dispatch_ai(
                     self.bot.make_context("u1", "chat"), "Provider repaired; continue the full original job",
                 ), timeout=2)
-                # The automatically kicked drain returned because the old
-                # attempt still owns the lock. No manual second drain follows.
+                # Auto drain exited because old attempt holds lock; no manual retry needed.
                 await asyncio.wait_for(kicked_drain_finished.wait(), timeout=2)
                 self.assertEqual(calls, [original])
                 self.assertFalse(original_drain.done())
@@ -491,9 +490,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
             if len(calls) <= 2:
                 result = self.partial(reason="worker_budget")
                 result.continuation_checkpoint.update({
-                    # The agent receives the generated resume prompt on the
-                    # second attempt; saving it recursively would multiply
-                    # scope and evidence on every attempt.
+                    # Resume prompt is sent on retry; saving it inside checkpoint would bloat it.
                     "request": prompt,
                     "reports": [{
                         "instruction": "Repair first artifact" if len(calls) == 1 else "Verify second artifact",

@@ -54,7 +54,7 @@ class ReadFilesTool(AgentTool):
         ):
             return "Error: every file range must have a non-empty path of at most 4096 characters"
 
-        # Reserve space for all labels so later paths are never pushed out.
+        # Reserve label budgets first so late files still show names.
         labels = [
             f"=== {item['path'] if len(item['path']) <= 512 else item['path'][:509] + '...'} ===\n"
             for item in files

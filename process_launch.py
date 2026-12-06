@@ -135,6 +135,5 @@ async def reap_cancelled_process_launch(
     try:
         process = await launch
     except (Exception, asyncio.CancelledError):
-        # Failed process creation has no subprocess to transfer to a caller.
         return
     await cancel_cleanup(process)

@@ -278,7 +278,7 @@ _MERGE_QUESTION_RULE = (
     " Optional offers: no marker.\n"
 )
 
-# An unavailable prerequisite retains work and schedules recovery, not approval.
+# Blocked jobs keep progress and schedule retry instead of asking user.
 _MERGE_BLOCKED_RULE = (
     "- A BLOCKED report leaves the job unfinished. Preserve completed evidence"
     " and name the exact missing prerequisite plus an autonomous recovery step"
@@ -703,9 +703,7 @@ def instruction_identity(instruction: str) -> str:
                     break
                 escaped = delimiter.end()
                 if escaped == len(instruction) or instruction[escaped] == "\n":
-                    # A regex dot cannot consume LF. Every same-style quote
-                    # encountered before this invalid escape was itself escaped;
-                    # starting there would fail at this identical boundary too.
+                    # Dots never match newline; skip the whole broken quote run at once.
                     failed_until[quote] = escaped + 1
                     break
                 position = escaped + 1
@@ -717,8 +715,7 @@ def instruction_identity(instruction: str) -> str:
             plain_start = search_from = end
     pieces.append(_WHITESPACE_RUN_RE.sub(" ", instruction[plain_start:]))
     normalized = "".join(pieces).strip()
-    # A polite request prefix does not create another obligation. Everything
-    # identifying a target or action remains case-sensitive and unchanged.
+    # Drop polite prefixes without lowercasing targets or actions.
     return _PLEASE_PREFIX_RE.sub("", normalized)
 
 
@@ -859,8 +856,7 @@ def parse_plan(raw: str, request: str) -> Plan:
     if not subtasks:
         return fallback_plan(request)
     understanding = extract_marker_block(raw, "UNDERSTANDING") or ""
-    # The planner may put its explicit remainder note after the numbered
-    # tasks or outside [PLAN]; keep that obligation in downstream prompts.
+    # Keep remainder notes even if placed outside [UNDERSTANDING].
     for line in raw.splitlines():
         if _REMAINDER_LINE_RE.match(line) and line.strip() not in understanding:
             understanding = "\n".join(filter(None, (understanding, line.strip())))
@@ -906,8 +902,7 @@ def _render_plan(plan: Plan, *, current: int | None = None) -> str:
     for task_index, task in enumerate(plan.subtasks):
         marker = "  <- your task" if task_index == current else ""
         instruction = task.instruction
-        # The actionable current instruction is repeated after the reports.
-        # Keep it there in full without also amplifying the plan overview.
+        # Shorten current task here since full text follows reports.
         placeholder = "(full instruction below)"
         if task_index == current and len(instruction) > len(placeholder):
             instruction = placeholder

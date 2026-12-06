@@ -73,8 +73,7 @@ class SignalStatusTests(unittest.IsolatedAsyncioTestCase):
         )))
         self.enterContext(mock.patch.object(signal_module, "_SIGNAL_SEND_MIN_INTERVAL_SEC", 0))
         self.enterContext(mock.patch.object(bot_base, "_STATUS_EDIT_INTERVAL_SEC", 0))
-        # Feedback tests cover physical journal writes and cancellation. Keep
-        # these millisecond RPC/status timing fixtures independent of disk fsync.
+        # Skip journal disk fsync in timing tests; other tests cover writes.
         self.enterContext(mock.patch.object(
             signal_module._SignalOutboundJournal, "remember", new=mock.AsyncMock(),
         ))
@@ -176,8 +175,7 @@ class SignalStatusTests(unittest.IsolatedAsyncioTestCase):
                 ):
                     await asyncio.wait_for(bot._run_turn("user", "group", "work"), timeout=0.5)
                 thinking_trace = [line for line in trace.output if "stage=thinking_status " in line]
-                # The foreground wait may finish one Windows clock tick
-                # before the background failure has settled.
+                # Foreground wait may return before background error settles.
                 self.assertTrue(any(f"outcome={outcome}" in thinking_trace[0]
                                     for outcome in ("pending", "no_handle")))
                 await asyncio.sleep(0)

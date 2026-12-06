@@ -133,8 +133,7 @@ class ExecutionStateTests(unittest.IsolatedAsyncioTestCase):
                         break
                     await asyncio.sleep(.01)
                 self.assertTrue(entered.is_set())
-                # The loop and native event updates remain usable while a
-                # large transcript's owned snapshot is being prepared.
+                # Loop and native updates stay responsive during big snapshot copies.
                 record.set(native_session_id="concurrent-session")
                 task.cancel()
                 await asyncio.sleep(0)
@@ -212,7 +211,7 @@ class ExecutionStateTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ValueError):
                     await record.save(oversized="x" * 50)
             self.assertTrue(json.loads(record.path.read_bytes())["values"]["valid"])
-            # Restore the bound and make the owned writer healthy before exit.
+            # Reset state so teardown writer sees a valid record.
             await record.save(oversized=None)
 
     async def test_growing_state_is_bounded_after_the_existence_check(self):

@@ -53,8 +53,7 @@ class AttachmentPreparationOwnershipTests(unittest.IsolatedAsyncioTestCase):
                 task = asyncio.create_task(bot._send_result("chat", str(workspace), result, user_id="u1"))
                 try:
                     await asyncio.wait_for(started.wait(), 2)
-                    # This status operation runs while the worker is blocked;
-                    # no wall-clock latency assertion is needed.
+                    # Status runs while worker is blocked; no timing check needed.
                     await bot.send_status("chat", "Thinking...")
                     self.assertFalse(task.done())
                     self.assertEqual(bot.send_text.await_args.args, ("chat", "Thinking..."))

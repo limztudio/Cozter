@@ -52,8 +52,7 @@ class InternalBackendDeadlineTests(unittest.IsolatedAsyncioTestCase):
         async def drain(*_args, **_kwargs):
             entered_drain.set()
             try:
-                # This response fits a fresh 0.1s budget, but not the
-                # remaining 0.04s after startup. The overall call must expire.
+                # 0.06s sleep exceeds the 0.04s left after startup.
                 await asyncio.sleep(0.06)
                 return "would exceed the total deadline"
             finally:
@@ -156,8 +155,7 @@ class InternalBackendDeadlineTests(unittest.IsolatedAsyncioTestCase):
         async def advance_two_hours():
             nonlocal logical_elapsed
             logical_elapsed += 7_201
-            # Advance only this call's real Timeout contexts, leaving the
-            # event-loop clock and the test's short guard deadlines untouched.
+            # Expire only this call's Timeout objects without touching loop deadlines.
             for timer, due in timers:
                 if due is not None and due <= logical_elapsed and not timer.expired():
                     timer.reschedule(asyncio.get_running_loop().time() - 1)

@@ -68,7 +68,7 @@ class NativeCliContinuationTests(unittest.IsolatedAsyncioTestCase):
     async def confirm_native(self, module, backend, record, native_id=_SID):
         if module is copilot:
             native_id = record.get("native_candidate_session_id")
-            # Match the documented CLI persistence layout, not the user home.
+            # Use CLI persistence layout, not real user home.
             (record.directory / "copilot-home" / "session-state" / native_id).mkdir(parents=True)
         backend.parse_event(self.started_event(module, native_id), AgentResult())
         await record.flush()
@@ -103,7 +103,7 @@ class NativeCliContinuationTests(unittest.IsolatedAsyncioTestCase):
                     if module is copilot:
                         self.assertTrue(Path(home).is_dir())
                         self.assertEqual(record.get("native_home"), "copilot-home")
-                # New Python-side Execution objects still recover the exact native ID.
+                # Fresh Execution objects still load the saved native ID.
                 async with self.scope(backend, model, job=backend.name) as record:
                     self.assertEqual(record.get("native_session_id"), native_id)
                     command, call, process = await self.launch(module, backend, model)

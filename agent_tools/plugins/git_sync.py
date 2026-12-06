@@ -122,7 +122,7 @@ class GitSyncTool(AgentTool):
         if args.get("upstream") is True:
             tail.append("-u")
         if args.get("force") is True:
-            # Never plain --force; --force-with-lease refuses on moved upstream.
+            # Use --force-with-lease instead of --force so moved upstream refuses push.
             tail.append("--force-with-lease")
         if remote is not None:
             tail.append(remote)

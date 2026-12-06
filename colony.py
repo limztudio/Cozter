@@ -214,9 +214,7 @@ def _parse_consolidate_output(
             break
         id_end = delimiter.start()
         if id_end == id_start or text[id_end] != "]":
-            # Every nested opener before this whitespace shares the same
-            # invalid ID tail. Skip the whole run once instead of retrying
-            # its suffix for each '[SESSION:' prefix. Empty IDs also fail.
+            # Skip bad [SESSION:...] block up to delimiter.
             position = delimiter.end()
             continue
         close = text.find("[/SESSION]", delimiter.end())
@@ -308,7 +306,6 @@ def _session_block_with_coverage(
         if item_lines:
             body = "\n".join(item_lines) + "\n" + note
         else:
-            # Keep a marked prefix of the truncation note.
             suffix = "… [preview]"
             if item_budget <= 0:
                 body = ""
@@ -564,9 +561,7 @@ def _apply_consolidation(
             cleaned = list(dict.fromkeys(item for item in new_long_term if item))[-session.LONG_TERM_CAP:]
         if cleaned == current_memory:
             continue
-        # Reload changed sessions inside the writer transaction so appended
-        # messages and renames survive. Unchanged lists need no transcript
-        # reread or write after their projected memory passed the stale guard.
+        # Reload changed sessions under lock so new messages and renames stay safe.
         session_data = session.load_session(workspace_path, session_id)
         if session_data is None:
             continue

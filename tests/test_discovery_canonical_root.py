@@ -146,6 +146,6 @@ class DiscoveryCanonicalRootTests(unittest.TestCase):
                 self.assertEqual(_scan(selected, approval="confirm"), expected)
                 self.assertTrue(all("outside.py" not in row[1] for row in expected))
                 full = _scan(selected, approval="full")
-                # Keep the walker's junction rows without changing names to target paths.
+                # Keep junction rows without rewriting names to targets.
                 for _path, display, relative in full:
                     self.assertEqual(display, relative)

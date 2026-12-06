@@ -70,7 +70,7 @@ def _iter_session_files(sessions_dir: str):
 
 
 def _stat_signature(metadata: os.stat_result) -> tuple[int, int, int, int, int]:
-    # Pick birth time when present so both views match.
+    # Use birth time when available so fstat and stat match.
     change_time = (
         getattr(metadata, "st_birthtime_ns", metadata.st_ctime_ns)
         if os.name == "nt" else metadata.st_ctime_ns
@@ -104,15 +104,14 @@ def _load_session_metadata(sessions_dir: str, needle: str | None = None) -> list
             "_filename": filename, "_signature": data["_signature"],
         }
         if needle is not None:
-            # Counting never needs an excerpt or a Unicode source-offset map.
+            # Count matches directly without offsets or excerpts.
             metadata["match_count"] = sum(
                 1 for _kind, text in _iter_search_texts(data)
                 if needle in text.casefold()
             )
         sessions.append(metadata)
         del data
-    # The input is filename-sorted. Stable sorting preserves filename ties,
-    # exactly as the original eager transcript loader did.
+    # Input is name-sorted; stable sort keeps original tie order.
     sessions.sort(key=lambda item: item["created"] or "0000", reverse=True)
     return sessions
 
@@ -133,7 +132,7 @@ def _reload_session(sessions_dir: str, metadata: dict) -> dict:
 def _load_session_file(path: str, session_id: str, *, capture_signature: bool = False) -> dict | None:
     try:
         with open(path, encoding="utf-8", buffering=65536) as file_handle:
-            # fstat pair skips extra path stats; reread checks it.
+            # Compare fstat before/after read to catch edits.
             before = os.fstat(file_handle.fileno()) if capture_signature else None
             raw = json.load(file_handle)
             after = os.fstat(file_handle.fileno()) if capture_signature else None
@@ -543,8 +542,7 @@ class MemoryTool(AgentTool):
                 f" {total} message(s), {shown_text})"
             )
             if total and not shown:
-                # Oversized legacy names can consume the entire budget. Do
-                # not return a continuation cursor that cannot make progress.
+                # Fail instead of returning a stuck cursor if the session name fills budget.
                 return truncate_with_marker(
                     "Error: session metadata leaves no room for a message;"
                     " shorten the session name before retrying.\n" + header,
@@ -568,7 +566,6 @@ class MemoryTool(AgentTool):
                     result, _OUTPUT_BUDGET,
                     "shorten the session name before retrying",
                 )
-            # Keep newest rows; recount after each drop.
             lines.pop(0)
 
 

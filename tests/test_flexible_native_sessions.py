@@ -19,8 +19,7 @@ _SERIAL_PLAN = "[PLAN]\n1. [low] Inspect the requested target.\n2. [high] Repair
 
 class FlexibleNativeSessionsMixin(native_turns.NativeSessionTurnsMixin):
     async def asyncSetUp(self):
-        # Reuse the direct-turn fixture's offline boundaries, not its tests.
-        # Real agent.run, native record selection, launch argv and events stay active.
+        # Reuse offline boundaries only; keep real run, state scopes, and launch args.
         await super().asyncSetUp()
         self.backends[flexible.BACKEND_NAME] = SimpleNamespace(name=flexible.BACKEND_NAME)
         self.models[flexible.BACKEND_NAME] = "unused-flexible-model"
@@ -186,7 +185,7 @@ class FlexibleNativeSessionsTests(FlexibleNativeSessionsMixin, unittest.Isolated
         self.parallel_started = 0
         self.parallel_barrier = asyncio.Event()
         await self._turn("flexible", "NEXT-PARALLEL-REQUEST", session_id=session_id)
-        # Readers may start in either order, so match each one by its lane.
+        # Parallel readers may start in either order; key by directory.
         lanes = {attempt["directory"]: attempt for attempt in (first, second, writer)}
         later_attempts = self.attempts[3:]
         self.assertEqual(len(later_attempts), 3)

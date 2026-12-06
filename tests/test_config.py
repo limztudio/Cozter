@@ -13,8 +13,7 @@ class ConfigCacheTests(unittest.TestCase):
     def test_stamped_reads_reuse_cache_and_changed_stamp_refreshes(self) -> None:
         with temporary_config({"value": "initial"}):
             initial = config._load_config_object()
-            # A stat hit may re-read raw bytes for the same-mtime digest
-            # check, but must never re-parse the JSON.
+            # Stat hits may re-read bytes for same-mtime digest, never re-parse JSON.
             with patch(
                 "json.loads", side_effect=AssertionError("re-parse"),
             ):

@@ -128,7 +128,7 @@ class DiscoveryPruningTests(unittest.TestCase):
         ), [f"{item[1]}:1: needle" for item in expected])
 
     def test_pruned_matching_links_still_check_bounded_target_containment(self) -> None:
-        # Model file links without depending on Windows symlink privileges.
+        # Fake links without needing Windows symlink permission.
         internal = self.workspace / "src" / "inside-link.js"
         external = self.workspace / "src" / "outside-link.js"
         internal.touch()
@@ -156,7 +156,7 @@ class DiscoveryPruningTests(unittest.TestCase):
         })
 
     def test_literal_posix_backslashes_keep_previous_normalized_selection(self) -> None:
-        # Model POSIX names on Windows without creating forbidden filenames.
+        # Test POSIX backslash names without creating bad Windows paths.
         entries = {
             "/workspace": ([r"src\deep", "root.js", "ignored"], [r"root\entry.js", "\\", r"\."]),
             r"/workspace/src\deep": (["more"], ["entry.js", r"extra\entry.js"]),

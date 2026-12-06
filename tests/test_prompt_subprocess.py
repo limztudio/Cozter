@@ -14,8 +14,7 @@ from Cozter import process_launch
 from Cozter import utils
 
 
-# Bypass the Windows venv redirector in native fixtures, so the handles under
-# test belong to the Python process executing the fixture itself.
+# Use base python so Windows venv redirector keeps no extra handles.
 _FIXTURE_PYTHON = getattr(sys, "_base_executable", None) or sys.executable
 
 
@@ -231,8 +230,7 @@ class PromptSubprocessTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(asyncio.CancelledError):
                     await asyncio.wait_for(launch, timeout=1)
                 self.assertTrue(files[0].closed)
-                # Flush callbacks: a consumed spawn failure must not become
-                # an "exception in shielded future" diagnostic on Python 3.14.
+                # Flush callbacks so Python 3.14 does not warn on orphaned future error.
                 await asyncio.sleep(0)
                 self.assertEqual(diagnostics, [])
             finally:

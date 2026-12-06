@@ -120,7 +120,7 @@ class AutomaticImageAttemptBudgetTests(unittest.IsolatedAsyncioTestCase):
             build_proof = image(workspace_path, "__cmake/build/Testing/proof.png", size=21 * 1024 * 1024)
             automatic = image(workspace_path, "output/automatic.png", order=20)
             text = "Requested explicit images:\n" + "\n".join(f"[[attach: {path}]]" for path in explicit)
-            # Bare result.text markers must count as explicit even before text events exist.
+            # Count markers in result.text before text events exist.
             result = AgentResult(text=text, events=[ChatEvent(kind="attachment", content=build_proof)])
             await agent._append_new_attachment_images(result, {}, workspace_path)
             self.assertEqual([event.content for event in result.events if event.kind == "attachment"],

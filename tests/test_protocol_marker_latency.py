@@ -103,8 +103,7 @@ class ProtocolMarkerLatencyTests(unittest.TestCase):
             self.assertEqual(agent.extract_detached_task_requests(text), expected)
 
     def test_incomplete_and_whitespace_heavy_markers_finish_in_killable_process(self):
-        # Keep a quadratic regression killable even if it holds the GIL. The
-        # generous timeout includes Python/import startup on a slow host.
+        # Run in killable child; allow slow startup headroom.
         script = """
 from Cozter import agent
 cases = [

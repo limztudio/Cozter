@@ -24,9 +24,7 @@ class FormatMarkerLatencyTests(unittest.TestCase):
                          prefix + " *bold* and _italic_")
 
     def test_large_collision_runs_finish_in_a_killable_process(self):
-        # The earlier loop extended and searched each prefix separately.
-        # At this size both renderers together took many seconds; a child
-        # timeout makes a regression bounded even on slower CI hosts.
+        # Bound old quadratic case in a killable child process.
         code = textwrap.dedent("""
             from Cozter.backends_bot.formatting import render_inline_code
             from Cozter.backends_bot.slack import _mrkdwn_prose

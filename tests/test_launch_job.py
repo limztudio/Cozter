@@ -146,8 +146,7 @@ class LaunchJobUnitTests(unittest.TestCase):
 @unittest.skipUnless(os.name == "nt", "Windows job-object lifetime semantics")
 class WindowsLaunchJobLifetimeTests(unittest.IsolatedAsyncioTestCase):
     async def _assert_fixture_tree_dies(self, *, existing_parent_job: bool = False) -> None:
-        # Every job below belongs to a new fixture launcher, and every
-        # termination targets that fixture, never the unittest runner itself.
+        # Kill only this test's fixture processes, never the test runner.
         child_script = (
             "import json, os, subprocess, sys, time\n"
             "from Cozter import launch_job\n"
@@ -224,7 +223,6 @@ class WindowsLaunchJobLifetimeTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(process.wait(), timeout=5)
             for handle in handles:
                 if api.WaitForSingleObject(handle, 0) == 258:
-                    # Cleanup remains restricted to known fixture handles.
                     api.TerminateProcess(handle, 1)
                     await asyncio.to_thread(api.WaitForSingleObject, handle, 5_000)
                 api.CloseHandle(handle)

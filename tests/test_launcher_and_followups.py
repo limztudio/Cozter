@@ -58,9 +58,7 @@ class FollowupCoverageTests(unittest.IsolatedAsyncioTestCase):
             result = AgentResult()
             text = "Reviewed."
             if len(calls) <= 8:
-                # Alternating tiers cannot be combined into one worker without
-                # changing providers or dependency order. Eight reports also
-                # exceed the global queue cap, independently of the per-report cap.
+                # Alternating tiers stay separate workers; 8 reports also pass global cap.
                 issues = range((len(calls) - 1) * 27, len(calls) * 27)
                 reported.update(issues)
                 text += "\n" + "\n".join(

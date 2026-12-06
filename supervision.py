@@ -142,8 +142,7 @@ async def _observe(ticket: Operation) -> None:
             current = await asyncio.to_thread(snapshot_process_tree, pid, ticket.identity)
             if ticket.identity is None and current.root is not None:
                 ticket.identity = current.root
-            # I/O can be polling or repeated error logs. Keep it as evidence,
-            # without letting transport activity indefinitely defer inspection.
+            # Keep I/O as evidence without letting noisy logs reset hang checks.
             ticket.snapshot = current
         except (OSError, ValueError, RuntimeError):
             ticket.snapshot = ProcessSnapshot(None, (), error="Process observation unavailable")
@@ -341,7 +340,7 @@ async def _settle(task: asyncio.Task) -> None:
         except asyncio.CancelledError:
             if task.done():
                 break
-            # The owner must finish cleanup before its replacement may mutate the workspace.
+            # Wait for cleanup before letting a replacement run.
             continue
     if not task.cancelled():
         task.exception()
@@ -378,7 +377,7 @@ async def wait_owned(task: asyncio.Task, ticket: Operation | None) -> str | None
             evidence = _evidence(ticket)
             logger.warning("hang_review operation=%s kind=%s elapsed=%.0f quiet=%.0f", ticket.token, ticket.kind, now-ticket.started, now-ticket.progress_at)
             doctor = asyncio.create_task(_diagnose(ticket, evidence, timeout), name=f"hang-diagnosis:{ticket.token}")
-            # Keep reading the original process while the doctor works; completion always wins.
+            # Keep reading while doctor checks; first finished wins.
             done, _ = await asyncio.wait({task, doctor}, return_when=asyncio.FIRST_COMPLETED)
             if task in done:
                 doctor.cancel()
@@ -441,13 +440,12 @@ async def wait_owned(task: asyncio.Task, ticket: Operation | None) -> str | None
                 continue
             task.cancel("expensive read; returning query advice to worker" if replanning else "confirmed hang; returning diagnostics to worker")
             await _settle(task)
-            # An operator stop must never become a successful recovery result.
+            # Operator stop must cancel instead of returning recovered.
             owner = asyncio.current_task()
             if owner is not None and owner.cancelling():
                 raise asyncio.CancelledError
             if not task.cancelled():
-                # A cooperative owner may finish normally while cancellation is settling.
-                # Let its original result (or error) take precedence over recovery.
+                # Prefer original result if worker finished normally before cancel.
                 return None
             if replanning:
                 logger.warning("read_replanned operation=%s kind=%s reviews=%d", ticket.token, ticket.kind, ticket.review_count)

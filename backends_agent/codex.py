@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 
 _COMMON_EFFORT_LEVELS = ("low", "medium", "high", "xhigh")
-# Discovery fallback: curated IDs + capabilities (codex-cli 0.171.0; verified 2026-12-07).
+# Fallback catalog (codex-cli 0.171.0, 2026-12-07).
 _FALLBACK_MODEL_SPECS = (
     ("gpt-6.2-sol", (*_COMMON_EFFORT_LEVELS, "max", "ultra"), 500_000),
     ("gpt-6.2-astra", (*_COMMON_EFFORT_LEVELS, "max", "ultra"), 272_000),
@@ -387,7 +387,7 @@ class CodexBackend(Backend):
             effort_template="model_reasoning_effort={effort}",
         )
         if native_id is not None:
-            # Workspace/sandbox are exec options and must precede this subcommand.
+            # Exec flags must come before resume.
             command += ["resume", native_id]
         if record is not None:
             await record.save(native_session_id=native_id, native_resume_supported=True,

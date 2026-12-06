@@ -20,7 +20,7 @@ from .base import (
 )
 
 
-# Verified 1.5.14 live account catalog (2026-12-07); live discovery decides actual availability.
+# Fallback catalog (1.5.14, 2026-12-07); live discovery overrides.
 _MODELS = (
     "gemini-4-neon-high", "gemini-4-neon-xhigh",
     "gemini-4-neon-medium", "gemini-4-neon-low",

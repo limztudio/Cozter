@@ -24,8 +24,7 @@ _MAX_EXPRESSION_CHARS = 1_000
 _MAX_EXPONENT = 10_000
 _MAX_FACTORIAL_ARG = 500
 _MAX_RESULT_DIGITS = 50_000
-# Keep the existing power magnitude policy for every integer intermediate.
-# Comparing integers avoids both float overflow and decimal conversion limits.
+# Cap big ints directly so float/decimal limits don't fail.
 _MAX_INTEGER_MAGNITUDE = 10 ** _MAX_RESULT_DIGITS
 _MAX_INTEGER_BITS = _MAX_INTEGER_MAGNITUDE.bit_length()
 
@@ -49,8 +48,7 @@ def _bounded_integer(value: Any) -> Any:
 
 def _guarded_multiply(left: Any, right: Any) -> Any:
     if isinstance(left, int) and isinstance(right, int) and left and right:
-        # A nonzero integer product needs at least this many bits. Refuse
-        # before allocating a product already known to exceed the policy.
+        # Fail fast on bit length before building a huge integer product.
         if left.bit_length() + right.bit_length() - 1 > _MAX_INTEGER_BITS:
             raise _CalculationError(
                 f"intermediate result would exceed {_MAX_RESULT_DIGITS:,} digits;"
@@ -66,8 +64,7 @@ def _guarded_pow(base: Any, exponent: Any) -> Any:
         and isinstance(exponent, (int, float))
         and not isinstance(exponent, bool)
     ):
-        # Integers are always finite. Converting large exact integers to float
-        # for isfinite() can overflow before the guarded arithmetic runs.
+        # Only check float finite state; huge ints can overflow float().
         if any(
             isinstance(value, float) and not math.isfinite(value)
             for value in (base, exponent)
@@ -294,7 +291,6 @@ class CalculatorTool(AgentTool):
 
     async def run(self, workspace_path: str, args: dict) -> str:
         del workspace_path
-        # Big math blocks the loop; run it off-loop.
         return await asyncio.to_thread(_calculate, args)
 
     def summarize(self, args: dict) -> str:

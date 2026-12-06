@@ -56,7 +56,7 @@ class _Hunk:
         self.new_count = new_count
         self.old: list[str] = []
         self.new: list[str] = []
-        # "No newline" owns the preceding EOF newline.
+        # "No newline" applies to the last EOF newline.
         self.last_marker: str | None = None
         self.new_ends_with_newline: bool | None = None
 
@@ -152,7 +152,6 @@ class ApplyPatchTool(AgentTool):
             try:
                 results.append(_apply_file_patch(workspace_path, file_patch))
             except OSError as exc:
-                # Apply per file and keep reporting remaining targets on error.
                 label = file_patch.new_path or file_patch.old_path or "?"
                 results.append(f"{label}: failed ({exc})")
         return "\n".join(results)
@@ -350,8 +349,7 @@ def _apply_file_patch(workspace_path: str, file_patch: _FilePatch) -> str:
 
     if file_patch.new_path is None and file_patch.old_path is not None:
         try:
-            # Delete the named entry; following a final symlink here would
-            # remove its target while leaving a dangling link behind.
+            # Check link path itself so deleting it will not delete its target.
             target = resolve_workspace_entry(workspace_path, file_patch.old_path)
         except ValueError as exc:
             return f"{file_patch.old_path}: skipped ({exc})"

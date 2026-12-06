@@ -81,7 +81,6 @@ def workspace_state_path(workspace_path: str, *parts: str) -> str:
         or ":" in part
         or os.path.isabs(part)
         or part in {".", ".."}
-        # One path component only: reject both separators.
         or "/" in part
         or "\\" in part
         for part in parts
@@ -221,7 +220,7 @@ def select_workspace(
     recent = user_state.get("recent", [])
     if not isinstance(recent, list):
         recent = []
-    # Normalize equivalent path spellings before deduplicating recent workspaces.
+    # Normalize path spelling before deduping recent list.
     user_state["recent"] = _merge_recent(path, recent)
 
     all_state[user_key] = user_state
@@ -818,7 +817,6 @@ def _positive_int_setting(
 ) -> int:
     raw = _load_settings(workspace_path).get(key, default)
     if isinstance(raw, str):
-        # Accept integer settings saved as strings.
         raw = coerce_int_arg(raw, default=default, minimum=1)
     if not isinstance(raw, int) or isinstance(raw, bool) or raw < 1:
         return default
@@ -863,7 +861,6 @@ def set_compact_interval(workspace_path: str, interval: int) -> None:
     _set_minimum_int_setting(workspace_path, "compact_interval", interval)
 
 
-# Char budget for the prepended context block.
 DEFAULT_HISTORY_BUDGET = 20_000
 MIN_HISTORY_BUDGET = 2_000
 

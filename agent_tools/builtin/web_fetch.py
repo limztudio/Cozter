@@ -172,7 +172,7 @@ def _format_fetch_result(
     title = html_to_text(first_title_contents(body)) if is_html else ""
     text = html_to_text(body) if is_html else body
     text = text.strip()
-    # Add the marker after HTML strip so hidden tags cannot drop it.
+    # Add cap marker after HTML strip so hidden tags cannot drop it.
     text = with_fetch_cap_marker(text, fetch_capped)
     if len(text) > max_chars:
         text = truncate_with_marker(

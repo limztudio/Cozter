@@ -54,7 +54,7 @@ from .base import (
 logger = logging.getLogger(__name__)
 
 
-# Discovery fallback: documented CLI models + capabilities (grok 1.0.70; docs verified 2026-12-07).
+# Fallback catalog (grok 1.0.70, 2026-12-07).
 _COMMON_EFFORT_LEVELS = ("low", "medium", "high")
 _FALLBACK_MODEL_SPECS = (
     ("grok-4.7", (*_COMMON_EFFORT_LEVELS, "xhigh"), 500_000),
@@ -273,7 +273,6 @@ class GrokBackend(CachedModelCatalog, Backend):
                     prompt_json = grok_prompt_json(prompt, image_paths)
             if prompt_json is not None:
                 return _write_prompt_file(prompt_json, suffix=".json")
-            # Put prompt in a file to avoid argv size limits.
             return _write_prompt_file(prompt)
 
         prompt_path = await asyncio.to_thread(prepare_prompt_file)

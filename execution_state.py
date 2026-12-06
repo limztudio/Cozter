@@ -122,8 +122,7 @@ def _copy_json_values(values: dict[str, Any]) -> dict[str, Any]:
 
 def _write_snapshot(path: str, snapshot: dict[str, Any]) -> None:
     """Serialize once off the event loop, then atomically install bounded bytes."""
-    # Match the existing indented/escaped on-disk format and Windows newline
-    # translation. Check the actual bytes before opening a temporary file.
+    # Size JSON with OS newlines before opening temp file.
     encoded = json.dumps(snapshot, indent=2, allow_nan=False)
     payload = encoded.replace("\n", os.linesep).encode("utf-8")
     if len(payload) > _MAX_STATE_BYTES:
@@ -173,7 +172,7 @@ class ExecutionRecord:
     def path(self) -> Path:
         from . import workspace
         self.execution.ensure_live()
-        # Revalidate containment on every read/write, including existing links.
+        # Re-check path containment on every read/write.
         return Path(workspace.workspace_state_path(
             self.execution.workspace_path, self.execution.namespace, self.execution.directory_id,
             self.key, "state.json",
@@ -205,7 +204,7 @@ class ExecutionRecord:
         return deepcopy(self._values.get(key, default))
 
     def set(self, **values: Any) -> None:
-        # Reject non-JSON values synchronously, before a caller starts a tool.
+        # Validate JSON before starting any tool.
         self._set_copied(_copy_json_values(values))
 
     def _reserve_operation(self) -> int:
@@ -215,9 +214,7 @@ class ExecutionRecord:
     def _set_copied(self, copied: dict[str, Any], operation: int | None = None) -> None:
         if operation is None:
             operation = self._reserve_operation()
-        # Snaps race: an old save never beats a new one.
-        # Failed validation never marks a key applied, retaining earlier valid
-        # updates if a later invalid update is rejected.
+        # Ignore stale saves; rejected saves never advance applied versions.
         accepted = {
             key: value for key, value in copied.items()
             if self._applied_operations.get(key, 0) < operation
@@ -266,9 +263,7 @@ class ExecutionRecord:
                 snapshot = {
                     "version": _VERSION,
                     "identity": self.key,
-                    # Values are already privately copied on entry and get()
-                    # returns copies. Updates replace top-level values, so a
-                    # shallow snapshot remains immutable during thread I/O.
+                    # Shallow copy is safe off-loop since values are copied on write.
                     "values": dict(self._values),
                 }
                 def write() -> None:
@@ -277,8 +272,7 @@ class ExecutionRecord:
                         self.directory
                         _write_snapshot(str(self.path), snapshot)
                     else:
-                        # Deletion and final replacement share a lock so a
-                        # queued writer cannot resurrect a deleted session.
+                        # Share lock with delete so queued writes cannot restore a deleted record.
                         with lifetime.lock:
                             if lifetime.discarded:
                                 return
@@ -347,8 +341,7 @@ class Execution:
         if native_id is None or record.get("native_tools_started") is not True:
             return False
         directory = os.path.normcase(str(record.path.parent))
-        # A fallback can replace the provider session in the same generation.
-        # Discard the previous UUID's requests instead of relabeling them.
+        # Fallback replaces session ID; drop requests for the old ID.
         for key in list(self._native_requests):
             if key[0] == directory and key[1] != native_id:
                 del self._native_requests[key]
@@ -414,9 +407,7 @@ class Execution:
         return json_digest(self.execution_id)
 
     async def record(self, identity: object, *, reload: bool = False) -> ExecutionRecord:
-        # The queue entry owns identity. Accepted guidance changes the request
-        # while retaining the same native conversation and tool evidence.
-        # Flexible plans separately fingerprint the latest full requirements.
+        # Queue entry owns job ID so guidance keeps same session and tool state.
         self.ensure_live()
         key = json_digest(identity)
         cached = self.records.get(key)
@@ -427,8 +418,7 @@ class Execution:
         result = ExecutionRecord(self, key)
 
         result._values = await asyncio.to_thread(result._read_values)
-        # The workspace run lock normally serializes this, but independent
-        # workers may request the same record concurrently.
+        # Independent workers can request the same record at once.
         return self.records.setdefault(key, result)
 
     async def flush(self) -> None:
@@ -457,8 +447,7 @@ class Execution:
         async with lifetime.heads_lock:
             conversation.ensure_live()
             pinned = job_record.get("native_record_id")
-            # Preserve unfinished pre-conversation jobs in place, including
-            # their owned Copilot home. Never copy unrelated job evidence.
+            # Keep pre-conversation jobs in their own dir; never copy other job state.
             if pinned is None and native_session_id(job_record.get("native_session_id")) is not None:
                 return job_record, None, None
             if pinned is not None and _generation(pinned) is None:
@@ -510,8 +499,7 @@ class Execution:
         async with lifetime.heads_lock:
             if lifetime.discarded:
                 return
-            # Different job Execution objects can have stale cached heads.
-            # Read the persisted head again before promoting this generation.
+            # Re-read saved head from disk before updating generation.
             def current_generation() -> object:
                 with lifetime.lock:
                     if lifetime.discarded:
@@ -600,8 +588,7 @@ def _discard_owned_directory(workspace_path: str, namespace: str, identity: str)
         raise ValueError("invalid backend continuation namespace")
     parent = workspace.workspace_state_path(workspace_path, namespace)
     target = workspace.workspace_state_path(workspace_path, namespace, json_digest(identity))
-    # Require the literal directory layout, not even an in-workspace link
-    # to another job. shutil.rmtree does not follow child symlink entries.
+    # Require literal dirs (no symlinks) before rmtree.
     if (os.path.normcase(os.path.abspath(parent)) != os.path.normcase(os.path.realpath(parent))
             or os.path.normcase(os.path.abspath(target)) != os.path.normcase(os.path.realpath(target))
             or os.path.dirname(os.path.abspath(target)) != os.path.abspath(parent)):
@@ -647,8 +634,7 @@ async def execution_scope(workspace_path: str, execution_id: str | None,
         try:
             await execution.flush()
             if execution_id is None:
-                # Callers without a durable queue identity cannot resume this
-                # directory later. Avoid retaining one private home per turn.
+                # Delete temp dirs for calls without a queue identity.
                 await discard_execution(execution.workspace_path, execution.execution_id)
         finally:
             _EXECUTION.reset(token)
@@ -682,9 +668,7 @@ async def backend_scope(
                 await leases.enter_async_context(_backend_lock(execution, identity))
             state = await execution.record(identity, reload=native)
             if native and execution.conversation is not None:
-                # Existing pins are immutable. Their generation's path was
-                # computed from the original worker unless a lane was saved.
-                # Preserve pre-conversation native jobs in their job home too.
+                # Keep pinned generation path and pre-conversation job dirs.
                 if state.get("native_record_id") is not None:
                     try:
                         lane = _worker_lane(state.get("native_worker", _WORKER.get()))

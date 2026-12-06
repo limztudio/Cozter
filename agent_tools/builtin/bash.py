@@ -76,7 +76,7 @@ class BashTool(AgentTool):
                 process, _BASH_MAX_OUTPUT_BYTES,
             )
             if truncated or incomplete:
-                # Reap the owned tree on excess output or an inherited pipe.
+                # Kill child tree on excess output or open pipes.
                 await _kill_command_tree(process)
             else:
                 await wait_for_process_exit(process)
@@ -117,8 +117,7 @@ class BashTool(AgentTool):
 def _find_shell() -> list[str] | None:
     """Return an argv prefix that runs a single shell command."""
     if os.name == "nt":
-        # A WindowsApps/System32 bash.exe launches WSL, which may be absent or
-        # prompt for setup. A real Bash installation remains usable.
+        # Skip Windows Store/System32 bash.exe stubs that launch WSL; use real bash.
         bash = shutil.which("bash")
         if bash and not _is_windows_bash_launcher(bash):
             return [bash, "-c"]

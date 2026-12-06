@@ -30,7 +30,6 @@ from .utils import (
 logger = logging.getLogger(__name__)
 
 LONG_TERM_CAP = 50
-# Cap each message's content in prompts.
 MESSAGE_CONTENT_MAX = 800
 
 SESSIONS_DIR = "sessions"
@@ -211,7 +210,6 @@ def format_message_line(message: dict, cap: int | None = MESSAGE_CONTENT_MAX) ->
     role = role.capitalize()
     content = _safe_text(message.get("content"))
     if cap is not None and cap <= 0:
-        # Non-positive cap: return the role label alone.
         return f"{role}:"
     if cap is not None and len(content) > cap:
         suffix = (
@@ -620,7 +618,6 @@ def set_summary(
     if not isinstance(messages, list):
         messages = []
         data["messages"] = messages
-    # keep_recent is a retain-count: negatives clamp to 0.
     if isinstance(keep_recent, bool) or not isinstance(keep_recent, int):
         keep_recent = 0
     keep_recent = max(0, keep_recent)

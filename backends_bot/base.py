@@ -139,8 +139,7 @@ async def _run_owned_poll_tasks(tasks: list[asyncio.Task[None]]) -> None:
     group = asyncio.gather(*tasks)
     interrupted: asyncio.CancelledError | None = None
     try:
-        # wait() prevents parent cancellation from repeatedly cancelling a
-        # provider's already-running process/RPC cleanup through gather().
+        # Use wait() so parent cancel does not repeatedly cancel provider cleanup.
         await asyncio.wait((group,))
         group.result()
     finally:
@@ -148,8 +147,7 @@ async def _run_owned_poll_tasks(tasks: list[asyncio.Task[None]]) -> None:
             if not task.done():
                 task.cancel()
         interrupted = await wait_all_settled(tasks)
-        # A child cancellation can finish gather before its siblings; all
-        # siblings have now settled and its exception must still be consumed.
+        # Consume group error once all sibling tasks settle.
         with suppress(asyncio.CancelledError, Exception):
             group.result()
         if interrupted is not None:
@@ -545,8 +543,7 @@ class _RecoverableTurnStatus:
         self.worker = create_background_task(
             self._run(), name=f"{self.platform.platform_id}:status-owner:{self.user_id}", log=logger,
         )
-        # wait() leaves creation owned by this turn after its short foreground
-        # allowance. A late acknowledgement can still supply the edit handle.
+        # wait() keeps create owned by this turn; late reply still saves handle.
         await asyncio.wait((self.initial,), timeout=_STATUS_OPERATION_TIMEOUT_SEC)
         outcome = "pending"
         if self.initial.done():
@@ -624,8 +621,7 @@ class _RecoverableTurnStatus:
                     await self._wait_until(self.next_post)
                     display, self.pending = self.pending, None
                     if not await self._post(display, "recovery" if self.handle is None else "rotation"):
-                        # Retry the latest real activity even if the provider
-                        # becomes quiet while status transport is unavailable.
+                        # Retry latest status if provider goes quiet while transport is down.
                         if self.pending is None:
                             self.pending = display
                     continue
@@ -697,7 +693,7 @@ class BotContext:
     args: str
     attachment: AttachmentInfo | None
     platform: BotPlatform
-    # Set when this command cleared a pending input flow.
+    # True if command cleared pending input.
     had_pending: bool = False
 
     async def reply_text(
@@ -712,7 +708,6 @@ Handler = Callable[[BotContext], Awaitable[None]]
 QueueEntry = tuple[str, str, str, bool]
 
 
-# Cap for the redacted per-turn progress label kept for stuck diagnostics.
 _TURN_PROGRESS_LABEL_LIMIT = 80
 
 
@@ -794,7 +789,7 @@ class BotPlatform(ABC):
     status_update_interval_sec: ClassVar[float] = 0.0
     status_update_limit: ClassVar[int | None] = None
     status_fallback_messages: ClassVar[bool] = True
-    # Opt in to owned late creation, recovery and per-message edit rotation.
+    # Opt in for late status create, recovery, and edit rotation.
     status_initial_timeout_sec: ClassVar[float | None] = None
     status_recovery_interval_sec: ClassVar[float | None] = None
     _update_handoff_pending: bool = False
@@ -826,24 +821,21 @@ class BotPlatform(ABC):
         self._message_queues: dict[str, asyncio.Queue] = {}
         self._inject_queues: dict[str, _InjectQueue] = {}
         self._awaiting_answer: set[str] = set()
-        # An unfinished job needing input blocks every later entry, including
-        # scheduled work. Its checkpoint is also retained in the queue file.
+        # Waiting-for-input jobs block later jobs and stay in queue file.
         self._paused_jobs: set[str] = set()
-        # Manual hold from /pause. Same drain/scheduler/retry/delivery hold
-        # as _paused_jobs, cleared by resume input or /stop.
+        # Hold from /pause; behaves like _paused_jobs until resume or /stop.
         self._manually_paused: set[str] = set()
         self._pending_input: dict[str, Handler] = {}
         self._scheduler_task: asyncio.Task | None = None
         self._daemon_services_started = False
         # Update pulled; waiting for active replies before restart.
         self._update_restart_pending = False
-        # Update waiting for idle handoff; active multi-attempt turns yield at checkpoints.
+        # Update waiting for idle; active turns stop at checkpoints.
         self._update_handoff_pending = False
         self._queue_file_lock: asyncio.Lock = asyncio.Lock()
         self._reply_delivery_file_lock: asyncio.Lock = asyncio.Lock()
         self._reply_delivery_locks: dict[str, asyncio.Lock] = {}
-        # Recovery poll classes run independently; outbound chunks for one
-        # owner still form one ordered delivery rather than interleaving.
+        # Share one lock per user so outbound reply chunks stay in order.
         self._recovery_delivery_locks: dict[str, asyncio.Lock] = {}
         self._reply_delivery_tasks: dict[str, set[asyncio.Task]] = {}
         self._pending_reply_delivery_users: set[str] = set()
@@ -856,10 +848,9 @@ class BotPlatform(ABC):
         self._detached_task_watcher: asyncio.Task | None = None
         self._detached_delivery_locks: dict[str, asyncio.Lock] = {}
         self._detached_delivery_tasks: dict[str, set[asyncio.Task]] = {}
-        # Pending explicit launches remain independently owned during foreground turns.
+        # Detached launches stay independent during normal turns.
         self._detached_launch_tasks: dict[str, set[asyncio.Task]] = {}
-        # Non-sensitive per-turn progress for stuck-wait attribution
-        # (backend/model, timestamps, tool/file kinds, redacted label, PIDs).
+        # Non-sensitive turn state for stuck-wait logs.
         self._turn_progress: dict[str, _TurnProgress] = {}
         self._cancel_acknowledged: set[str] = set()
         self._cancel_generations: dict[str, int] = {}
@@ -1052,8 +1043,7 @@ class BotPlatform(ABC):
             return None
         current = self._queue_drain_tasks.get(user_id)
         if current is not None and not current.done():
-            # A wake can arrive while the current consumer is exiting or
-            # handling cancellation. Its completion callback owns that wake.
+            # If consumer is exiting, its done callback starts the new drain.
             self._queue_drain_requests.add(user_id)
             return current
         self._queue_drain_requests.discard(user_id)
@@ -1511,7 +1501,6 @@ class BotPlatform(ABC):
         """
         if not ephemeral_only:
             return message_queue.get_nowait()
-        # Guard the shape: skip malformed entries.
         return BotPlatform._select_queue_entry(
             message_queue,
             lambda entry: (
@@ -1584,7 +1573,6 @@ class BotPlatform(ABC):
     async def cmd_doctor(self, context: BotContext) -> None:
         """Report readiness of every backend (CLI on PATH / server up)."""
         lines = ["Backend readiness:"]
-        # Only direct backends have anything to probe.
         for name in backends_agent.DIRECT_BACKENDS:
             backend = backends_agent.get_backend(name)
             healthy, detail = await asyncio.to_thread(backend.health_check)
@@ -1625,7 +1613,7 @@ class BotPlatform(ABC):
         queued, delayed, or detached work was removed. Both ``/cancel`` and
         ``/stop`` use the same cleanup; only their no-work reply differs.
         """
-        # Advance pre-await so suspended dispatches notice /stop.
+        # Bump before await so paused dispatches see /stop.
         self._cancel_generations[user_id] = (
             self._cancel_generations.get(user_id, 0) + 1
         )
@@ -1658,8 +1646,7 @@ class BotPlatform(ABC):
             await self._cancel_owned_deliveries(user_id, self._detached_launch_tasks)
 
             deferred_sessions: list[tuple[str, str]] = []
-            # Order the bump + clear against persists; delete workspace sessions
-            # only after releasing admission_lock to keep lock order acyclic.
+            # Release admission_lock before deleting sessions to keep lock order acyclic.
             admission_lock = self._ensure_dispatch_admission_lock(user_id)
             try:
                 async with admission_lock:
@@ -1676,8 +1663,7 @@ class BotPlatform(ABC):
                     persisted = await self._clear_persistent_queue(
                         user_id, defer_session_cleanup=deferred_sessions,
                     )
-                    # Admit the next prompt only after its predecessor's entire
-                    # cancellation is finished, including delayed outbound work.
+                    # Finish cancelling delayed replies and detached tasks before next turn.
                     delayed_replies = await self._clear_reply_deliveries(user_id)
                     detached_cancelled = await self._cancel_detached_tasks(user_id)
             finally:
@@ -2085,7 +2071,6 @@ class BotPlatform(ABC):
         if workspace_path is None:
             return
         current = workspace.get_flexible_backend_name(workspace_path, tier)
-        # Exclude flexible to avoid tier loops.
         await self._show_flexible_picker(
             context,
             workspace_path,
@@ -2771,8 +2756,7 @@ class BotPlatform(ABC):
         self._pending_input.pop(context.user_id, None)
         user_id = context.user_id
         self._manually_paused.add(user_id)
-        # Freeze a live turn as well: the flag alone only gates future
-        # queue drain, scheduler, retries and delivery.
+        # Stop active turn too, not just future queue, retry, and send work.
         self._freeze_active_turn_for_pause(user_id)
         await context.reply_text(
             "Paused. Send 'resume', a new task message or a file to resume."
@@ -3220,8 +3204,7 @@ class BotPlatform(ABC):
             for entry in entries:
                 if entry.get("id") == entry_id:
                     entry["job"] = job
-                    # The running request must win over later arrivals even
-                    # if it originally entered through the direct path.
+                    # Running request stays first ahead of newer arrivals.
                     data[user_id] = [entry, *[item for item in entries if item is not entry]]
                     self._write_queue_file(data)
                     return True
@@ -3256,8 +3239,7 @@ class BotPlatform(ABC):
                 await self._save_job_checkpoint(user_id, entry_id, job)
                 await self._retain_job_entry(user_id, entry_id)
             except Exception:
-                # The original inbound entry is already durable. A failed
-                # checkpoint write must never turn it into a completed request.
+                # Original entry stays durable even if saving checkpoint fails.
                 logger.exception("Could not save failure checkpoint for unfinished job")
             finally:
                 self._paused_jobs.add(user_id)
@@ -3506,7 +3488,6 @@ class BotPlatform(ABC):
                     entry.get("text", ""),
                     entry.get("chat_id", ""),
                     entry.get("id", ""),
-                    # Malformed flags must not make ephemeral turns.
                     entry.get("ephemeral") is True,
                 ))
             first_job = entries[0].get("job")
@@ -3810,7 +3791,6 @@ class BotPlatform(ABC):
         user_id = record["user_id"]
         if user_id in self._manually_paused:
             return False
-        # Re-check under the lock before sending.
         async with self._recovery_delivery_lock(user_id), self._reply_delivery_lock(user_id):
             record = await self._get_reply_delivery_record(record_id)
             if record is None:
@@ -4509,7 +4489,7 @@ class BotPlatform(ABC):
         for record in await self._list_detached_task_records():
             if record["user_id"] != user_id:
                 continue
-            # A staged terminal payload: /cancel drops the delayed message.
+            # /cancel drops staged terminal results not sent yet.
             if isinstance(record.get("delivery_text"), str):
                 await self._remove_detached_task_record(record["id"])
                 cancelled += 1
@@ -5211,8 +5191,7 @@ class BotPlatform(ABC):
         backend_name, model, summary_model, permission, summary_backend = (
             workspace.get_run_config(resolved_workspace)
         )
-        # Start attribution before the first yield so a stuck wait can
-        # name backend/model/elapsed even without a first progress event.
+        # Start progress tracking before first yield for stuck logs.
         self._begin_turn_progress(user_id, backend=backend_name, model=model)
 
         inject_queue = _InjectQueue(maxsize=self.max_queue_size)
@@ -5268,8 +5247,7 @@ class BotPlatform(ABC):
                 )
                 delay = next_edit - loop.time()
                 while delay > 0:
-                    # Windows timers can wake one clock tick early. Recheck
-                    # the deadline without spinning on sub-tick sleeps.
+                    # Windows timers can wake early; recheck without spin-looping.
                     await asyncio.sleep(max(
                         delay, 2 * time.get_clock_info("monotonic").resolution,
                     ))
@@ -5277,8 +5255,7 @@ class BotPlatform(ABC):
                 # Select after sleeping so superseded previews are discarded.
                 display = pending_status
                 pending_status = None
-                # Count attempts before I/O: ambiguous failures/timeouts must
-                # not cause us to exceed a platform's per-message edit cap.
+                # Count attempt before I/O so timeouts do not pass edit limit.
                 status_updates += 1
                 operation = (
                     self.edit_text(thinking_handle, display)
@@ -5288,8 +5265,7 @@ class BotPlatform(ABC):
                 await self._run_status_operation(
                     operation, action="updating the progress status",
                 )
-                # Start the next interval after the op settles so edits
-                # cannot bunch behind a delayed dispatch.
+                # Start next timer after op finishes so slow sends do not bunch up.
                 last_edit = loop.time()
 
         async def on_event(event: agent.ChatEvent) -> None:
@@ -5401,17 +5377,16 @@ class BotPlatform(ABC):
                 # Ledger failures must never hide the owed foreground answer.
                 logger.exception("Could not register detached task callback")
         finally:
-            # Idempotent window close before I/O can yield.
+            # Close before I/O yields.
             inject_queue.close()
-            # Attribution record ends with the agent phase; delivery/post-turn
-            # work no longer counts as a command-output wait.
+            # Agent work ended; delivery does not count as an agent hang.
             self._clear_turn_progress(user_id)
             if recovering_status is not None:
                 await recovering_status.close()
             if status_edit_task is not None and not status_edit_task.done():
                 status_edit_task.cancel()
             if thinking_handle is not None:
-                # Stale-status cleanup must not hold the answer hostage.
+                # Do not wait on old status delete before sending reply.
                 create_background_task(
                     self._run_status_operation(
                         self.delete_message(thinking_handle),
@@ -5448,8 +5423,7 @@ class BotPlatform(ABC):
         job = await self._load_job_checkpoint(user_id, queue_entry_id) if queue_entry_id else {}
         workspace_path = job.get("workspace_path")
         if not isinstance(workspace_path, str) or not workspace_path:
-            # A durable entry without a workspace has no trustworthy origin. Pause
-            # rather than assigning the user's current workspace after restart.
+            # Pause restarted jobs missing workspace instead of using current room.
             workspace_path = (await self._current_workspace_for_turn(user_id, chat_id)
                   if queue_entry_id is None else None)
         if workspace_path is None or not os.path.isdir(workspace_path):
@@ -5532,8 +5506,7 @@ class BotPlatform(ABC):
         loop = asyncio.get_running_loop()
         started = loop.time()
         settled, _ = await asyncio.wait({tail}, timeout=_ATTACHMENT_TAIL_WAIT_SEC)
-        # asyncio.wait does not propagate an older upload's exception or
-        # cancel it when this foreground wait is cancelled or times out.
+        # wait() does not raise or cancel an earlier upload.
         performance_logger.info(
             "stage=attachment_tail_wait outcome=%s elapsed_seconds=%.3f",
             "settled" if settled else "timeout", loop.time() - started,
@@ -5566,8 +5539,7 @@ class BotPlatform(ABC):
                 try:
                     await asyncio.shield(tail)
                 except asyncio.CancelledError:
-                    # Cancelling this owner must stop its batch. Cancellation
-                    # of an earlier owner's tail merely releases the chain.
+                    # Stop batch on own cancel, not when an earlier upload fails.
                     current = asyncio.current_task()
                     if current is not None and current.cancelling():
                         raise
@@ -5687,9 +5659,7 @@ class BotPlatform(ABC):
 
         for event in result.events:
             if event.kind == "attachment":
-                # Explicit generated images can require a large atomic copy.
-                # Keep that I/O off-loop and owned until it physically settles,
-                # so cancellation cannot acknowledge while a copy still writes.
+                # Copy images off-loop and wait for write finish even on cancel.
                 await run_owned_worker(collect_attachment, event.content)
                 continue
             if event.kind != "text":

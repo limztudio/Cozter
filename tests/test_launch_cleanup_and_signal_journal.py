@@ -111,8 +111,7 @@ class SignalMalformedJsonTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(workspace, "CONFIG_DIR", directory):
             with open(signal._SignalOutboundJournal._path(), "w", encoding="utf-8") as handle:
                 handle.write("[" * 2000 + "0" + "]" * 2000)
-            # Decoder depth limits differ between Python versions; inject the
-            # documented decoder failure at the real journal boundary.
+            # Decoder depth varies by Python version; force RecursionError.
             with (mock.patch.object(signal.json, "loads", side_effect=RecursionError("nested JSON")),
                   self.assertRaisesRegex(signal.SignalCliError, "journal is unreadable")):
                 await signal._SignalOutboundJournal().load()
@@ -126,7 +125,7 @@ class SignalMalformedJsonTests(unittest.IsolatedAsyncioTestCase):
         reader.feed_eof()
         response = asyncio.get_running_loop().create_future()
         bot._jsonrpc_pending["next"] = response
-        # EOF cleanup starts no reconnect.
+        # Skip reconnect on test EOF.
         with (mock.patch.object(bot, "_schedule_jsonrpc_reconnect"),
               self.assertLogs(signal.logger, "WARNING")):
             await bot._jsonrpc_reader_loop(reader, mock.Mock())

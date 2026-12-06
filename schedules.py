@@ -168,8 +168,7 @@ def _parse_year_day(value: str) -> str | None:
     if month is None or day is None:
         return None
     try:
-        # A leap reference year admits February 29 without admitting dates
-        # that can never occur, such as February 30 or April 31.
+        # Leap year 2000 allows Feb 29 while rejecting dates like Apr 31.
         datetime(2000, month, day)
     except ValueError:
         return None
