@@ -915,7 +915,7 @@ warning: ignored after the catalog
             )
             self.assertIsNone(backend.context_window_tokens("company-private"))
             self.assertEqual(
-                backend.context_window_tokens("gpt-5.6-sol"), 272_000,
+                backend.context_window_tokens("gpt-5.6-luna"), 272_000,
             )
 
         discover.assert_not_called()

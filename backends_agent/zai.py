@@ -76,7 +76,7 @@ _CODING_PLAN_FALLBACK_MODELS = tuple(
         *_CODING_PLAN_FALLBACK_MODEL_SPECS,
         *_FALLBACK_MODEL_SPECS,
     )
-    # https://docs.z.ai/guides/vlm/glm-5.3-flash (2026-11-11).
+    # https://docs.z.ai/guides/vlm/glm-5.3-flash (2026-12-07).
     if spec.name not in {"glm-5.3-flashx", "glm-5.3-flashx-legal"}
 )
 _ALL_FALLBACK_MODEL_SPECS = (

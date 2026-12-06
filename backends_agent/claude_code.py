@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 
 # Effort levels vary by model; see model-config docs.
 _FOUR_LEVEL_EFFORT_MODELS = frozenset({
+    "claude-mythos-preview",
     "claude-opus-4-6",
     "claude-sonnet-4-6",
 })
@@ -563,8 +564,6 @@ class ClaudeCodeBackend(Backend):
         "claude-opus-4-5",
         "claude-opus-4-5-20251101",
         "claude-sonnet-4-6",
-        "claude-sonnet-4-5",
-        "claude-sonnet-4-5-20250929",
         "claude-haiku-4-5",
         "claude-haiku-4-5-20251001",
         "claude-opus-4-6[1m]",

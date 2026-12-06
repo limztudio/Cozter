@@ -1715,9 +1715,9 @@ tiers still inherit their existing workspace effort.
 Defaults put all three tiers on `codex` (`gpt-6-luna` / `gpt-6-sol` /
 `gpt-6.1-sol`), with `gpt-6.1-sol` for chat and `gpt-6-luna` for summaries.
 These defaults follow the [current Codex model guidance](https://developers.openai.com/codex/models)
-and the installed CLI catalog (verified 2026-11-30 against codex-cli 0.171.0
-and grok 1.0.70; codex's `gpt-5.5` retired from the live catalog on 2026-10-14 and is no longer in the fallback; Claude picker adds Haiku 5.5,
-released 2026-10-07).
+and the installed CLI catalog (verified 2026-12-07 against codex-cli 0.171.0
+and grok 1.0.70; codex's hidden `gpt-5.6-sol` and `gpt-5.6-terra` and Claude's
+retired `claude-sonnet-4-5` are excluded from the curated pickers).
 Model access depends on the account and client; select an available model on
 older or company-managed installations. Existing saved model choices are retained. Pointing a
 tier at another agent picks that agent's cheap/mid/strong models
@@ -1872,16 +1872,16 @@ session toggle, not a Cozter command or a selectable `*-fast` model ID. Llama,
 Z.ai, and Meta Model API discover models live from their configured HTTP
 endpoints.
 
-Antigravity CLI uses the official `agy` executable, verified against `1.5.14`.
+Antigravity CLI uses the official `agy` executable, verified against `1.5.14` (2026-12-07).
 Run `agy` once to finish native Google sign-in, then choose `/agent` →
 `antigravity_cli`. The model picker reads the signed-in account's `agy models`
-catalog and refreshes it after 60 seconds. It includes Neon, Carbon, Argon,
-and Hydrogen variants when the account offers them; defaults use Neon
+catalog and refreshes it after 60 seconds. It includes Neon, Carbon,
+Hydrogen, orchestrator, and Claude 5.5 variants (plus Enterprise Argon/Flash when the account offers them); defaults use Neon
 (`gemini-4-neon-medium` for chat with a 512K context window, and
 `gemini-4-neon-high` for Flexible's `high` tier) and Hydrogen (`low`/`mid`
-tiers) as Argon and Gemini 3.8 Flash leave Antigravity on 2026-11-30. The fallback
-catalog retains the Neon, Carbon, Argon, Hydrogen, orchestrator, Flash, Claude,
-and GPT-OSS IDs observed in the 1.5.14 account catalog. Cozter sends one framed
+tiers), while `gemini-4-argon` retains 1M context metadata for Enterprise catalogs.
+The fallback catalog mirrors the 20 Neon, Carbon, Hydrogen, orchestrator, and Claude 5.5
+IDs returned by `agy models` after Argon, Gemini 3.8 Flash, and GPT-OSS left the standard catalog. Cozter sends one framed
 JSON prompt through file-backed stdin, captures the CLI-assigned conversation
 UUID, and resumes only that UUID with `--conversation`. The same session can
 be opened in native `agy --conversation <UUID>` from its workspace. Direct
@@ -2069,13 +2069,12 @@ Codex uses discovered effort and context-window metadata only while its
 known public models use Cozter's built-in metadata and a previously discovered
 private model has no inferred context window, so the `/compact` message-
 interval safeguard applies. An explicit `model_context_windows` entry remains
-authoritative. The Codex fallback was verified on 2026-11-30 against
+authoritative. The Codex fallback was verified on 2026-12-07 against
 codex-cli 0.171.0 and the [official model guide](https://learn.chatgpt.com/docs/models).
 It includes `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`,
-`gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, and the GPT-5.6 Sol/Terra/Luna
-family. The installed CLI advertises a 500K active window for `gpt-6.2-sol`,
-`gpt-6.1-sol`, and `gpt-6.1-terra`, and 272K for the other seven; its larger optional maximum does not determine
-Cozter's compaction threshold. Hidden and retired entries are excluded.
+`gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, and `gpt-5.6-luna`. The installed CLI advertises a 500K active window for `gpt-6.2-sol`,
+`gpt-6.1-sol`, and `gpt-6.1-terra`, and 272K for the other five; its larger optional maximum does not determine
+Cozter's compaction threshold. Hidden and retired entries (`gpt-5.6-sol` and `gpt-5.6-terra`) are excluded.
 Grok's published `grok-4.7`, `grok-4.7-build-fast`,
 `grok-4.6`, and `grok-4.5` IDs use a 500K-token
 window for that same trigger; custom or private Grok models stay unknown
@@ -2129,10 +2128,10 @@ retain their native behavior.
 | `llama` | 4 levels; highest reserved for `100` | `payload["reasoning_effort"] = "high"` |
 | `meta` | Muse Wonder 1.0 and Standard Spark 1.3: 6 levels (`minimal` through `max`); older and Contributor models: 5 levels (`minimal` through `xhigh`) | `payload["reasoning_effort"] = "max"` for Wonder/standard 1.3; `xhigh` for older and Contributor models |
 | `zai` | GLM-5.4 & GLM-5.3/Flash/FlashX/FlashX-Legal: `low` / `high` / `max`; GLM-5.2: `none` / `high` / `max`; other GLMs use documented thinking switches | `payload["reasoning_effort"] = "max"` for graded models |
-| `claude_code` | Model-aware: current Fable / Haiku 5.5 / Sonnet 5.5 / Sonnet 5 / Opus 4.7+ use 5 levels; Opus 4.6 and Sonnet 4.6 use 4; Opus 4.5, Haiku and older Sonnet pins use their defaults | `--effort max` for supported current models |
+| `claude_code` | Model-aware: current Fable / Haiku 5.5 / Sonnet 5.5 / Sonnet 5 / Opus 4.7+ use 5 levels; Mythos Preview, Opus 4.6 and Sonnet 4.6 use 4; Opus 4.5, Haiku and older Sonnet pins use their defaults | `--effort max` for supported current models |
 | `copilot` | 7 levels (`none` through `max`) for an explicit model; `auto` delegates to Copilot | `--reasoning-effort max` for an explicit model; omitted for `auto` |
 | `grok` | Model-aware: grok-4.7 / grok-4.7-build-fast / grok-4.6 use 4 levels; grok-4.5 and unknown models use 3 | `--effort xhigh` on 4.7/4.6; `--effort high` otherwise |
-| `antigravity_cli` | Model-aware native variant levels, discovered from the account's model catalog | Highest published level only at `100`; Neon and Hydrogen offer `xhigh`, while Carbon/Argon/Flash/Claude variants use `high` and `99` uses `medium` |
+| `antigravity_cli` | Model-aware native variant levels, discovered from the account's model catalog | Highest published level only at `100`; Neon and Hydrogen offer `xhigh`, while Carbon/Claude (and Enterprise Argon/Flash) variants use `high` and `99` uses `medium` |
 
 GLM-5.2 uses its three effective levels, as documented in [Z.ai's thinking guide](https://docs.z.ai/guides/capabilities/thinking).
 The provider treats `xhigh` as `max`, so Cozter maps 1–99 to `none` or `high`

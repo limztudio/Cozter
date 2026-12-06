@@ -237,11 +237,12 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.backend.effort_levels_for_model("gemini-4-neon-medium"), ("low", "medium", "high", "xhigh"))
             self.assertEqual(self.backend.describe_effort(99, "gemini-4-neon-xhigh"), "high")
             self.assertEqual(self.backend.describe_effort(100, "gemini-4-neon-xhigh"), "xhigh")
-            self.assertEqual(self.backend.effort_levels_for_model("gemini-4-argon-high"), ("low", "medium", "high"))
-            self.assertEqual(self.backend.describe_effort(99, "gemini-4-argon-high"), "medium")
-            self.assertEqual(self.backend.describe_effort(100, "gemini-4-argon-high"), "high")
-            self.assertEqual(self.backend.describe_effort(99, "gpt-oss-120b-medium"), "backend default (no lower effort level for this model)")
-            self.assertEqual(self.backend.describe_effort(100, "gpt-oss-120b-medium"), "medium")
+            self.assertEqual(self.backend.effort_levels_for_model("gemini-4-carbon-high"), ("low", "medium", "high"))
+            self.assertEqual(self.backend.describe_effort(99, "gemini-4-carbon-high"), "medium")
+            self.assertEqual(self.backend.describe_effort(100, "gemini-4-carbon-high"), "high")
+            self.assertEqual(self.backend.effort_levels_for_model("gemini-pro-orchestrator"), ())
+            self.assertEqual(self.backend.describe_effort(99, "gemini-pro-orchestrator"), "backend default (no adjustable effort for this model)")
+            self.assertEqual(self.backend.describe_effort(100, "gemini-pro-orchestrator"), "backend default (no adjustable effort for this model)")
 
     async def test_cancelled_launch_retains_exact_resume_identity_for_next_attempt(self):
         native_id = "6ca6c4ef-cc6e-4c0b-a11a-5f93bb7708f3"

@@ -39,6 +39,7 @@ class ClaudeModelCapabilityTests(unittest.TestCase):
         for model in (
             "claude-opus-4-5",
             "claude-opus-4-5-20251101",
+            "claude-sonnet-4-5",
             " CLAUDE-OPUS-4-5[1M] ",
         ):
             with self.subTest(model=model):
@@ -69,6 +70,7 @@ class ClaudeModelCapabilityTests(unittest.TestCase):
     def test_newer_models_keep_their_supported_effort_scales(self) -> None:
         backend = ClaudeCodeBackend()
         for model, expected in (
+            ("claude-mythos-preview", ("low", "medium", "high", "max")),
             ("claude-opus-4-6[1m]", ("low", "medium", "high", "max")),
             ("claude-sonnet-4-6", ("low", "medium", "high", "max")),
             ("claude-fable-5-1", ("low", "medium", "high", "xhigh", "max")),
