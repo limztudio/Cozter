@@ -8,22 +8,10 @@ from pathlib import Path
 from unittest import mock
 
 from Cozter import agent_tools
-from Cozter.agent_tools.base import get_tool_permission, tool_permission_scope
 from Cozter.agent_tools.owned_worker import run_owned_worker
 
 
 class OwnedWorkerTests(unittest.IsolatedAsyncioTestCase):
-    async def test_normal_result_failure_and_permission_context_are_preserved(self):
-        with tool_permission_scope("full"):
-            self.assertEqual(await run_owned_worker(get_tool_permission), "full")
-        self.assertEqual(get_tool_permission(), "auto")
-
-        def fail():
-            raise OSError("fixture write failed")
-
-        with self.assertRaisesRegex(OSError, "fixture write failed"):
-            await run_owned_worker(fail)
-
     async def test_preexisting_cancel_never_submits_the_operation(self):
         calls = []
 

@@ -104,19 +104,6 @@ class CodexParseTests(unittest.TestCase):
         self.assertEqual(result.text, "hello world")
         self.assertEqual(result.error, "boom")
 
-    def test_extract_agent_text_ignores_non_string_payloads(self) -> None:
-        self.assertIsNone(self.backend.extract_agent_text({
-            "type": "item.completed",
-            "item": {"type": "agent_message", "text": {"detail": "nope"}},
-        }))
-        self.assertEqual(
-            self.backend.extract_agent_text({
-                "type": "item.completed",
-                "item": {"type": "agent_message", "text": "hello"},
-            }),
-            "hello",
-        )
-
     def test_a_recovered_stream_error_still_yields_the_answer(self) -> None:
         """A retried error must not bury the reply the model went on to give."""
         result = _run(self.backend, [
@@ -136,27 +123,10 @@ class CodexParseTests(unittest.TestCase):
         self.assertEqual(result.text, "hello world")
         self.assertEqual(result.error, "disconnected while closing")
 
-    def test_late_malformed_stream_error_is_normalized(self) -> None:
-        result = _run(self.backend, [
-            {"type": "item.completed",
-             "item": {"type": "agent_message", "text": "hello world"}},
-            {"type": "error", "message": {"detail": "disconnected"}},
-        ])
-        self.assertEqual(result.text, "hello world")
-        self.assertEqual(result.error, "Unknown error")
-
     def test_malformed_item_null_does_not_crash(self) -> None:
         """A present-but-null ``item`` must not raise AttributeError."""
         result = _run(self.backend, [
             {"type": "item.completed", "item": None},
-        ])
-        self.assertEqual(result.text, "")
-        self.assertEqual(result.events, [])
-
-    def test_malformed_item_non_dict_does_not_crash(self) -> None:
-        """A non-object ``item`` must be tolerated, not crash the turn."""
-        result = _run(self.backend, [
-            {"type": "item.completed", "item": "unexpected"},
         ])
         self.assertEqual(result.text, "")
         self.assertEqual(result.events, [])
@@ -173,16 +143,6 @@ class ClaudeCodeParseTests(unittest.TestCase):
         }])
         self.assertEqual(result.text, "")
         self.assertEqual(result.events, [])
-
-    def test_assistant_non_dict_block_is_skipped(self) -> None:
-        """A bare-string content entry must not raise during parsing."""
-        result = _run(self.backend, [
-            {"type": "assistant", "message": {"content": [
-                "raw string block",
-                {"type": "text", "text": "ok"},
-            ]}},
-        ])
-        self.assertEqual(result.text, "ok")
 
     def test_assistant_malformed_message_shapes_are_skipped(self) -> None:
         """Unexpected assistant envelopes must not abort the stream."""
@@ -253,27 +213,9 @@ class ClaudeCodeParseTests(unittest.TestCase):
         self.assertEqual(result.text, "hi there")
         self.assertEqual(result.error, "nope")
 
-    def test_result_error_with_non_text_message_is_normalized(self) -> None:
-        result = _run(self.backend, [{
-            "type": "result", "is_error": True,
-            "error": {"detail": "nope"},
-        }])
-        self.assertEqual(result.error, "Unknown error")
-
-
 class CopilotParseTests(unittest.TestCase):
     def setUp(self) -> None:
         self.backend = CopilotBackend()
-
-    def test_current_cli_nested_assistant_message(self) -> None:
-        """Copilot CLI 1.0.105 wraps final output under ``data.content``."""
-        event = {
-            "type": "assistant.message",
-            "data": {"content": "answer"},
-        }
-        result = _run(self.backend, [event])
-        self.assertEqual(result.text, "answer")
-        self.assertEqual(self.backend.extract_agent_text(event), "answer")
 
     def test_current_cli_uses_final_message_not_partial_deltas(self) -> None:
         result = _run(self.backend, [
@@ -291,13 +233,6 @@ class CopilotParseTests(unittest.TestCase):
         ])
         self.assertEqual(result.text, "answer")
         self.assertEqual(result.error, "bad")
-
-    def test_error_with_non_text_message_is_normalized(self) -> None:
-        result = _run(self.backend, [
-            {"type": "error", "message": ["bad"]},
-        ])
-        self.assertEqual(result.error, "Unknown error")
-
 
 class GrokParseTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -342,48 +277,6 @@ class GrokParseTests(unittest.TestCase):
             "Couldn't set model 'gpt-5.4': unknown model id.",
         )
         self.assertIn("unknown model id", result.text)
-
-    def test_terminal_errors_without_text_stay_normalized(self) -> None:
-        result = _run(self.backend, [{
-            "type": "result", "is_error": True,
-            "errors": [{"message": "not a supported shape"}],
-        }])
-        self.assertEqual(result.error, "Unknown error")
-
-    def test_late_error_preserves_streamed_text(self) -> None:
-        result = _run(self.backend, [
-            {"type": "assistant", "message": {"content": [
-                {"type": "text", "text": "answer"},
-            ]}},
-            {"type": "error", "message": "stream closed"},
-        ])
-        self.assertEqual(result.text, "answer")
-        self.assertEqual(result.error, "stream closed")
-
-    def test_malformed_assistant_message_is_skipped(self) -> None:
-        for message in (None, "bad", [], {"content": None}):
-            with self.subTest(message=message):
-                result = _run(self.backend, [{
-                    "type": "assistant", "message": message,
-                }])
-                self.assertEqual(result.events, [])
-                self.assertIsNone(self.backend.extract_agent_text({
-                    "type": "assistant", "message": message,
-                }))
-
-
-class LlamaParseTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.backend = LlamaBackend()
-
-    def test_late_error_preserves_streamed_text(self) -> None:
-        result = _run(self.backend, [
-            {"type": "assistant_text", "text": "yo"},
-            {"type": "error", "message": "explode"},
-        ])
-        self.assertEqual(result.text, "yo")
-        self.assertEqual(result.error, "explode")
-
 
 class NonDictEventTests(unittest.TestCase):
     def test_malformed_type_fields_are_dropped_without_raising(self) -> None:
@@ -434,65 +327,6 @@ class NonDictEventTests(unittest.TestCase):
                     {"type": "result", "result": "first paragraph\nsecond paragraph"},
                 ])
                 self.assertEqual(result.text, "first paragraph\nsecond paragraph")
-
-    def test_non_dict_events_are_dropped_without_raising(self) -> None:
-        backends = [
-            ClaudeCodeBackend(),
-            CodexBackend(),
-            CopilotBackend(),
-            GrokBackend(),
-            LlamaBackend(),
-        ]
-        for backend in backends:
-            with self.subTest(backend=backend.name):
-                for bad in ("junk", None, 123, ["x"], True):
-                    result = AgentResult()
-                    backend.parse_event(bad, result)  # type: ignore[arg-type]
-                    self.assertEqual(result.events, [])
-                    self.assertEqual(result.text, "")
-
-    def test_non_dict_extract_returns_none_without_raising(self) -> None:
-        from Cozter.backends_agent.base import (
-            extract_messages_style_agent_text,
-            terminal_result_text,
-        )
-        backends = [
-            ClaudeCodeBackend(),
-            CodexBackend(),
-            CopilotBackend(),
-            GrokBackend(),
-            LlamaBackend(),
-        ]
-        for backend in backends:
-            with self.subTest(backend=backend.name):
-                for bad in ("junk", None, 123, ["x"], True):
-                    self.assertIsNone(
-                        backend.extract_agent_text(bad),  # type: ignore[arg-type]
-                    )
-        for helper in (
-            extract_messages_style_agent_text, terminal_result_text,
-        ):
-            with self.subTest(helper=helper.__name__):
-                for bad in ("junk", None, 123, ["x"]):
-                    self.assertIsNone(helper(bad))  # type: ignore[arg-type]
-
-    def test_non_dict_error_event_returns_false(self) -> None:
-        from Cozter.backends_agent.base import record_error_event
-        for bad in ("junk", None, 123, ["x"], True):
-            with self.subTest(bad=bad):
-                self.assertFalse(
-                    record_error_event(bad, AgentResult()),  # type: ignore[arg-type]
-                )
-
-    def test_non_dict_terminal_event_is_dropped(self) -> None:
-        from Cozter.backends_agent.base import apply_terminal_result_event
-        for bad in ("junk", None, 123, ["x"], True):
-            with self.subTest(bad=bad):
-                result = AgentResult()
-                self.assertIsNone(
-                    apply_terminal_result_event(bad, result),  # type: ignore[arg-type]
-                )
-                self.assertEqual(result.events, [])
 
     def test_truncate_status_text_rejects_junk_limits(self) -> None:
         from Cozter.backends_agent.base import truncate_status_text

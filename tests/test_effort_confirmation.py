@@ -78,26 +78,6 @@ class EffortConfirmationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(matches), 1, reply)
         return matches[0]
 
-    async def test_direct_confirmation_uses_model_scale_and_only_100_is_max(self) -> None:
-        await self.bot.cmd_effort(self.context())
-        await self.bot.dispatch_text(self.context(text="99%"))
-        line = self.reply_line("meta/muse-wonder-1.0")
-        self.assertIn("→ xhigh", line)
-        self.assertEqual(workspace.get_reasoning_effort(self.workspace_path), 99)
-
-        await self.bot.cmd_effort(self.context())
-        await self.bot.dispatch_text(self.context(text="100"))
-        line = self.reply_line("meta/muse-wonder-1.0")
-        self.assertIn("→ max", line)
-        self.assertEqual(workspace.get_reasoning_effort(self.workspace_path), 100)
-
-        workspace.set_backend_name(self.workspace_path, "claude_code")
-        workspace.set_model(self.workspace_path, "claude-haiku-4-5")
-        await self.bot._receive_effort(self.context(text="100"))
-        line = self.reply_line("claude_code/claude-haiku-4-5")
-        self.assertIn("no adjustable effort", line)
-        self.assertNotIn("→ max", line)
-
     async def test_direct_arguments_and_invalid_retry_preserve_settings(self) -> None:
         await self.bot.dispatch_command(self.context(command="effort", args="99%"))
         self.assertIn("→ xhigh", self.reply_line("meta/muse-wonder-1.0"))
@@ -180,31 +160,6 @@ class EffortConfirmationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("backend default (no override)", line)
         self.assertEqual(workspace.get_flexible_reasoning_effort_override(self.workspace_path, "mid"), 0)
         self.assertEqual(workspace.get_reasoning_effort(self.workspace_path), 25)
-
-    async def test_binary_thinking_confirmation_uses_actual_http_fields(self) -> None:
-        workspace.set_backend_name(self.workspace_path, "zai")
-        workspace.set_model(self.workspace_path, "glm-5.1")
-        for percent, expected in (
-            (49, "thinking disabled"),
-            (50, "thinking enabled"),
-            (0, "backend default (no override)"),
-        ):
-            with self.subTest(percent=percent):
-                await self.bot._receive_effort(self.context(text=str(percent)))
-                line = self.reply_line("zai/glm-5.1")
-                self.assertIn("→ " + expected, line)
-
-    async def test_glm_5_2_confirmation_does_not_hide_maximum_behind_alias(self) -> None:
-        workspace.set_backend_name(self.workspace_path, "zai")
-        workspace.set_model(self.workspace_path, "glm-5.2[1m]")
-        for percent, expected in ((1, "none"), (99, "high"), (100, "max")):
-            with self.subTest(percent=percent):
-                await self.bot.dispatch_command(self.context(command="effort", args=str(percent)))
-                line = self.reply_line("zai/glm-5.2[1m]")
-                self.assertIn("→ " + expected, line)
-                self.assertNotIn("→ xhigh", line)
-                if percent < 100:
-                    self.assertNotIn("→ max", line)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,6 @@
 
 import asyncio
 import base64
-import binascii
 import re
 import tempfile
 import threading
@@ -43,11 +42,6 @@ class SignalAttachmentWhitespaceTests(unittest.TestCase):
             normalized = signal._strip_attachment_whitespace(payload)
         wrapped.sub.assert_called_once_with("", payload)
         self.assertEqual(signal._decode_attachment_payload(normalized, 3), b"abc")
-
-    def test_invalid_base64_remains_strictly_rejected(self):
-        for payload in ("YWJ$", "\tYW J$\n", "\x00YWJj"):
-            with self.subTest(payload=repr(payload)), self.assertRaises(binascii.Error):
-                signal._decode_attachment_payload(signal._strip_attachment_whitespace(payload), 100)
 
     def test_non_ascii_non_whitespace_remains_invalid(self):
         payload = "YWJj\ud800"

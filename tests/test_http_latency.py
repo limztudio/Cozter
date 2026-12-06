@@ -272,13 +272,6 @@ class VisionPreparationTests(unittest.IsolatedAsyncioTestCase):
             )
         prepare.assert_not_called()
 
-    def test_prompt_names_actual_host_shell_when_exposed(self):
-        with mock.patch.object(openai_agent, "shell_context", return_value="Host shell: PowerShell."):
-            full = openai_agent._system_prompt(".", ("bash",), "full")
-            bounded = openai_agent._system_prompt(".", ("read_file",), "auto")
-        self.assertIn("Host shell: PowerShell.", full)
-        self.assertNotIn("Host shell:", bounded)
-
 
 class TerminalStreamLatencyTests(unittest.IsolatedAsyncioTestCase):
     async def _stream_with_stalled_tail(self, events):

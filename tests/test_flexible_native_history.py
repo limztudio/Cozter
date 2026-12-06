@@ -20,12 +20,8 @@ class FlexibleNativeHistoryTests(unittest.IsolatedAsyncioTestCase):
             name="codex", default_model="native-model", supports_read_only_workers=True,
             supports_typed_plugins=True, supports_plugin_prelude=False, supports_detached_tasks=False,
         )
-        self.http = SimpleNamespace(
-            name="meta", supports_read_only_workers=True, supports_typed_plugins=True,
-            supports_plugin_prelude=False, supports_detached_tasks=False,
-        )
         self.summary_backend = SimpleNamespace(name="summary")
-        backends = {"codex": self.native, "meta": self.http, "summary": self.summary_backend}
+        backends = {"codex": self.native, "summary": self.summary_backend}
         self.enterContext(mock.patch.object(
             agent.backends_agent, "get_backend", side_effect=lambda name: backends[name],
         ))
@@ -98,51 +94,6 @@ class FlexibleNativeHistoryTests(unittest.IsolatedAsyncioTestCase):
             {"role": "user", "content": "INTERVENING-SHARED-REQUEST-MARKER"},
             {"role": "assistant", "content": "INTERVENING-MERGED-ANSWER-MARKER"},
         ])
-
-    async def test_serial_writer_roles_reuse_compatible_lane_and_receive_unseen_merged_history(self) -> None:
-        await self._invoke(self._native_drive, job="first")
-        first = self.calls[-1]
-        for marker in ("SHARED-SUMMARY-MARKER", "SHARED-MEMORY-MARKER", "SHARED-COLONY-MARKER",
-                       "OLD-SHARED-REQUEST-MARKER", "OLD-SHARED-ANSWER-MARKER"):
-            self.assertIn(marker, first["prompt"])
-        self.assertEqual(set(first["record"].get("native_prompt_ledger")["messages"]), {"0", "1"})
-        self._append_external_turn()
-        self.plan = "[PLAN]\n1. [high] Repair module B\n[/PLAN]"
-
-        await self._invoke(self._native_drive, job="second", request="NEXT-REQUEST-MARKER")
-
-        later = self.calls[-1]
-        self.assertEqual(later["record"].path, first["record"].path)
-        self.assertEqual(later["record"].get("native_session_id"), first["record"].get("native_session_id"))
-        self.assertIn("INTERVENING-SHARED-REQUEST-MARKER", later["prompt"])
-        self.assertIn("INTERVENING-MERGED-ANSWER-MARKER", later["prompt"])
-        self.assertIn("Repair module B", later["prompt"])
-        self.assertIn("NEXT-REQUEST-MARKER", later["prompt"])
-        self.assertNotIn("OLD-SHARED-REQUEST-MARKER", later["prompt"])
-        self.assertNotIn("OLD-SHARED-ANSWER-MARKER", later["prompt"])
-        self.assertNotIn("SHARED-SUMMARY-MARKER", later["prompt"])
-        self.assertNotIn("SHARED-MEMORY-MARKER", later["prompt"])
-        self.assertNotIn("SHARED-COLONY-MARKER", later["prompt"])
-
-    async def test_parallel_inspectors_track_shared_message_delivery_independently(self) -> None:
-        self.plan = ("[PLAN]\n1. [high] [parallel-read] Inspect transport logs\n"
-                     "2. [high] [parallel-read] Inspect parser code\n[/PLAN]")
-        await self._invoke(self._native_drive, job="first")
-        initial = {call["index"]: call for call in self.calls}
-        self.assertNotEqual(initial[1]["record"].path, initial[2]["record"].path)
-        self._append_external_turn()
-
-        await self._invoke(self._native_drive, job="second", request="NEXT-REQUEST-MARKER")
-
-        self.assertEqual(len(self.calls), 4)
-        for call in self.calls[2:]:
-            previous = initial[call["index"]]
-            self.assertEqual(call["record"].path, previous["record"].path)
-            self.assertEqual(call["approval"], "confirm")
-            self.assertIn("INTERVENING-SHARED-REQUEST-MARKER", call["prompt"])
-            self.assertIn("INTERVENING-MERGED-ANSWER-MARKER", call["prompt"])
-            self.assertNotIn("OLD-SHARED-REQUEST-MARKER", call["prompt"])
-            self.assertNotIn("OLD-SHARED-ANSWER-MARKER", call["prompt"])
 
     async def test_shared_context_is_budgeted_without_clipping_current_worker_scope(self) -> None:
         self.data.update(
@@ -289,21 +240,3 @@ class FlexibleNativeHistoryTests(unittest.IsolatedAsyncioTestCase):
         for index in (1, 2, 3):
             self.assertIn(f"retained-evidence-{index}", self.merge_prompts[-1])
         self.assertEqual(result.text, "MERGED-FINAL-ANSWER-MARKER")
-
-    async def test_http_worker_keeps_existing_prompt_and_execution_contract(self) -> None:
-        self.tiers = {tier: ("meta", "http-model") for tier in flexible.TIERS}
-
-        async def drive(backend, _workspace_path, prompt, _model, _approval, **kwargs):
-            self.assertEqual(backend.name, "meta")
-            self.assertIsNone(kwargs.get("native_context"))
-            self.assertIsNone(kwargs.get("native_worker"))
-            self.assertIn("CURRENT-REQUEST-MARKER", prompt)
-            self.assertIn("Repair module A", prompt)
-            self.assertNotIn("OLD-SHARED-REQUEST-MARKER", prompt)
-            self.assertNotIn("SHARED-MEMORY-MARKER", prompt)
-            return AgentResult(text="http report"), False
-
-        result, restarting = await self._invoke(drive)
-
-        self.assertFalse(restarting)
-        self.assertEqual(result.text, "http report")

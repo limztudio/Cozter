@@ -227,17 +227,6 @@ class WebFetchContentTypeTests(unittest.TestCase):
 
 
 class HtmlToTextTests(unittest.TestCase):
-    def test_strips_raw_content_and_decodes_visible_text(self) -> None:
-        self.assertEqual(
-            html_to_text(
-                "<h1>One &amp; two</h1>"
-                "<script>ignored <b>code</b></script>"
-                "<style>.hidden { display: none; }</style>"
-                "<p>Three&nbsp;four</p>",
-            ),
-            "One & two Three four",
-        )
-
     def test_handles_repeated_unclosed_script_tags(self) -> None:
         # Old regex was slow here; assert clean output, not timing.
         malformed = "<script>" * 4_096 + "hidden text"

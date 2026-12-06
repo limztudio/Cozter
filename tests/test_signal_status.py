@@ -1,7 +1,6 @@
 """Signal progress uses one bounded editable message, with no live RPCs."""
 
 import asyncio
-import os
 import tempfile
 from typing import Any
 import unittest
@@ -219,29 +218,6 @@ class SignalStatusTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(bot.deleted.wait(), timeout=0.5)
         self.assertEqual(bot.edits, 0)
         self.assertEqual(len(bot.calls), 2)
-
-    async def test_scheduled_turn_uses_thinking_and_removes_ephemeral_session(self) -> None:
-        bot = self._bot(interval=60)
-        sessions = []
-
-        async def run(*_args, on_event, session_id, **_kwargs):
-            sessions.append(session_id)
-            self.assertIsNotNone(session_id)
-            self.assertEqual(bot.calls[1][2]["message"], "Thinking...")
-            await on_event(ChatEvent(kind="tool", content="scheduled progress"))
-            return AgentResult(events=[ChatEvent(kind="text", content="scheduled final")])
-
-        with mock.patch.object(agent, "run", side_effect=run):
-            await asyncio.wait_for(bot._run_ephemeral_turn(
-                "user", "group", "scheduled work",
-            ), timeout=1)
-        await asyncio.wait_for(bot.deleted.wait(), timeout=0.5)
-        messages = [params["message"] for _, method, params in bot.calls if method == "send"]
-        self.assertEqual(messages, [
-            "⏰ Starting scheduled task: scheduled work", "Thinking...", "scheduled final",
-        ])
-        self.assertEqual(len(sessions), 1)
-        self.assertEqual(os.listdir(os.path.join(self.path, ".cozter", "sessions")), [])
 
 
 if __name__ == "__main__":

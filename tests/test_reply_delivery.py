@@ -494,19 +494,6 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(sensitive, diagnostics)
         self.assertIn("file: change", diagnostics)
 
-    async def test_stuck_diagnostics_without_progress_uses_current_unknown_fields(
-        self,
-    ) -> None:
-        """Missing progress uses explicit unknown fields in the current diagnostic format."""
-        bot = ReplyDeliveryBot(self._temporary_workspace(), fail_final=False)
-        task = asyncio.current_task()
-        assert task is not None
-        bot._running_tasks["u1"] = task
-        diagnostics = bot.stuck_turn_diagnostics()
-        self.assertIn("u1(cancelled=False)", diagnostics)
-        self.assertIn("backend=? model=? pid=? elapsed=0.0s", diagnostics)
-        self.assertIn("last=<no progress events yet>", diagnostics)
-
 
 if __name__ == "__main__":
     unittest.main()

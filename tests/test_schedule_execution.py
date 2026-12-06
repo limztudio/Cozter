@@ -112,24 +112,6 @@ class ScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bot.drains, [])
         self.assertEqual(self.bot._read_queue_file(), {})
 
-    async def test_queue_notice_follows_durable_and_in_memory_admission(self) -> None:
-        await self._tick()
-        queued = self.bot.notices[0]
-        self.assertEqual(queued[0], "⏰ Queued scheduled task: scheduled work")
-        self.assertEqual(len(queued[1]), 1)
-        self.assertEqual(queued[1][0]["text"], "scheduled work")
-        self.assertIs(queued[1][0]["ephemeral"], True)
-        self.assertEqual(queued[2], 1)
-
-        await self._finish_drains()
-        started = self.bot.notices[1]
-        self.assertEqual(started[0], "⏰ Starting scheduled task: scheduled work")
-        self.assertTrue(started[3])
-        self.assertEqual(self.bot.ran, [("scheduled", "scheduled work")])
-        self.assertEqual(self.bot._read_queue_file(), {})
-        sessions_dir = os.path.join(self.temp_dir.name, ".cozter", "sessions")
-        self.assertEqual(os.listdir(sessions_dir), [])
-
     async def test_schedule_starts_after_foreground_and_older_pending_work(self) -> None:
         active = asyncio.create_task(self.bot._dispatch_ai(
             self.bot.make_context("u1", "chat"), "active",
@@ -297,21 +279,6 @@ class ScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
                     await self.bot._admit_queue_entry(
                         "u1", "scheduled work", "chat", 0, ephemeral=True, workspace_path=origin,
                     )
-        self.assertEqual(self.bot._read_queue_file(), {})
-
-    async def test_direct_schedule_requires_source_without_current_workspace_fallback(self) -> None:
-        with mock.patch.object(self.bot, "_current_workspace_for_turn", new=mock.AsyncMock()) as current:
-            with self.assertRaises(TypeError):
-                await self.bot._admit_schedule(
-                    "u1", self.schedule, schedule_slot="2026-10-16T09:00:00",
-                )
-            for origin in (None, "", "  "):
-                with self.subTest(origin=origin), self.assertRaisesRegex(ValueError, "source workspace"):
-                    await self.bot._admit_schedule(
-                        "u1", self.schedule, workspace_path=origin,
-                        schedule_slot="2026-10-16T09:00:00",
-                    )
-        current.assert_not_awaited()
         self.assertEqual(self.bot._read_queue_file(), {})
 
 

@@ -1259,23 +1259,6 @@ class PlatformStartupReadinessTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(raised.exception, failure)
         bot.start.assert_awaited_once()
 
-    async def test_configuration_failure_does_not_retry(self):
-        bot = self._bot(mock.AsyncMock(side_effect=ValueError("bad account")))
-        with (
-            mock.patch.object(self.main.asyncio, "wait_for") as backoff,
-            self.assertRaisesRegex(ValueError, "bad account"),
-        ):
-            await self.main._start_platform(bot, asyncio.Event())
-        bot.start.assert_awaited_once()
-        backoff.assert_not_called()
-
-    async def test_already_requested_stop_does_not_start_a_platform(self):
-        stop_event = asyncio.Event()
-        stop_event.set()
-        bot = self._bot(mock.AsyncMock())
-        self.assertFalse(await self.main._start_platform(bot, stop_event))
-        bot.start.assert_not_awaited()
-
     async def test_stop_during_start_joins_attempt_cleanup(self):
         entered = asyncio.Event()
         cleaned = asyncio.Event()

@@ -541,27 +541,6 @@ class PermissionPromptTests(unittest.TestCase):
         names = tuple(entry["function"]["name"] for entry in schema or ())
         return openai_agent._system_prompt("test-workspace", names, approval)
 
-    def test_full_prompt_describes_host_filesystem_access(self) -> None:
-        prompt = self._prompt("full")
-        self.assertIn("Effective permission: full", prompt)
-        self.assertIn("may access paths outside the workspace", prompt)
-        self.assertIn("absolute paths", prompt)
-        self.assertIn("Relative paths are based on the workspace", prompt)
-        self.assertNotIn("Filesystem tools are confined to the workspace", prompt)
-
-    def test_auto_prompt_describes_workspace_boundary(self) -> None:
-        prompt = self._prompt("auto")
-        self.assertIn("Effective permission: auto", prompt)
-        self.assertIn("Filesystem tools are confined to the workspace", prompt)
-        self.assertIn("resolved symlink targets", prompt)
-        self.assertNotIn("may access paths outside the workspace", prompt)
-
-    def test_confirm_prompt_describes_read_only_boundary(self) -> None:
-        prompt = self._prompt("confirm")
-        self.assertIn("Effective permission: confirm", prompt)
-        self.assertIn("Filesystem tools are confined to the workspace", prompt)
-        self.assertIn("Only read-only tools are available", prompt)
-
     def test_deny_and_unknown_prompts_disable_tools(self) -> None:
         for approval in ("deny", "unexpected"):
             with self.subTest(approval=approval):

@@ -2432,8 +2432,8 @@ recursive stack limits and a cache of every equivalent match state.
 
 ## Source inventory
 
-The tracked workspace is intentionally flat and small: this checkout has 291
-tracked files, including 199 test files. A complete source
+The tracked workspace is intentionally flat and small: this checkout has 290
+tracked files, including 198 test files. A complete source
 audit should use `git ls-files` so hidden tracked files, especially
 `.config/config.example.json`, are included even though `.config/*` is
 ignored for local secrets and runtime queues.
@@ -2468,7 +2468,7 @@ The runtime contains 81 Python source files, separate from the tests below.
   `.github/workflows/ci.yml`, `.config/config.example.json`,
   `run_cozter.ps1` (the Windows Task Supervisor launcher used by the update
   restart path), `.gitignore`, and this README
-- Tests (199 files: `tests/__init__.py`, `tests/conftest.py`, shared `tests/helpers.py`, plus 196 `test_*.py` modules:
+- Tests (198 files: `tests/__init__.py`, `tests/conftest.py`, shared `tests/helpers.py`, plus 195 `test_*.py` modules:
   `test_agent_attachments.py`, `test_agent_image_flood.py`, `test_agent_plugins.py`,
   `test_agent_post_turn.py`, `test_agent_process_cleanup.py`, `test_agent_prompt.py`,
   `test_agent_tools.py`, `test_antigravity_capabilities.py`, `test_antigravity_cli_backend.py`,
@@ -2527,7 +2527,7 @@ The runtime contains 81 Python source files, separate from the tests below.
   `test_signal_status.py`, `test_signal_status_recovery.py`, `test_signal_transport.py`,
   `test_skill_prompt_integration.py`, `test_skill_tools.py`, `test_slack_commands.py`,
   `test_slack_formatting.py`, `test_state_fallbacks.py`, `test_state_integrity.py`,
-  `test_status_and_shell_latency.py`, `test_status_latency.py`, `test_thinking_display.py`,
+  `test_status_and_shell_latency.py`, `test_status_latency.py`,
   `test_titling.py`, `test_tool_call_and_bash_launch.py`, `test_tool_hang_recovery.py`,
   `test_tool_permissions.py`, `test_tool_runtime.py`, `test_tool_safety_and_output_limits.py`,
   `test_tool_state_integrity.py`, `test_tree_junction_permissions.py`, `test_turn_budget.py`,
@@ -2862,7 +2862,7 @@ and tool surface; `tests/` are excluded and the chat-platform adapters are
 temporarily error-suppressed for their untyped SDK interactions, as defined
 in `mypy.ini`.
 
-The workspace verification baseline calls for at least 2,145 discovered tests.
+The workspace verification baseline calls for at least 1,888 discovered tests.
 The checked-in CI commands run discovery and fail on test failures, but do
 not separately enforce a numeric test-count threshold. Check the reported
 `Ran ... tests` count when using that baseline, and investigate a lower
@@ -2874,7 +2874,7 @@ checkout with its parent on `PYTHONPATH`:
 PYTHONPATH=.. python -c "import unittest; loader = unittest.TestLoader(); suite = loader.discover('tests'); print('Collected:', suite.countTestCases()); print('Discovery errors:', len(loader.errors)); [print(error) for error in loader.errors]"
 ```
 
-Discovery currently collects 2,145 cases. A successful collection is not a
+Discovery currently collects 1,888 cases. A successful collection is not a
 test run: run the full suite below and check its result and skips as well.
 On Windows PowerShell, set `$env:PYTHONPATH` to the checkout's parent before
 running the same Python command.

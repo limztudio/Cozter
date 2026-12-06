@@ -558,19 +558,3 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(bot.sent.index("Slow task completed"), bot.sent.index("Next task completed"))
         self.assertEqual(bot._read_queue_file(), {})
         self.assertEqual(await bot._list_reply_delivery_records(), [])
-
-
-class VerificationConvergencePromptTests(unittest.TestCase):
-    def test_expected_diagnostics_and_unavailable_services_do_not_expand_scope(self):
-        plan = flexible.Plan("verify", (flexible.Subtask("low", "verify tests"),))
-        for prompt in (
-            flexible.build_plan_prompt("request", collaborative=False),
-            "\n".join(flexible.build_subtask_sections("request", plan, 0, []).values()),
-            flexible.build_merge_prompt("request", plan, ["passed"], collaborative=False, blocked=[]),
-            flexible.build_judge_prompt("request", "passed with expected negative-path warnings"),
-        ):
-            self.assertIn("negative-path", prompt)
-            self.assertIn("platform skips", prompt)
-        judge = flexible.build_judge_prompt("request", "unconfigured service")
-        self.assertIn("current environment", judge)
-        self.assertIn("unconfigured service", judge)

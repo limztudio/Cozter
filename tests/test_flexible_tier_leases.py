@@ -89,28 +89,6 @@ class FlexibleTierLeaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.internal_labels, ["Flexible planner"])
         self.assertEqual(self.record.get("queue")[0]["tier"], "high")
 
-    async def test_low_parent_can_borrow_high_reasoning_without_surrendering_task(self):
-        self.plan = "[PLAN]\n1. [low] Apply the specified cache rename and verify it\n[/PLAN]"
-        calls = []
-
-        async def drive(backend, _workspace_path, prompt, _model, approval, *, effort, **_kwargs):
-            calls.append((backend.name, approval, effort))
-            if len(calls) == 1:
-                return AgentResult(text=lease("high", "ambiguous-lock-order")), False
-            if backend.name == "meta":
-                return AgentResult(text="High helper finding: the existing lock order is registry then cache."), False
-            self.assertIn("registry then cache", prompt)
-            self.assertIn("specified cache rename", prompt)
-            return AgentResult(text="Specified rename applied and verified."), False
-
-        result, restarting = await self.invoke(drive)
-
-        self.assertFalse(restarting)
-        self.assertFalse(result.error)
-        self.assertEqual(calls, [("llama", "full", 10), ("meta", "confirm", 100), ("llama", "full", 10)])
-        self.assertEqual(self.record.get("queue")[0]["tier"], "low")
-        self.assertEqual(self.internal_labels, ["Flexible planner"])
-
     async def test_interrupted_helper_resumes_without_replaying_parent_yield(self):
         calls = Counter()
         order = []

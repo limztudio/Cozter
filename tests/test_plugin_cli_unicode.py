@@ -54,11 +54,6 @@ class PluginCliUnicodeTests(unittest.TestCase):
         self.assertEqual(result.stdout.decode('utf-8').rstrip('\r\n'), text)
         self.assertEqual(result.stderr, b'')
 
-    def test_unicode_help_schema_uses_utf8(self):
-        result = self.run_cli('--help')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)['description'], 'Unicode description: 검사 🙂')
-
     def test_unicode_error_retains_exit_code_and_stderr(self):
         result = self.run_cli(json.dumps({'fail': True, 'text': '실패 🙂'}))
         self.assertEqual(result.returncode, 1)

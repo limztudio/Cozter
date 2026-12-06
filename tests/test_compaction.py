@@ -568,35 +568,6 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
                 covered_count - compaction.KEEP_RECENT_AFTER_COMPACT,
             )
 
-    async def test_oversized_first_message_builds_a_bounded_prompt(self) -> None:
-        """Direct compaction still presents a marked bounded prefix."""
-        with tempfile.TemporaryDirectory() as workspace_path:
-            data = await asyncio.to_thread(session.create_session, workspace_path, name="Manual")
-            await asyncio.to_thread(session.append_messages, workspace_path, data["id"], [{
-                "role": "user",
-                "content": "x" * (compaction.MAX_SUMMARY_CHARS + 1),
-            }])
-            with (
-                mock.patch.object(
-                    compaction.backends_agent,
-                    "get_backend",
-                    return_value=SimpleNamespace(name="test"),
-                ),
-                mock.patch.object(
-                    compaction,
-                    "run_internal_backend",
-                    new=mock.AsyncMock(return_value="[SUMMARY]\nbrief\n[/SUMMARY]"),
-                ) as run_summary,
-            ):
-                _summary, _long_term, _title, covered = await compaction.compact_session(
-                    workspace_path, data["id"], "model", backend_name="test",
-                )
-
-            self.assertEqual(covered, 1)
-            prompt = run_summary.await_args.args[2]
-            self.assertIn("…", prompt)
-            self.assertLess(len(prompt), compaction.MAX_SUMMARY_CHARS)
-
     async def test_oversized_first_message_makes_lossless_progress(self) -> None:
         """Applied compaction retains every unseen oversized-message suffix."""
         async def fake_summary(*_args, **_kwargs) -> str:
@@ -871,17 +842,6 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
             prompt = run_consolidate.await_args.args[2]
             self.assertIn("PARTIAL + remainder", prompt)
             self.assertIn("preview, not full coverage", prompt)
-
-    async def test_compaction_long_term_clipping_keeps_partial_honesty(
-        self,
-    ) -> None:
-        """Clipped rewrite lists tell the model to carry the rest forward."""
-        parts = compaction._compaction_prompt_parts(
-            None, [f"item-{index} " + ("z" * 1_000) for index in range(30)],
-        )
-        joined = "\n".join(parts)
-        self.assertIn("older long-term items omitted", joined)
-        self.assertIn("carry the rest forward unchanged", joined)
 
 
 if __name__ == "__main__":

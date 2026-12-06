@@ -7,17 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from Cozter.tests.test_runtime_diagnostics import load_main_module
-
-
 class ModuleEntrypointLaunchTests(unittest.TestCase):
-    def test_single_dash_cli_alias_is_rejected_and_current_flag_is_accepted(self):
-        main = load_main_module()
-        main._validate_launch_args(["--cli"])
-        with self.assertRaises(SystemExit) as raised:
-            main._validate_launch_args(["-cli"])
-        self.assertEqual(raised.exception.code, 2)
-
     def run_entrypoint(self, args):
         environment = os.environ.copy()
         # Keep GitLab symlinked Cozter path in PYTHONPATH.

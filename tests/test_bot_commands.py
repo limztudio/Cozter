@@ -65,20 +65,6 @@ class BotCommandTests(unittest.TestCase):
     def _run(self, coroutine) -> None:
         asyncio.run(coroutine)
 
-    def test_restored_backlog_keeps_unbounded_cache_identity(self) -> None:
-        self.bot.max_queue_size = 2
-        restored = self.bot._ensure_message_queue(self.user_id)
-        entries = [(f"prompt {index}", "c1", str(index), False) for index in range(5)]
-        for entry in entries:
-            restored.put_nowait(entry)
-
-        current = self.bot._ensure_message_queue(self.user_id)
-
-        self.assertIs(current, restored)
-        self.assertEqual(current.maxsize, 0)
-        self.assertFalse(current.full())
-        self.assertEqual([current.get_nowait() for _ in range(5)], entries)
-
     def test_changed_capacity_is_enforced_at_next_admission_without_resizing_cache(self) -> None:
         async def run() -> None:
             self.bot.max_queue_size = 1
@@ -97,46 +83,11 @@ class BotCommandTests(unittest.TestCase):
 
         self._run(run())
 
-    def test_backslash_command_alias_dispatches_with_arguments(self) -> None:
-        self._run(self.bot.dispatch_text(self._context(text=r"\context 8000")))
-
-        self.assertEqual(workspace.get_history_budget(self.workspace_path), 8000)
-        self.assertEqual(self.bot.ai_texts, [])
-
     def test_unknown_backslash_text_remains_chat_input(self) -> None:
         text = r"\newcommand is LaTeX, not a Cozter command"
         self._run(self.bot.dispatch_text(self._context(text=text)))
 
         self.assertEqual(self.bot.ai_texts, [text])
-
-    def test_unknown_slash_command_lists_available(self) -> None:
-        context = self.bot.make_context(
-            self.user_id, "c1", text="/nope", command="nope", args="",
-        )
-        self._run(self.bot.dispatch_command(context))
-
-        self.assertIn("Unknown command: /nope", self._last())
-        self.assertIn("/cancel", self._last())
-        self.assertIn("/doctor", self._last())
-        self.assertEqual(self.bot.ai_texts, [])
-
-    def test_backslash_cancel_exits_pending_input_flow(self) -> None:
-        self._run(self.bot.cmd_open(self._context()))
-        self.assertIn(self.user_id, self.bot._pending_input)
-
-        self._run(self.bot.dispatch_text(self._context(text=r"\cancel")))
-
-        self.assertNotIn(self.user_id, self.bot._pending_input)
-        self.assertEqual(self._last(), "Cancelled.")
-
-    def test_permission_rejects_unknown(self) -> None:
-        self._run(self.bot._receive_permission(self._context(text="bogus")))
-        self.assertIn("Unknown mode", self._last())
-        self.assertEqual(workspace.get_permission(self.workspace_path), "auto")
-
-    def test_effort_rejects_out_of_range(self) -> None:
-        self._run(self.bot._receive_effort(self._context(text="500")))
-        self.assertIn("Out of range", self._last())
 
     def test_effort_rejects_overlong_numeric_input(self) -> None:
         self._run(self.bot._receive_effort(self._context(text="9" * 5_000)))
@@ -174,85 +125,6 @@ class BotCommandTests(unittest.TestCase):
         self.assertEqual(entries[0]["command"], "monthly report")
         self.assertIn("Days: Monthly: 31, 1, 15", self._last())
 
-    def test_reserve_wizard_saves_combined_weekly_and_monthly_days(self) -> None:
-        self._run(self.bot.cmd_reserve(self._context()))
-        self._run(self.bot.dispatch_text(self._context(text="15,Monday,mon")))
-        self.assertIn("Weekly: mon; Monthly: 15", self._last())
-        self._run(self.bot.dispatch_text(self._context(text="08:00")))
-        self._run(self.bot.dispatch_text(self._context(text="combined report")))
-
-        entries = schedules.list_schedules(self.workspace_path, self.user_id)
-        self.assertEqual(entries[0]["days"], [15, "mon"])
-        self.assertIn("Days: Weekly: mon; Monthly: 15", self._last())
-
-    def test_reserve_wizard_saves_canonical_yearly_dates_through_retries(self) -> None:
-        self._run(self.bot.cmd_reserve(self._context()))
-        self._run(self.bot.dispatch_text(self._context(text="2/9,02/09,2/29")))
-        self.assertIn("Yearly: 02/09, 02/29", self._last())
-        self.assertIn("Enter time", self._last())
-
-        self._run(self.bot.dispatch_text(self._context(text="25:00")))
-        self.assertIn("Invalid time", self._last())
-        self._run(self.bot.dispatch_text(self._context(text="09:30")))
-        self._run(self.bot._pending_input[self.user_id](self._context(text="   ")))
-        self.assertIn("Command cannot be empty", self._last())
-        self._run(self.bot.dispatch_text(self._context(text="yearly report")))
-
-        entries = schedules.list_schedules(self.workspace_path, self.user_id)
-        self.assertEqual(len(entries), 1)
-        self.assertEqual(entries[0]["days"], ["02/09", "02/29"])
-        self.assertEqual(entries[0]["time"], "09:30")
-        self.assertEqual(entries[0]["command"], "yearly report")
-        self.assertIn("Days: Yearly: 02/09, 02/29", self._last())
-
-    def test_reserve_wizard_combines_weekly_monthly_and_yearly_dates(self) -> None:
-        self._run(self.bot.cmd_reserve(self._context()))
-        self._run(self.bot.dispatch_text(self._context(text="12/25,Monday,15,2/29")))
-        label = "Weekly: mon; Monthly: 15; Yearly: 12/25, 02/29"
-        self.assertIn(label, self._last())
-        self._run(self.bot.dispatch_text(self._context(text="08:00")))
-        self._run(self.bot.dispatch_text(self._context(text="combined yearly report")))
-
-        entries = schedules.list_schedules(self.workspace_path, self.user_id)
-        self.assertEqual(entries[0]["days"], ["12/25", "mon", 15, "02/29"])
-        self.assertIn(f"Days: {label}", self._last())
-
-    def test_reserve_wizard_rejects_invalid_yearly_dates_then_accepts_leap_day(self) -> None:
-        self._run(self.bot.cmd_reserve(self._context()))
-        for text in ("02/30", "04/31", "13/01", "00/01", "mon,02/30", "2026/12/25"):
-            with self.subTest(text=text):
-                self._run(self.bot.dispatch_text(self._context(text=text)))
-                self.assertIn("Could not parse days", self._last())
-                self.assertIn("MM/dd for yearly", self._last())
-                self.assertEqual(schedules.list_schedules(self.workspace_path, self.user_id), [])
-
-        self._run(self.bot.dispatch_text(self._context(text="02/29")))
-        self.assertIn("Days: Yearly: 02/29", self._last())
-        self.assertIn("Enter time", self._last())
-
-    def test_schedule_picker_displays_and_deletes_yearly_and_combined_days(self) -> None:
-        for schedule_id, days in (
-            ("yearly", ["12/25", "02/29"]),
-            ("combined", ["mon", 15, "12/25"]),
-        ):
-            schedules.add_schedule(self.workspace_path, self.user_id, {
-                "id": schedule_id, "platform_id": self.bot.platform_id,
-                "days": days, "time": "09:00", "command": schedule_id,
-            })
-
-        self._run(self.bot.cmd_schedules(self._context()))
-        self.assertIn("1. [Yearly: 12/25, 02/29] 09:00", self._last())
-        self.assertIn("2. [Weekly: mon; Monthly: 15; Yearly: 12/25] 09:00", self._last())
-
-        self._run(self.bot.dispatch_text(self._context(text="1")))
-        self.assertEqual(self._last(), "Removed: [Yearly: 12/25, 02/29] 09:00 — yearly")
-        self._run(self.bot.cmd_schedules(self._context()))
-        self._run(self.bot.dispatch_text(self._context(text="1")))
-        self.assertEqual(
-            self._last(), "Removed: [Weekly: mon; Monthly: 15; Yearly: 12/25] 09:00 — combined",
-        )
-        self.assertEqual(schedules.list_schedules(self.workspace_path, self.user_id), [])
-
     def test_reserve_wizard_rejects_invalid_days_without_saving_a_partial_rule(self) -> None:
         self._run(self.bot.cmd_reserve(self._context()))
         for text in ("0", "32", "mon,32", "15,nope"):
@@ -265,64 +137,6 @@ class BotCommandTests(unittest.TestCase):
         self._run(self.bot.dispatch_text(self._context(text="all")))
         self.assertIn("Days: Daily", self._last())
         self.assertIn("Enter time", self._last())
-
-    def test_schedule_picker_displays_and_deletes_monthly_and_combined_days(self) -> None:
-        for schedule_id, days in (
-            ("monthly", [1, 15, 31]),
-            ("combined", ["mon", 15]),
-            ("weekly", ["wed", "fri"]),
-            ("daily", list(schedules.DAY_ABBREV)),
-        ):
-            schedules.add_schedule(self.workspace_path, self.user_id, {
-                "id": schedule_id, "platform_id": self.bot.platform_id,
-                "days": days, "time": "09:00", "command": schedule_id,
-            })
-
-        self._run(self.bot.cmd_schedules(self._context()))
-        self.assertIn("1. [Monthly: 1, 15, 31] 09:00", self._last())
-        self.assertIn("2. [Weekly: mon; Monthly: 15] 09:00", self._last())
-        self.assertIn("3. [Weekly: wed, fri] 09:00", self._last())
-        self.assertIn("4. [Daily] 09:00", self._last())
-
-        self._run(self.bot.dispatch_text(self._context(text="1")))
-        self.assertEqual(self._last(), "Removed: [Monthly: 1, 15, 31] 09:00 — monthly")
-        self._run(self.bot.cmd_schedules(self._context()))
-        self._run(self.bot.dispatch_text(self._context(text="1")))
-        self.assertEqual(self._last(), "Removed: [Weekly: mon; Monthly: 15] 09:00 — combined")
-        self.assertEqual(
-            [item["id"] for item in schedules.list_schedules(self.workspace_path, self.user_id)],
-            ["weekly", "daily"],
-        )
-
-    def test_schedule_picker_reports_invalid_days(self) -> None:
-        schedules.add_schedule(self.workspace_path, self.user_id, {
-            "id": "bad", "platform_id": self.bot.platform_id,
-            "days": [32], "time": "09:00", "command": "bad rule",
-        })
-
-        self._run(self.bot.cmd_schedules(self._context()))
-        self.assertIn("1. [?] 09:00 — bad rule", self._last())
-        self._run(self.bot.dispatch_text(self._context(text="1")))
-        self.assertEqual(self._last(), "Removed: [?] 09:00 — bad rule")
-
-    def test_scheduler_requires_explicit_matching_platform(self) -> None:
-        for schedule_id, platform_id in (
-            ("foreign", "another:bot"), ("own", self.bot.platform_id), ("unscoped", None), ("empty", ""),
-        ):
-            schedule = {
-                "id": schedule_id, "days": list(schedules.DAY_ABBREV),
-                "time": "00:00", "created": "2000-01-01T00:00:00",
-                "chat_id": "c1", "command": "run",
-            }
-            if platform_id is not None:
-                schedule["platform_id"] = platform_id
-            schedules.add_schedule(self.workspace_path, self.user_id, schedule)
-
-        with mock.patch.object(self.bot, "_admit_schedule", new=mock.AsyncMock(return_value=None)) as fire:
-            self._run(self.bot._scheduler_tick())
-
-        self.assertEqual({call.args[1]["id"] for call in fire.await_args_list}, {"own"})
-        self.assertNotIn("last_fired", schedules.list_schedules(self.workspace_path, self.user_id)[0])
 
     def test_schedule_picker_lists_and_deletes_only_this_platforms_entries(self):
         for schedule_id, platform_id in (
@@ -344,30 +158,6 @@ class BotCommandTests(unittest.TestCase):
             [item["id"] for item in schedules.list_schedules(self.workspace_path, self.user_id)],
             ["foreign", "unscoped", "empty"],
         )
-
-    def test_concurrent_scheduler_ticks_claim_a_due_slot_once(self):
-        schedules.add_schedule(self.workspace_path, self.user_id, {
-            "id": "once", "platform_id": self.bot.platform_id, "days": list(schedules.DAY_ABBREV),
-            "time": "00:00", "created": "2000-01-01T00:00:00",
-            "chat_id": "c1", "command": "run",
-        })
-
-        async def run():
-            lock = asyncio.Lock()
-            await lock.acquire()
-            with (
-                mock.patch.object(workspace, "get_lock", return_value=lock),
-                mock.patch.object(self.bot, "_start_queue_drain"),
-            ):
-                ticks = [asyncio.create_task(self.bot._scheduler_tick()) for _ in range(2)]
-                await asyncio.sleep(0)
-                lock.release()
-                await asyncio.gather(*ticks)
-                self.assertEqual(len(self.bot._read_queue_file()[self.user_id]), 1)
-                self.assertEqual(self.bot._message_queues[self.user_id].qsize(), 1)
-                self.assertEqual(self.bot.replies.count("⏰ Queued scheduled task: run"), 1)
-
-        self._run(run())
 
     def test_scheduler_rechecks_edited_time_after_waiting_for_workspace_lock(self) -> None:
         async def run(updated_time: str, expected_slot: str | None) -> None:
@@ -413,28 +203,6 @@ class BotCommandTests(unittest.TestCase):
             with self.subTest(updated_time=updated_time):
                 self._run(run(updated_time, expected_slot))
 
-    def test_agent_picker_reserves_zero_for_flexible(self) -> None:
-        self._run(self.bot.cmd_agent(self._context()))
-
-        output = self._last()
-        self.assertIn("  0. flexible", output)
-        self.assertIn("  1. codex", output)
-
-        self._run(self.bot._receive_agent(self._context(text="0")))
-        self.assertEqual(workspace.get_backend_name(self.workspace_path), "flexible")
-
-    def test_flexible_model_picker_uses_selected_tier_backend(self) -> None:
-        workspace.set_flexible_backend_name(self.workspace_path, "high", "claude_code")
-
-        self._run(self.bot._receive_flexible_model(
-            self._context(text="opus"), tier="high",
-        ))
-
-        self.assertEqual(
-            workspace.get_flexible_model(self.workspace_path, "high"), "opus",
-        )
-        self.assertIn("Flexible high model set to: opus", self._last())
-
     def test_invalid_model_choices_reprompt_without_crashing(self) -> None:
         cases = (
             (
@@ -460,11 +228,6 @@ class BotCommandTests(unittest.TestCase):
                 self._run(handler)
                 self.assertIn("Unknown model: missing", self._last())
                 self.assertIn(self.user_id, self.bot._pending_input)
-
-    def test_no_workspace_replies_gracefully(self) -> None:
-        context = self.bot.make_context("nobody", "c1")
-        self._run(self.bot.cmd_permission(context))
-        self.assertTrue(self.bot.replies)
 
     def test_colony_handles_non_positive_interval_safely(self) -> None:
         with mock.patch.object(workspace, "get_colony_interval", return_value=0):

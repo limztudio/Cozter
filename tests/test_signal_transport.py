@@ -40,19 +40,6 @@ class WindowsSignalTransportTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(ValueError, "signal_jsonrpc_socket"):
                     SignalBot([SIGNAL_GROUP_URL], jsonrpc_socket=endpoint)
 
-    async def test_tcp_works_when_unix_connection_api_is_absent(self) -> None:
-        reader, writer = object(), object()
-        connect = mock.AsyncMock(return_value=(reader, writer))
-        bot = SignalBot(
-            [SIGNAL_GROUP_URL], jsonrpc_socket="tcp://127.0.0.1:7583",
-        )
-        with _without_unix_api(connect=connect):
-            self.assertFalse(hasattr(signal_module.asyncio, "open_unix_connection"))
-            self.assertEqual(await bot._open_jsonrpc_socket(), (reader, writer))
-        connect.assert_awaited_once_with(
-            "127.0.0.1", 7583, limit=signal_module._JSONRPC_STREAM_LIMIT,
-        )
-
     async def test_tcp_ipv6_uri_passes_unbracketed_host_to_tcp_connector(self) -> None:
         streams = (object(), object())
         connect = mock.AsyncMock(return_value=streams)

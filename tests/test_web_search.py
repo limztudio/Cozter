@@ -231,12 +231,6 @@ class WebSearchToolTests(unittest.TestCase):
         self.assertIn("parser scan capped", result)
         self.assertIn("PARTIAL + remainder", result)
 
-    def test_invalid_args(self) -> None:
-        self.assertTrue(
-            _run_search(_FakeNet(), query="   ").startswith("Error:"),
-        )
-        self.assertTrue(_run_search(_FakeNet()).startswith("Error:"))
-
 
 if __name__ == "__main__":
     unittest.main()

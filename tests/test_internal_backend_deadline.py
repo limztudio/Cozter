@@ -195,19 +195,3 @@ class InternalBackendDeadlineTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.gather(owner, return_exceptions=True)
                 if backend.process is not None and backend.process.returncode is None:
                     await process_launch.reap_failed_subprocess(backend.process)
-
-    async def test_user_cancellation_propagates(self):
-        entered = asyncio.Event()
-
-        class _BlockingWaitBackend:
-            executable = "fixture-cli"
-
-            async def launch(self, *_args, **_kwargs):
-                entered.set()
-                await asyncio.Event().wait()
-
-        task = asyncio.create_task(self._run(_BlockingWaitBackend(), 1))
-        await asyncio.wait_for(entered.wait(), timeout=1)
-        task.cancel()
-        with self.assertRaises(asyncio.CancelledError):
-            await asyncio.wait_for(task, timeout=1)

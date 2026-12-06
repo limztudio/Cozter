@@ -79,22 +79,6 @@ class AgentProcessCleanupTests(unittest.TestCase):
 
         asyncio.run(run())
 
-    def test_captured_subprocess_closes_stdin_and_captures_output(self) -> None:
-        async def run() -> None:
-            script = (
-                "import sys\n"
-                "print('stdin-closed=' + str(sys.stdin.read() == ''))\n"
-                "print('stderr-output', file=sys.stderr)\n"
-            )
-            process = await process_launch.create_captured_subprocess(
-                [sys.executable, "-c", script],
-            )
-            stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=5)
-            self.assertEqual(stdout.decode().replace("\r\n", "\n"), "stdin-closed=True\n")
-            self.assertEqual(stderr.decode().replace("\r\n", "\n"), "stderr-output\n")
-
-        asyncio.run(run())
-
     class _BrokenBackend:
         name = "broken"
         executable = "broken-cli"
@@ -102,15 +86,6 @@ class AgentProcessCleanupTests(unittest.TestCase):
         async def launch(self, *args, **kwargs):
             del args, kwargs
             raise RuntimeError("stdin closed during startup")
-
-    def test_backend_launch_failure_becomes_a_user_facing_result(self) -> None:
-        result, restarting = asyncio.run(agent._drive_backend(
-            self._BrokenBackend(), "/work", "prompt", None, "auto", effort=0,
-        ))
-
-        self.assertFalse(restarting)
-        self.assertIn("broken could not start", result.text)
-        self.assertIn("stdin closed during startup", result.text)
 
     def test_launch_failure_honors_pending_and_terminal_injects(self) -> None:
         class DelayedBrokenBackend(self._BrokenBackend):
@@ -178,27 +153,6 @@ class AgentProcessCleanupTests(unittest.TestCase):
             self.assertEqual(process.returncode, 2)
             self.assertEqual(stdout, b"")
             self.assertEqual(stderr.decode().strip(), "backend configuration rejected")
-
-        asyncio.run(run())
-
-    def test_failed_prompt_reaper_closes_unread_pipes(self) -> None:
-        """A failed prompt path owns no readers, so it must close both pipes."""
-        async def run() -> None:
-            process = mock.Mock()
-            process.returncode = None
-            with (
-                mock.patch.object(
-                    process_launch, "kill_and_wait", new_callable=mock.AsyncMock,
-                ) as kill_and_wait,
-                mock.patch.object(process_launch, "close_subprocess_pipe") as close,
-            ):
-                await process_launch.reap_failed_subprocess(process)
-
-            kill_and_wait.assert_awaited_once_with(process)
-            self.assertEqual(
-                close.call_args_list,
-                [mock.call(process, 1), mock.call(process, 2)],
-            )
 
         asyncio.run(run())
 

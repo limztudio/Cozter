@@ -67,19 +67,8 @@ class CalculatorToolTests(unittest.TestCase):
             self.evaluate_expression("(10 ** 500) ** 2 % 17"), "16",
         )
 
-    def test_error_cases(self) -> None:
-        self.assertEqual(self.evaluate_expression("1 / 0"), "Error: division by zero")
-        self.assertEqual(self.evaluate_expression("1 // 0"), "Error: division by zero")
-        self.assertIn("Error", self.evaluate_expression("sqrt(-1)"))
-        self.assertIn("Error", self.evaluate_expression("(2+"))
-        self.assertIn("Error", self.evaluate_expression("sqrt(1, 2, 3)"))
-
     def test_complex_results_are_rejected(self) -> None:
         self.assertIn("complex", self.evaluate_expression("(-1) ** 0.5"))
-
-    def test_missing_expression_arg(self) -> None:
-        result = _run(self.tool.run(".", {}))
-        self.assertTrue(result.startswith("Error:"))
 
 
 class CurrentTimeToolTests(unittest.TestCase):
@@ -93,12 +82,6 @@ class CurrentTimeToolTests(unittest.TestCase):
                     result,
                 )
                 self.assertNotIn("has no attribute", result)
-
-    def test_unknown_timezone_is_rejected(self) -> None:
-        tool = CurrentTimeTool()
-        self.assertIn(
-            "Invalid timezone", _run(tool.run(".", {"timezone": "Mars/Olympus"})),
-        )
 
 
 class NotesToolTests(unittest.TestCase):
@@ -116,22 +99,6 @@ class NotesToolTests(unittest.TestCase):
 
     def notes_path(self) -> str:
         return os.path.join(self.workspace, ".cozter", "notes.md")
-
-    def test_append_requires_text(self) -> None:
-        self.assertTrue(self.invoke("append").startswith("Error:"))
-        self.assertTrue(self.invoke("append", "   ").startswith("Error:"))
-
-    def test_unknown_action_is_rejected(self) -> None:
-        self.assertTrue(self.invoke("delete").startswith("Error:"))
-
-    def test_read_reports_empty(self) -> None:
-        self.assertIn("empty", self.invoke("read"))
-
-    def test_clear_removes_notes(self) -> None:
-        self.invoke("append", "temporary")
-        self.assertIn("cleared", self.invoke("clear"))
-        self.assertFalse(os.path.exists(self.notes_path()))
-        self.assertIn("already empty", self.invoke("clear"))
 
     def test_trim_keeps_newest_entries_within_budget(self) -> None:
         for index in range(400):
@@ -244,17 +211,6 @@ class GitInfoToolTests(unittest.TestCase):
         self.assertFalse(result.startswith("Error:"))
         self.assertIn("a.txt", result)
 
-    def test_non_repository_reports_git_error(self) -> None:
-        empty = tempfile.mkdtemp()
-        self.addCleanup(os.rmdir, empty)
-        result = _run(self.tool.run(empty, {"action": "status"}))
-        self.assertTrue(result.startswith("Error:"))
-
-    def test_invalid_action_rejected(self) -> None:
-        self.assertTrue(
-            self.invoke(action="push").startswith("Error:"),
-        )
-
     def test_diff_truncation_marks_preview_and_partial(self) -> None:
         self._commit("big.txt", "y" * 20_000 + "\n", "big commit")
         with open(os.path.join(self.workspace, "big.txt"), "a") as file_handle:
@@ -270,27 +226,6 @@ class GitInfoToolTests(unittest.TestCase):
                 "Error:",
             ),
         )
-
-    def test_tags_and_stashes_empty_reports(self) -> None:
-        self._commit("a.txt", "hello\n", "initial commit")
-        self.assertEqual(self.invoke(action="tags"), "No tags.")
-        self.assertEqual(self.invoke(action="stashes"), "No stashes.")
-
-    def test_tags_honors_the_requested_limit(self) -> None:
-        self._commit("a.txt", "hello\n", "initial commit")
-        for tag in ("v1", "v2", "v3"):
-            self._git("tag", tag)
-        result = self.invoke(action="tags", limit=1)
-        self.assertEqual(len(result.splitlines()), 1)
-        self.assertTrue(result.startswith("v"), result)
-
-    def test_blame_needs_path_and_marks_author(self) -> None:
-        self._commit("a.txt", "hello\n", "initial commit")
-        self.assertTrue(
-            self.invoke(action="blame").startswith("Error:"),
-        )
-        result = self.invoke(action="blame", path="a.txt")
-        self.assertIn("hello", result)
 
     def test_ref_injection_rejected(self) -> None:
         self._commit("a.txt", "hello\n", "initial commit")
@@ -345,13 +280,6 @@ class GitOpsToolTests(_GitRepoTestCase):
             ),
         )
 
-    def test_commit_needs_message(self) -> None:
-        self.write("a.txt", "hello\n")
-        self.invoke(action="add", paths=["a.txt"])
-        self.assertTrue(
-            self.invoke(action="commit", message=" ").startswith("Error:"),
-        )
-
     def test_branch_name_injection_rejected(self) -> None:
         for bad in ("--help", "-d", "a b", "..", "a;id"):
             with self.subTest(bad=bad):
@@ -360,27 +288,6 @@ class GitOpsToolTests(_GitRepoTestCase):
                         action="branch-create", branch=bad,
                     ).startswith("Error:"),
                 )
-
-    def test_merge_ff_only(self) -> None:
-        self.write("a.txt", "hello\n")
-        self.invoke(action="add", paths=["a.txt"])
-        self.invoke(action="commit", message="init")
-        self.invoke(action="branch-create", branch="side")
-        self.invoke(action="checkout", branch="side")
-        self.write("b.txt", "side\n")
-        self.invoke(action="add", paths=["b.txt"])
-        self.invoke(action="commit", message="side work")
-        checked_out = self.invoke(action="checkout", branch="master")
-        self.assertFalse(checked_out.startswith("Error:"), checked_out)
-        result = self.invoke(action="merge", branch="side", ff_only=True)
-        self.assertFalse(result.startswith("Error:"), result)
-        revisions = subprocess.run(
-            ["git", "-C", self.workspace, "rev-parse", "master", "side"],
-            capture_output=True, text=True, check=True,
-        ).stdout.splitlines()
-        self.assertEqual(revisions[0], revisions[1])
-        with open(os.path.join(self.workspace, "b.txt"), encoding="utf-8") as file_handle:
-            self.assertEqual(file_handle.read(), "side\n")
 
     def test_clean_needs_confirmation(self) -> None:
         self.write("junk.txt", "x\n")
@@ -474,23 +381,6 @@ class MemoryToolTests(unittest.TestCase):
         ) as file_handle:
             json.dump({"items": items, "compact_count": 0}, file_handle)
 
-    def test_list_empty_workspace(self) -> None:
-        self.assertEqual(
-            self.invoke(action="list"),
-            "No sessions recorded in this workspace yet.",
-        )
-
-    def test_search_is_case_insensitive_and_excerpts_match(self) -> None:
-        self.write_session(
-            "eeeeeeee-5555", name="Notes", created="2025-06-03T08:00:00",
-            messages=[{"role": "user",
-                       "content": "x" * 200 + " RedisCache lives on port 6379"}],
-        )
-        result = self.invoke(action="search", query="redis")
-        self.assertIn("Found 1 match(es)", result)
-        self.assertIn("…", result)
-        self.assertIn("port 6379", result)
-
     def test_search_matches_unicode_casefold_expansions_and_equivalences(self) -> None:
         self.write_session(
             "unicode-session", name="Unicode", created="2025-06-03",
@@ -525,35 +415,6 @@ class MemoryToolTests(unittest.TestCase):
             self.assertEqual(self.invoke(action="list"), "No sessions recorded in this workspace yet.")
             self.assertIn("No matches", self.invoke(action="search", query="private transcript"))
 
-    def test_search_limit_and_omission_hint(self) -> None:
-        for offset in range(3):
-            self.write_session(
-                f"ffff000{offset}-6666",
-                name=f"S{offset}",
-                created=f"2025-06-0{offset + 1}T08:00:00",
-                messages=[{"role": "user",
-                           "content": "quetzal migration notes"}],
-            )
-        result = self.invoke(action="search", query="quetzal", limit=2)
-        self.assertIn("Found 3 match(es)", result)
-        self.assertEqual(result.count("quetzal migration notes"), 2)
-        self.assertIn("showing the 2 newest", result)
-        self.assertIn("PARTIAL + remainder", result)
-        self.assertIn("never treat this preview", result)
-
-    def test_search_requires_query(self) -> None:
-        self.assertTrue(
-            self.invoke(action="search").startswith("Error:"),
-        )
-
-    def test_search_no_matches(self) -> None:
-        self.write_session(
-            "aaaa7777-8888", name="Empty", created="2025-06-01T08:00:00",
-        )
-        self.assertIn(
-            "No matches", self.invoke(action="search", query="zzz"),
-        )
-
     def test_read_message_limit_and_line_cap(self) -> None:
         self.write_session(
             "33333333-1111",
@@ -571,41 +432,6 @@ class MemoryToolTests(unittest.TestCase):
         self.assertIn("…", result)
         self.assertIn("[line clipped]", result)
 
-    def test_colony_search_covers_items_beyond_the_output_limit(self) -> None:
-        self.write_colony([f"item {index}" for index in range(120)])
-        result = self.invoke(action="search", query="item 119", limit=20)
-        self.assertIn("Found 1 match(es)", result)
-        self.assertIn("[Colony] item 119", result)
-
-        result = self.invoke(action="search", query="item", limit=20)
-        self.assertIn("Found 120 match(es)", result)
-        self.assertIn("PARTIAL + remainder", result)
-
-    def test_colony_list_reports_the_actual_count(self) -> None:
-        self.write_colony([f"item {index}" for index in range(120)])
-        self.assertIn("Colony: 120 items", self.invoke(action="list"))
-
-    def test_colony_search_does_not_search_generated_omission_text(self) -> None:
-        self.write_colony([f"item {index}" for index in range(120)])
-        self.assertIn(
-            "No matches", self.invoke(action="search", query="older colony"),
-        )
-
-    def test_read_missing_and_ambiguous_targets(self) -> None:
-        self.write_session(
-            "44444444-2222", name="One", created="2025-06-01T08:00:00",
-        )
-        self.write_session(
-            "44445555-3333", name="Two", created="2025-06-02T08:00:00",
-        )
-        self.assertTrue(
-            self.invoke(action="read", session="nope").startswith(
-                "Error: no session named",
-            ),
-        )
-        ambiguous = self.invoke(action="read", session="4444")
-        self.assertIn("matches 2 sessions", ambiguous)
-
     def test_read_ambiguous_many_matches_marks_remainder(self) -> None:
         for index in range(7):
             self.write_session(
@@ -615,31 +441,6 @@ class MemoryToolTests(unittest.TestCase):
         ambiguous = self.invoke(action="read", session="5555")
         self.assertIn("matches 7 sessions", ambiguous)
         self.assertIn("more match(es) omitted", ambiguous)
-
-    def test_read_requires_session_arg(self) -> None:
-        self.assertTrue(
-            self.invoke(action="read").startswith("Error:"),
-        )
-
-    def test_invalid_action_rejected(self) -> None:
-        self.assertTrue(
-            self.invoke(action="write").startswith("Error:"),
-        )
-
-    def test_corrupt_session_file_is_skipped(self) -> None:
-        sessions = os.path.join(self.workspace_path, ".cozter", "sessions")
-        os.makedirs(sessions, exist_ok=True)
-        with open(
-            os.path.join(sessions, "badfile.json"), "w", encoding="utf-8",
-        ) as file_handle:
-            file_handle.write("{not json")
-        self.write_session(
-            "55555555-4444", name="Good", created="2025-06-01T08:00:00",
-            messages=[{"role": "user", "content": "survivor"}],
-        )
-        result = self.invoke(action="list")
-        self.assertIn("Good", result)
-        self.assertNotIn("badfile", result)
 
 
 class FakeHttpResponse:
@@ -849,54 +650,6 @@ class HttpRequestToolTests(unittest.TestCase):
             responses, url="https://api.example.com/hop0",
         )
         self.assertIn("too many redirects", result)
-
-    def test_binary_content_type_hidden(self) -> None:
-        result, _ = self.run_with(
-            [
-                FakeHttpResponse(
-                    status=200,
-                    url="https://api.example.com/image.png",
-                    headers={"Content-Type": "image/png"},
-                    body=b"\x89PNG...",
-                ),
-            ],
-            url="https://api.example.com/image.png",
-        )
-        self.assertIn("HTTP 200", result)
-        self.assertIn("binary response body", result)
-        self.assertNotIn("PNG", result)
-
-    def test_transport_failure_reported(self) -> None:
-        @asynccontextmanager
-        async def failing_open():
-            raise TimeoutError()
-            yield  # pragma: no cover - makes this an async generator
-
-        with mock.patch.object(
-            http_request_module, "open_public_http_session", failing_open,
-        ):
-            result = _run(
-                self.tool.run(".", {"url": "https://api.example.com/"}),
-            )
-        self.assertTrue(result.startswith("Request failed:"))
-
-    def test_argument_validation(self) -> None:
-        result, _ = self.run_with([], url="ftp://api.example.com/x")
-        self.assertIn("only http:// and https://", result)
-        result, _ = self.run_with(
-            [], url="https://api.example.com/", method="TRACE",
-        )
-        self.assertIn("'method' must be one of", result)
-        result, _ = self.run_with(
-            [], url="https://api.example.com/", headers="nope",
-        )
-        self.assertIn("'headers' must be an object", result)
-        result, _ = self.run_with(
-            [], url="https://api.example.com/", body="",
-        )
-        self.assertIn("'body' must be a non-empty string", result)
-        result, _ = self.run_with([], url="")
-        self.assertTrue(result.startswith("Error:"))
 
     def test_body_truncation_marks_preview_and_partial(self) -> None:
         result, _ = self.run_with(

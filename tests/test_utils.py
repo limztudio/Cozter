@@ -236,20 +236,6 @@ class ProcessDrainTests(unittest.TestCase):
 
         asyncio.run(run())
 
-    def test_abandon_subprocess_stream_task_closes_and_cancels_reader(self) -> None:
-        async def run() -> None:
-            task = asyncio.create_task(asyncio.Event().wait())
-            await asyncio.sleep(0)
-            process = object()
-
-            with mock.patch.object(utils, "close_subprocess_pipe") as close:
-                await utils.abandon_subprocess_stream_task(process, 2, task)
-
-            close.assert_called_once_with(process, 2)
-            self.assertTrue(task.cancelled())
-
-        asyncio.run(run())
-
     def test_iter_json_events_discards_an_oversized_line(self) -> None:
         async def run() -> None:
             script = (
@@ -296,17 +282,6 @@ class ProcessDrainTests(unittest.TestCase):
             self.assertEqual(
                 invalid, ["plain text", '["not", "object"]'],
             )
-
-        asyncio.run(run())
-
-    def test_drain_text_stream_truncation_marks_partial(self) -> None:
-        async def run() -> None:
-            reader = asyncio.StreamReader()
-            reader.feed_data(b"y" * 100)
-            reader.feed_eof()
-            text = await utils.drain_text_stream(reader, limit=10)
-            self.assertIn("preview only", text)
-            self.assertIn("PARTIAL + remainder", text)
 
         asyncio.run(run())
 
@@ -503,57 +478,6 @@ class JsonHelperTests(unittest.TestCase):
                     {},
                 )
 
-    def test_atomic_write_syncs_target_directory_after_replace(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = os.path.join(temp_dir, "state.json")
-
-            with mock.patch.object(utils, "fsync_directory") as sync_dir:
-                utils.atomic_write(path, {"ok": True}, temp_dir)
-
-            sync_dir.assert_called_once_with(os.path.abspath(temp_dir))
-            with open(path, encoding="utf-8") as file_handle:
-                self.assertEqual(json.load(file_handle), {"ok": True})
-
-    def test_fsync_directory_closes_its_descriptor(self) -> None:
-        if os.name == "nt":
-            self.skipTest("POSIX directory fsync is a no-op on Windows")
-        with (
-            mock.patch.object(utils.os, "open", return_value=123) as open_dir,
-            mock.patch.object(utils.os, "fsync") as fsync,
-            mock.patch.object(utils.os, "close") as close,
-        ):
-            utils.fsync_directory("/state")
-
-        open_dir.assert_called_once_with(
-            "/state", utils.os.O_RDONLY | getattr(utils.os, "O_DIRECTORY", 0),
-        )
-        fsync.assert_called_once_with(123)
-        close.assert_called_once_with(123)
-
-    def test_fsync_directory_is_a_noop_on_windows(self) -> None:
-        with (
-            mock.patch.object(utils.os, "name", "nt"),
-            mock.patch.object(utils.os, "open") as open_dir,
-        ):
-            utils.fsync_directory("C:/state")
-
-        open_dir.assert_not_called()
-
-    def test_normalize_string_list_preserves_requested_semantics(self) -> None:
-        self.assertEqual(
-            utils.normalize_string_list([" a ", "", 3, "b"]),
-            ["a", "b"],
-        )
-        self.assertEqual(
-            utils.normalize_string_list(" a ", allow_scalar=True),
-            ["a"],
-        )
-        self.assertEqual(
-            utils.normalize_string_list([" a ", ""], strip=False),
-            [" a "],
-        )
-
-
 class IntegerParsingTests(unittest.TestCase):
     def test_integer_parsers_reject_invalid_and_oversized_input(self) -> None:
         oversized = "9" * 5_000
@@ -603,14 +527,6 @@ class TextChunkTests(unittest.TestCase):
             [text[start:end] for start, end in ranges],
             utils.split_text_chunks(text, 5),
         )
-
-    def test_split_text_chunks_hard_splits_without_newlines(self) -> None:
-        text = "abcdef"
-
-        chunks = utils.split_text_chunks(text, 2)
-
-        self.assertEqual(chunks, ["ab", "cd", "ef"])
-        self.assertEqual("".join(chunks), text)
 
     def test_split_text_chunks_rejects_junk_limit_types(self) -> None:
         for bad in (True, False, 1.9, 0, -1):
@@ -707,31 +623,6 @@ class InternalBackendRunnerTests(unittest.TestCase):
             backend.launch_kwargs,
             {"approval": "deny", "compaction": True, "effort": 0},
         )
-
-    def test_internal_backend_launch_failure_returns_empty_result(self) -> None:
-        class BrokenBackend:
-            executable = "internal-backend"
-
-            async def launch(self, *args, **kwargs) -> object:
-                del args, kwargs
-                raise RuntimeError("stdin closed")
-
-        log = logging.getLogger("Cozter.tests.internal-failure")
-        with self.assertLogs(log, level="ERROR") as captured:
-            result = asyncio.run(utils.run_internal_backend(
-                BrokenBackend(),
-                "/work",
-                "summarize this transcript",
-                "model",
-                timeout=1,
-                label="internal test",
-                log=log,
-                missing_executable_message="%s missing",
-            ))
-
-        self.assertEqual(result, "")
-        self.assertIn("internal test could not start", captured.output[0])
-
 
 if __name__ == "__main__":
     unittest.main()

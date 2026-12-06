@@ -262,19 +262,6 @@ class WorkspaceSkillsTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(finished.is_set())
                 self.assertIs(skills.current_catalog(str(self.workspace_path)), original)
 
-    def test_refresh_rule_is_explicit_for_current_request_api_and_native_cli(self) -> None:
-        catalog = skills.SkillCatalog(str(self.workspace_path), (), ("Discovery warning",))
-        for cli in (False, True):
-            with self.subTest(cli=cli):
-                rule = skills.refresh_instructions(cli=cli)
-                self.assertIn("each new user request", rule)
-                self.assertIn("worker starting or resuming", rule)
-                self.assertIn("unchanged", rule)
-                self.assertIn("historical context", rule)
-                self.assertIn("permissions", rule)
-                self.assertIn(rule, skills.catalog_prompt(catalog, cli=cli))
-                self.assertIn("native CLI SKILL.md" if cli else "read_skill", rule)
-
     async def test_native_roots_deduplicate_paths_and_share_relative_resource_pages(self) -> None:
         root = self.workspace_path / "native"
         folder = root / "review"

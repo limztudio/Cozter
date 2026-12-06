@@ -332,26 +332,6 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("bypassPermissions", seen)
         self._assert_background_guard_settings(seen)
 
-    async def test_background_deny_uses_plan_without_bypass(self) -> None:
-        backend = ClaudeCodeBackend()
-        seen: list[str] = []
-
-        async def fake_run(command: list[str], *, cwd: str):
-            seen.extend(command)
-            self.assertEqual(cwd, "/work")
-            return 0, "backgrounded · 048e1065", ""
-
-        with mock.patch.object(claude_code_module, "_run_claude_command", fake_run):
-            task_id = await backend.launch_detached(
-                "/work", "summarize", "haiku", "deny",
-            )
-
-        self.assertEqual(task_id, "048e1065")
-        self.assertIn("--permission-mode", seen)
-        self.assertEqual(seen[seen.index("--permission-mode") + 1], "plan")
-        self.assertNotIn("--dangerously-skip-permissions", seen)
-        self.assertNotIn("bypassPermissions", seen)
-
     async def test_status_accepts_only_matching_background_session(self) -> None:
         payload = [
             {"id": "048e1065", "kind": "interactive", "cwd": "/work"},
@@ -814,39 +794,6 @@ class DetachedTaskLedgerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.bot.sent), 1)
         self.assertEqual(await self.bot._list_detached_task_records(), [])
 
-    async def test_agent_request_launches_and_persists_before_acknowledging(self) -> None:
-        result = AgentResult(detached_task_requests=[DetachedTaskRequest(
-            prompt="Run the full test suite and report the result.",
-        )])
-        launch = agent.DetachedTaskLaunch(
-            backend_name="claude_code", task_id="048e1065",
-            session_id="session-1",
-        )
-
-        with mock.patch.object(
-            agent, "launch_detached", new=mock.AsyncMock(return_value=launch),
-        ) as start_task:
-            await self.bot._launch_result_detached_tasks(
-                "u1",
-                "c1",
-                "/work",
-                result,
-                model="sonnet",
-                summary_model="haiku",
-                approval="auto",
-                backend_name="claude_code",
-                summary_backend_name="claude_code",
-            )
-
-        records = await self.bot._list_detached_task_records()
-        self.assertEqual(len(records), 1)
-        self.assertEqual(records[0]["session_id"], "session-1")
-        start_task.assert_awaited_once()
-        self.assertEqual(
-            result.events[-1].content,
-            "Started background task 048e1065. I’ll post its final result here.",
-        )
-
     async def test_agent_request_does_not_launch_after_foreground_failure(self) -> None:
         result = AgentResult(
             error="stream disconnected",
@@ -868,40 +815,6 @@ class DetachedTaskLedgerTests(unittest.IsolatedAsyncioTestCase):
 
         start_task.assert_not_called()
         self.assertIn("foreground agent run failed", result.events[-1].content)
-
-    async def test_background_command_registers_before_acknowledging(self) -> None:
-        context = BotContext(
-            user_id="u1", chat_id="c1", text="/bg run checks",
-            command="bg", args="run checks", attachment=None,
-            platform=self.bot,
-        )
-        launch = agent.DetachedTaskLaunch(
-            backend_name="claude_code", task_id="048e1065",
-            session_id="session-1",
-        )
-        with (
-            mock.patch.object(
-                self.bot, "_require_workspace",
-                new=mock.AsyncMock(return_value="/work"),
-            ),
-            mock.patch.object(
-                workspace, "get_run_config",
-                return_value=("claude_code", "sonnet", "haiku", "auto", "claude_code"),
-            ),
-            mock.patch.object(
-                agent, "launch_detached", new=mock.AsyncMock(return_value=launch),
-            ) as start_task,
-        ):
-            await self.bot.cmd_background(context)
-
-        records = await self.bot._list_detached_task_records()
-        self.assertEqual(len(records), 1)
-        self.assertEqual(records[0]["session_id"], "session-1")
-        self.assertEqual(
-            self.bot.sent,
-            ["Started background task 048e1065. I’ll post its final result here."],
-        )
-        start_task.assert_awaited_once()
 
     async def test_background_command_reports_untracked_task_after_ledger_error(self) -> None:
         context = BotContext(

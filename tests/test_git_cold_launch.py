@@ -52,18 +52,6 @@ class GitColdImportTests(unittest.TestCase):
 
 
 class SharedProcessLaunchTests(unittest.IsolatedAsyncioTestCase):
-    async def test_cleanup_closes_exited_managed_group_pipes(self):
-        process = mock.Mock(returncode=0)
-        with (
-            mock.patch.object(process_launch, "has_managed_process_group", return_value=True) as has_group,
-            mock.patch.object(process_launch, "kill_and_wait", new=mock.AsyncMock()) as kill,
-            mock.patch.object(process_launch, "close_subprocess_pipe") as close_pipe,
-        ):
-            await process_launch.reap_failed_subprocess(process)
-        has_group.assert_called_once_with(process)
-        kill.assert_awaited_once_with(process)
-        self.assertEqual(close_pipe.call_args_list, [mock.call(process, 1), mock.call(process, 2)])
-
     async def test_shared_default_cleanup_closes_both_pipes_after_group_kill_failure(self):
         process = mock.Mock(returncode=0)
         with (

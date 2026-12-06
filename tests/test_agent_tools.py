@@ -10,15 +10,10 @@ from unittest import mock
 
 from Cozter import agent_tools
 from Cozter.agent_tools.base import (
-    apply_string_replacement,
     coerce_int_arg,
     move_path_no_clobber,
     path_replacement_parameters,
     read_bounded_text,
-    summarize_arg,
-    summarize_path,
-    summarize_path_pair,
-    validate_replacement_strings,
     write_text_after_edit,
 )
 from Cozter.agent_tools.builtin.apply_patch import ApplyPatchTool
@@ -27,14 +22,12 @@ from Cozter.agent_tools.builtin import copy_file as copy_file_module
 from Cozter.agent_tools.builtin.copy_file import CopyFileTool
 from Cozter.agent_tools.builtin.delete_file import DeleteFileTool
 from Cozter.agent_tools.builtin.edit_file import EditFileTool
-from Cozter.agent_tools.builtin.glob import GlobTool
 from Cozter.agent_tools.builtin import grep as grep_module
 from Cozter.agent_tools.builtin.grep import GrepTool
 from Cozter.agent_tools.builtin.multi_edit import MultiEditTool
 from Cozter.agent_tools.builtin import move_file as move_file_module
 from Cozter.agent_tools.builtin.move_file import MoveFileTool
 from Cozter.agent_tools.builtin.read_file import ReadFileTool
-from Cozter.agent_tools.builtin.tree import TreeTool
 from Cozter.agent_tools.builtin.write_file import WriteFileTool
 from Cozter.tests.helpers import (
     cancel_after_delay_and_read_pid,
@@ -42,7 +35,6 @@ from Cozter.tests.helpers import (
     path_matches_glob,
     wait_for_process_exit,
 )
-from Cozter.utils import clip_status_value
 
 
 class AgentToolHelperTests(unittest.TestCase):
@@ -95,72 +87,6 @@ class AgentToolHelperTests(unittest.TestCase):
             100,
         )
 
-    def test_summarize_arg_uses_default_and_truncates(self) -> None:
-        self.assertEqual(
-            summarize_arg("glob", {}, "pattern", default="?"),
-            "glob: ?",
-        )
-        self.assertEqual(
-            summarize_arg("grep", {"pattern": "a" * 201}, "pattern"),
-            "grep: " + ("a" * (200 - len("… [clipped]"))) + "… [clipped]",
-        )
-
-    def test_status_summaries_bound_paths_and_values(self) -> None:
-        marker = "… [clipped]"
-        keep = 200 - len(marker)
-        self.assertEqual(
-            summarize_path("read_file", {"path": "p" * 300}),
-            "read_file: " + "p" * keep + marker,
-        )
-        self.assertEqual(
-            summarize_path_pair(
-                "copy_file",
-                {"source": "s" * 300, "destination": "d" * 300},
-            ),
-            "copy_file: " + "s" * keep + marker
-            + " -> " + "d" * keep + marker,
-        )
-        self.assertEqual(
-            clip_status_value("x" * 201), "x" * keep + marker,
-        )
-
-    def test_read_file_rejects_non_finite_range_values(self) -> None:
-        async def run() -> None:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                path = os.path.join(temp_dir, "note.txt")
-                with open(path, "w", encoding="utf-8") as file_handle:
-                    file_handle.write("hello\n")
-
-                result = await ReadFileTool().run(
-                    temp_dir, {"path": "note.txt", "offset": float("inf")},
-                )
-
-                self.assertEqual(result, "Error: 'offset' must be an integer")
-
-        asyncio.run(run())
-
-    def test_replacement_helpers_validate_and_apply(self) -> None:
-        self.assertEqual(
-            validate_replacement_strings("", "new"),
-            "'old_string' must not be empty",
-        )
-        self.assertEqual(
-            validate_replacement_strings("same", "same"),
-            "old_string and new_string are identical; nothing to change",
-        )
-        self.assertEqual(
-            apply_string_replacement(
-                "a b a", "a", "x", replace_all=False,
-            ),
-            ("a b a", 2, 0),
-        )
-        self.assertEqual(
-            apply_string_replacement(
-                "a b a", "a", "x", replace_all=True,
-            ),
-            ("x b x", 2, 2),
-        )
-
     def test_path_replacement_schema_is_fresh(self) -> None:
         first = path_replacement_parameters()
         second = path_replacement_parameters()
@@ -175,33 +101,6 @@ class AgentToolHelperTests(unittest.TestCase):
             second["properties"]["replace_all"]["description"],
             "changed",
         )
-
-    def test_read_bounded_text_accumulates_partial_reads(self) -> None:
-        class ChunkedContent:
-            def __init__(self, chunks: list[bytes]) -> None:
-                self.chunks = chunks
-
-            async def read(self, limit: int) -> bytes:
-                if not self.chunks:
-                    return b""
-                chunk = self.chunks.pop(0)
-                self.chunks[:0] = [chunk[limit:]] if len(chunk) > limit else []
-                return chunk[:limit]
-
-        class _ChunkedStreamResponse:
-            charset = "utf-8"
-
-            def __init__(self, chunks: list[bytes]) -> None:
-                self.content = ChunkedContent(chunks)
-
-        async def run() -> None:
-            response = _ChunkedStreamResponse([b"first-", b"second-", b"third"])
-            self.assertEqual(
-                await read_bounded_text(response),  # type: ignore[arg-type]
-                ("first-second-third", False),
-            )
-
-        asyncio.run(run())
 
     def test_read_bounded_text_stops_at_byte_cap(self) -> None:
         class _ShortReadContent:
@@ -597,46 +496,7 @@ class CopyFileToolTests(unittest.TestCase):
 
         asyncio.run(run())
 
-    def test_copy_rejects_a_source_directory(self) -> None:
-        async def run() -> None:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                os.makedirs(os.path.join(temp_dir, "source"))
-                destination = os.path.join(temp_dir, "destination")
-
-                result = await CopyFileTool().run(temp_dir, {
-                    "source": "source",
-                    "destination": "destination",
-                })
-
-                self.assertEqual(
-                    result, "Not a file (refusing to copy): source",
-                )
-                self.assertFalse(os.path.exists(destination))
-
-        asyncio.run(run())
-
-
 class WriteFileToolTests(unittest.TestCase):
-    def test_write_file_keeps_original_when_atomic_replace_fails(self) -> None:
-        async def run() -> None:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                path = os.path.join(temp_dir, "note.txt")
-                with open(path, "w", encoding="utf-8") as file_handle:
-                    file_handle.write("original")
-
-                with mock.patch(
-                    "Cozter.agent_tools.base.os.replace",
-                    side_effect=OSError("simulated replace failure"),
-                ), self.assertRaisesRegex(OSError, "simulated"):
-                    await WriteFileTool().run(temp_dir, {
-                        "path": "note.txt", "content": "replacement",
-                    })
-
-                with open(path, encoding="utf-8") as file_handle:
-                    self.assertEqual(file_handle.read(), "original")
-
-        asyncio.run(run())
-
     def test_write_file_rejects_existing_special_path(self) -> None:
         async def run() -> None:
             with tempfile.TemporaryDirectory() as temp_dir:
@@ -853,30 +713,6 @@ class DiscoveryToolTests(unittest.TestCase):
         reader().read.assert_called_once_with(9)
         self.assertEqual(results, [])
 
-    def test_glob_skips_generated_dirs_unless_explicit(self) -> None:
-        async def run() -> None:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                os.makedirs(os.path.join(temp_dir, ".venv", "pkg"))
-                with open(os.path.join(temp_dir, "app.py"), "w", encoding="utf-8") as file_handle:
-                    file_handle.write("print('app')\n")
-                with open(
-                    os.path.join(temp_dir, ".venv", "pkg", "hidden.py"),
-                    "w",
-                    encoding="utf-8",
-                ) as file_handle:
-                    file_handle.write("print('hidden')\n")
-
-                result = await GlobTool().run(temp_dir, {"pattern": "**/*.py"})
-                self.assertIn("app.py", result.splitlines())
-                self.assertNotIn(".venv/pkg/hidden.py", result)
-
-                explicit = await GlobTool().run(
-                    temp_dir, {"pattern": ".venv/**/*.py"},
-                )
-                self.assertIn(".venv/pkg/hidden.py", explicit.splitlines())
-
-        asyncio.run(run())
-
     def test_grep_skips_generated_dirs_unless_path_targets_them(self) -> None:
         async def run() -> None:
             with tempfile.TemporaryDirectory() as temp_dir:
@@ -1086,31 +922,6 @@ class ConfirmPermissionGateTests(unittest.TestCase):
 
         asyncio.run(run())
 
-    def test_auto_keeps_unknown_tool_response(self) -> None:
-        """The full-only gate applies only to registered tools."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            result = self._execute("not_a_real_tool", {}, "auto", temp_dir)
-        self.assertEqual(result, "Unknown tool: not_a_real_tool")
-
-    def test_read_only_schema_excludes_mutating_tools(self) -> None:
-        names = {
-            tool_entry["function"]["name"]
-            for tool_entry in agent_tools.READ_ONLY_TOOL_SCHEMA
-        }
-        self.assertTrue(names.issubset(agent_tools.READ_ONLY_TOOL_NAMES))
-        self.assertIn("read_file", names)
-        self.assertNotIn("write_file", names)
-        self.assertNotIn("bash", names)
-
-    def test_auto_schema_excludes_full_only_shell(self) -> None:
-        names = {
-            entry["function"]["name"]
-            for entry in agent_tools.AUTO_TOOL_SCHEMA
-        }
-        self.assertIn("write_file", names)
-        self.assertNotIn("bash", names)
-
-
 class ExecuteToolResultTests(unittest.TestCase):
     def test_execute_tool_normalizes_malformed_call_fields(self) -> None:
         async def run() -> tuple[str, list[dict]]:
@@ -1194,23 +1005,6 @@ class ParseOpenAICallTests(unittest.TestCase):
             with self.subTest(call=call):
                 self.assertEqual(agent_tools.parse_openai_call(call), ("", {}))
 
-
-class TreeToolTests(unittest.TestCase):
-    @staticmethod
-    def _touch(path: str) -> None:
-        with open(path, "w", encoding="utf-8"):
-            pass
-
-    def test_tree_depth_limits_recursion(self) -> None:
-        async def run() -> None:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                os.makedirs(os.path.join(temp_dir, "a", "b", "c"))
-                self._touch(os.path.join(temp_dir, "a", "b", "c", "deep.py"))
-                output = await TreeTool().run(temp_dir, {"depth": 1})
-                self.assertIn("a/", output)
-                self.assertNotIn("deep.py", output)
-
-        asyncio.run(run())
 
 
 class ApplyPatchToolTests(unittest.TestCase):

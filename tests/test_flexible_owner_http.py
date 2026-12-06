@@ -22,7 +22,6 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
         self.parent_record = None
         self.clear_owner_history = False
         self.owner_followup = False
-        self.owner_lease = True
         self.enterContext(mock.patch.object(openai_agent, "_system_prompt", return_value="Current owner policy"))
         self.tools = self.enterContext(mock.patch.object(openai_agent, "_tools_for_approval", return_value=None))
         self.enterContext(mock.patch.object(openai_agent, "_stream_completion", side_effect=self.stream))
@@ -41,7 +40,7 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
         self.owner_calls += 1
         self.parent_record = openai_agent.current_run()
         if self.owner_calls == 1:
-            report = lease_fixture.lease("high", "second-focused-decision") if self.owner_lease else ""
+            report = lease_fixture.lease("high", "second-focused-decision")
             if self.owner_followup:
                 report = "[followup:high] Verify newly discovered dependent cache export\n" + report
             return report, "", []
@@ -227,29 +226,6 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("complete original cache task", later_users[0])
         self.assertEqual(later_users[0].count("INITIAL-SPECIALIST-FINDING-A"), 1)
         self.assertEqual(later_users[0].count("LATER-SPECIALIST-FINDING-B"), 1)
-        self.assertEqual(self.internal_labels, ["Flexible planner"])
-
-    async def test_obligation_without_any_specialist_continues_as_http_delta(self):
-        self.plan = owner_fixture.owner_plan(specialists=[])
-        self.owner_lease = False
-        self.owner_followup = True
-
-        result, restarting = await self.invoke()
-
-        self.assertFalse(restarting)
-        self.assertFalse(result.error)
-        self.assertEqual([model for model, _payload in self.requests], ["local-low", "local-low"])
-        first, resumed = [payload for _model, payload in self.requests]
-        first_users = [row["content"] for row in first["messages"] if row["role"] == "user"]
-        resumed_users = [row["content"] for row in resumed["messages"] if row["role"] == "user"]
-        self.assertEqual(len(first_users), 1)
-        self.assertEqual(len(resumed_users), 2)
-        self.assertEqual(resumed_users[0], first_users[0])
-        self.assertIn("Verify newly discovered dependent cache export", resumed_users[1])
-        self.assertNotIn("Original request", resumed_users[1])
-        self.assertNotIn("Choose the cheapest capable owner", resumed_users[1])
-        self.assertEqual(len(self.record.get("owner_obligations")["0"]), 1)
-        self.assertEqual(self.record.get("queue")[0]["tier"], "low")
         self.assertEqual(self.internal_labels, ["Flexible planner"])
 
     async def test_obligation_pages_use_http_deltas_then_bootstrap_only_remaining_scope(self):

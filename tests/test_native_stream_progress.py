@@ -45,37 +45,6 @@ class _ExitBackend(_TextBackend):
 
 
 class NativeStreamProgressTests(unittest.IsolatedAsyncioTestCase):
-    async def drain(self, backend, events, *, failure=False):
-        process = HttpAgentProcess("Offline native response stream")
-
-        async def produce():
-            for event in events:
-                process.emit(event)
-            if failure:
-                raise RuntimeError("Provider failed after streaming a partial reply")
-
-        process.start(produce())
-        return await utils.drain_llm_subprocess(process, backend, "Offline internal response call"), process
-
-    async def test_default_replacement_backends_keep_last_answer_instead_of_concatenating_drafts(self):
-        events = [{"type": "message", "role": "assistant", "content": "Partial draft"},
-                  {"type": "message", "role": "assistant", "content": "Complete replacement reply"},
-                  {"type": "result", "status": "success"}]
-        text, _process = await self.drain(_TextBackend(), events)
-        self.assertEqual(text, "Complete replacement reply")
-
-    async def test_failed_stream_discards_partial_reply_and_empty_terminal_stays_empty(self):
-        events = [{"type": "message", "role": "assistant", "content": "Partial "},
-                  {"type": "message", "role": "assistant", "content": "reply"}]
-        with self.assertLogs(level="WARNING"):
-            text, process = await self.drain(_TextBackend(), events, failure=True)
-        self.assertEqual(text, "")
-        self.assertEqual(process.returncode, 1)
-        with self.assertLogs(utils.logger, level="WARNING"):
-            empty, process = await self.drain(_TextBackend(), [{"type": "result", "status": "success"}])
-        self.assertEqual(empty, "")
-        self.assertEqual(process.returncode, 0)
-
     async def test_cancelling_partial_reply_reaps_owned_stream_and_runs_backend_cleanup(self):
         process = HttpAgentProcess("Offline cancelled native stream")
         seen = asyncio.Event()

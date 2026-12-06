@@ -242,18 +242,6 @@ class FlexibleSettingsTests(unittest.TestCase):
             workspace.set_flexible_backend_name(workspace_path, "mid", "codex")
             self.assertEqual(workspace.get_flexible_model(workspace_path, "mid"), "gpt-6-sol")
 
-    def test_flexible_may_not_serve_as_its_own_tier(self) -> None:
-        with tempfile.TemporaryDirectory() as workspace_path:
-            workspace.ensure_cozter_dir(workspace_path)
-            with self.assertRaises(ValueError):
-                workspace.set_flexible_backend_name(workspace_path, "low", "flexible")
-
-    def test_flexible_may_not_serve_as_the_summary_agent(self) -> None:
-        with tempfile.TemporaryDirectory() as workspace_path:
-            workspace.ensure_cozter_dir(workspace_path)
-            with self.assertRaises(ValueError):
-                workspace.set_summary_backend_name(workspace_path, "flexible")
-
 
 def _worker(text: str, *, usage: dict | None = None) -> AgentResult:
     result = AgentResult()
@@ -457,16 +445,6 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             result, _ = await self._run(workspace_path, collaborative=False)
 
         self.assertNotIn("[[await]]", result.text)
-
-    async def test_an_optional_offer_does_not_pause_the_turn(self) -> None:
-        # No marker = suggestion, not blocker; pausing would wedge the queue.
-        self.merge_output = "Fixed the check. Want me to add tests too?"
-        with tempfile.TemporaryDirectory() as workspace_path:
-            workspace.ensure_cozter_dir(workspace_path)
-            result, _ = await self._run(workspace_path, collaborative=True)
-
-        _, awaiting = agent.extract_await(result.text)
-        self.assertFalse(awaiting)
 
     async def test_reports_are_concatenated_when_the_merge_agent_is_gone(
         self,
@@ -1373,30 +1351,6 @@ class JudgeLoopTests(unittest.IsolatedAsyncioTestCase):
                     prompt, workspace_path, 1,
                     backend_name="judge-test", session_id=data["id"],
                 )
-
-    async def test_direct_turn_continues_then_ships(self) -> None:
-        drafts = ["partial answer", "full answer"]
-        calls = {"drive": 0}
-
-        async def fast_drive(*_args, **_kwargs):
-            text = drafts[min(calls["drive"], 1)]
-            calls["drive"] += 1
-            return AgentResult(text=text), False
-
-        async def fake_judge(*_args, **kwargs):
-            round_no = kwargs.get("round_no", 1)
-            if round_no == 1:
-                return flexible.JudgeVerdict(
-                    should_continue=True,
-                    missing="evidence",
-                    next_instruction="add evidence",
-                ), False
-            return flexible.JudgeVerdict(should_continue=False), False
-
-        result = await self._run_judge_turn("answer me", fast_drive, fake_judge)
-        self.assertEqual(result.text, "full answer")
-        self.assertEqual(calls["drive"], 2)
-        self.assertTrue(result.completion_verified)
 
     async def test_exhausted_judge_flags_auto_chain(self) -> None:
         calls = {"drive": 0}

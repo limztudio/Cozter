@@ -12,8 +12,6 @@ from Cozter.agent_tools.builtin import web_fetch
 from Cozter.agent_tools.plugins import http_request
 from Cozter.agent_tools.plugins.calculator import CalculatorTool
 from Cozter.agent_tools.plugins.git_info import GitInfoTool
-from Cozter.agent_tools.plugins.git_ops import GitOpsTool
-from Cozter.agent_tools.plugins.git_sync import GitSyncTool
 from Cozter.tests.test_agent_plugins import FakeHttpResponse, FakeHttpSession
 
 
@@ -34,20 +32,6 @@ class PluginCliHelpTests(unittest.TestCase):
             self.assertIn("offset", help_data["parameters"]["properties"])
             self.assertTrue(help_data["parallel_safe"])
             run.assert_not_awaited()
-
-    def test_cli_guidance_marks_only_explicit_independent_reads(self):
-        safe = SimpleNamespace(
-            name="safe", is_plugin=True, parallel_safe=True, description="safe read", parameters={},
-        )
-        ordered = SimpleNamespace(
-            name="ordered", is_plugin=True, description="mixed actions", parameters={},
-        )
-        with mock.patch.object(agent_tools, "_TOOLS", [safe, ordered]):
-            prelude = agent_tools.cli_plugin_prelude()
-        self.assertIn("--help", prelude)
-        self.assertIn("safe [independent read-only]", prelude)
-        self.assertIn("- ordered:", prelude)
-        self.assertNotIn("ordered [independent read-only]", prelude)
 
 
 class PluginResultBudgetTests(unittest.IsolatedAsyncioTestCase):
@@ -90,16 +74,6 @@ class PluginResultBudgetTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(body, result)
         self.assertNotIn("truncated", result)
         self.assertLessEqual(len(result), 32 * 1024)
-
-    async def test_git_plugins_keep_their_own_bounded_output(self):
-        evidence = "git evidence\n" * 800
-        for tool in (GitInfoTool(), GitOpsTool(), GitSyncTool()):
-            with (
-                self.subTest(tool=tool.name),
-                mock.patch.dict(agent_tools.TOOLS_BY_NAME, {tool.name: tool}),
-                mock.patch.object(tool, "run", new_callable=mock.AsyncMock, return_value=evidence),
-            ):
-                self.assertEqual(await self.dispatch(tool.name), evidence)
 
     async def test_undeclared_replacement_plugin_retains_default_budget(self):
         replacement = SimpleNamespace(

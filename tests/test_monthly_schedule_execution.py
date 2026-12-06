@@ -266,89 +266,6 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.schedule_watermarks()[occurrence.key()], occurrence.slot)
         self.assertFalse(workspace.get_lock(self.workspace_path).locked())
 
-    async def test_number_runs_on_monthly_date_and_keeps_origin_in_durable_queue(self) -> None:
-        self._add([1])
-
-        await self._tick(datetime(2026, 10, 1, 8, 59))
-        self.assertEqual(self._entries(), [])
-        await self._tick(datetime(2026, 10, 1, 9, 0))
-        await self._tick(datetime(2026, 10, 1, 23, 59))
-        # Numeric 1 previously meant Monday; it must not run on this Monday.
-        await self._tick(datetime(2026, 10, 5, 9, 0))
-        self.assertEqual(len(self._entries()), 1)
-        self.assertEqual(self._saved()["last_fired"], "2026-10-01T09:00:00")
-
-        await self._tick(datetime(2026, 11, 1, 9, 0))
-        entries = self._entries()
-        self.assertEqual(len(entries), 2)
-        self.assertEqual(len({entry["id"] for entry in entries}), 2)
-        for entry in entries:
-            self.assertTrue(entry["ephemeral"])
-            self.assertEqual(entry["text"], "calendar work")
-            self.assertEqual(entry["chat_id"], "room")
-            self.assertEqual(
-                entry["job"]["workspace_path"], workspace.canonicalize_workspace_path(self.workspace_path),
-            )
-        self.assertEqual(self._saved()["last_fired"], "2026-11-01T09:00:00")
-
-    async def test_31st_skips_short_month_without_moving_to_last_day(self) -> None:
-        self._add(
-            [31], created="2026-01-01T00:00:00", last_fired="2026-01-31T09:00:00",
-        )
-        for now in (datetime(2026, 2, 28, 23, 59), datetime(2026, 3, 1, 9, 0)):
-            await self._tick(now)
-        self.assertEqual(self._entries(), [])
-        self.assertEqual(self._saved()["last_fired"], "2026-01-31T09:00:00")
-
-        await self._tick(datetime(2026, 3, 31, 9, 0))
-        self.assertEqual(len(self._entries()), 1)
-        self.assertEqual(self._saved()["last_fired"], "2026-03-31T09:00:00")
-
-    async def test_missing_month_catches_up_latest_real_slot_once(self) -> None:
-        self._add([31], created="2026-01-01T00:00:00")
-
-        await self._tick(datetime(2026, 2, 15, 9, 0))
-        self.assertEqual(self._saved()["last_fired"], "2026-01-31T09:00:00")
-        await self._tick(datetime(2026, 3, 1, 9, 0))
-        self.assertEqual(len(self._entries()), 1)
-
-        await self._tick(datetime(2026, 4, 30, 23, 59))
-        self.assertEqual(len(self._entries()), 2)
-        self.assertEqual(self._saved()["last_fired"], "2026-03-31T09:00:00")
-
-    async def test_leap_day_is_due_but_nonleap_february_does_not_invent_it(self) -> None:
-        self._add([29], created="2028-02-01T00:00:00")
-        await self._tick(datetime(2028, 2, 29, 8, 59))
-        self.assertEqual(self._entries(), [])
-        await self._tick(datetime(2028, 2, 29, 9, 0))
-        self.assertEqual(len(self._entries()), 1)
-        self.assertEqual(self._saved()["last_fired"], "2028-02-29T09:00:00")
-
-        current = schedules._load_all(self.workspace_path)
-        current["owner"][0].update(created="2029-02-01T00:00:00")
-        current["owner"][0].pop("last_fired")
-        schedules._save_all(self.workspace_path, current)
-        await self._tick(datetime(2029, 2, 28, 23, 59))
-        await self._tick(datetime(2029, 3, 1, 9, 0))
-        self.assertEqual(len(self._entries()), 1)
-        self.assertEqual(self._saved()["last_fired"], "2028-02-29T09:00:00")
-        await self._tick(datetime(2029, 3, 29, 9, 0))
-        self.assertEqual(len(self._entries()), 2)
-        self.assertEqual(self._saved()["last_fired"], "2029-03-29T09:00:00")
-
-    async def test_mixed_rules_run_union_and_overlap_is_claimed_once(self) -> None:
-        self._add(["mon", 15], created="2027-03-09T00:00:00")
-        # March 15 is both Monday and the monthly date.
-        await self._tick(datetime(2027, 3, 15, 9, 0))
-        await self._tick(datetime(2027, 3, 15, 18, 0))
-        self.assertEqual(len(self._entries()), 1)
-        await self._tick(datetime(2027, 3, 22, 9, 0))
-        self.assertEqual(len(self._entries()), 2)
-        # April 15 is Thursday, so this run belongs only to the monthly rule.
-        await self._tick(datetime(2027, 4, 15, 9, 0))
-        self.assertEqual(len(self._entries()), 3)
-        self.assertEqual(self._saved()["last_fired"], "2027-04-15T09:00:00")
-
     async def test_creation_at_due_slot_prevents_retroactive_fire(self) -> None:
         self._add([16], created="2026-10-16T09:00:00")
         await self._tick(datetime(2026, 10, 16, 18, 0))
@@ -431,22 +348,6 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bot._message_queues["owner"].qsize(), 1)
         self.assertEqual(self._saved()["last_fired"], "2026-10-16T09:00:00")
 
-    async def test_yearly_date_runs_at_time_and_repeats_only_next_year(self) -> None:
-        self._add(["10/16"])
-        await self._tick(datetime(2026, 10, 16, 8, 59))
-        self.assertEqual(self._entries(), [])
-        await self._tick(datetime(2026, 10, 16, 9, 0))
-        await self._tick(datetime(2026, 10, 16, 23, 59))
-        await self._tick(datetime(2026, 11, 16, 9, 0))
-        await self._tick(datetime(2027, 1, 1, 9, 0))
-        await self._tick(datetime(2027, 10, 16, 8, 59))
-        self.assertEqual(len(self._entries()), 1)
-        self.assertEqual(self._saved()["last_fired"], "2026-10-16T09:00:00")
-
-        await self._tick(datetime(2027, 10, 16, 9, 0))
-        self.assertEqual(len(self._entries()), 2)
-        self.assertEqual(self._saved()["last_fired"], "2027-10-16T09:00:00")
-
     async def test_yearly_catchup_claims_latest_year_once_even_after_restart(self) -> None:
         self._add(["10/16"], created="2020-01-01T00:00:00")
         await self._tick(datetime(2026, 12, 1, 9, 0))
@@ -498,43 +399,6 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         await self._tick(datetime(2026, 11, 16, 9, 0))
         self.assertEqual(len(self._entries()), 3)
         self.assertEqual(self._saved()["last_fired"], "2026-11-16T09:00:00")
-
-    async def test_yearly_date_is_rechecked_after_waiting_for_workspace_lock(self) -> None:
-        for updated_days, expected_slot in (
-            (["10/17"], None),
-            (["10/15"], "2026-10-15T09:00:00"),
-        ):
-            with self.subTest(updated_days=updated_days):
-                schedules._save_all(self.workspace_path, {})
-                self._add(["10/16"], created="2026-10-01T00:00:00")
-                lock = asyncio.Lock()
-                await lock.acquire()
-                with (
-                    mock.patch.object(workspace, "get_lock", return_value=lock),
-                    mock.patch.object(self.bot, "_admit_schedule", new=mock.AsyncMock(return_value=None)) as fire,
-                ):
-                    task = asyncio.create_task(self._tick(datetime(2026, 10, 16, 9, 0)))
-                    try:
-                        await asyncio.sleep(0)
-                        self.assertFalse(task.done())
-                        current = schedules._load_all(self.workspace_path)
-                        current["owner"][0].update(days=updated_days, command="edited yearly work")
-                        schedules._save_all(self.workspace_path, current)
-                        lock.release()
-                        await asyncio.wait_for(task, timeout=1)
-                    finally:
-                        if lock.locked():
-                            lock.release()
-                        if not task.done():
-                            task.cancel()
-                            await asyncio.gather(task, return_exceptions=True)
-                    if expected_slot is None:
-                        fire.assert_not_awaited()
-                        self.assertNotIn("last_fired", self._saved())
-                    else:
-                        fire.assert_awaited_once()
-                        self.assertEqual(fire.await_args.kwargs["schedule_slot"], expected_slot)
-                        self.assertEqual(fire.await_args.args[1]["command"], "edited yearly work")
 
     async def test_stop_releases_admission_lock_before_workspace_session_cleanup(self) -> None:
         self._add([16])

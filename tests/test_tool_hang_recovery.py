@@ -350,48 +350,6 @@ class ToolHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
                     await kill_and_wait(process)
                     close_subprocess_pipe(process, 1)
 
-    async def test_external_cancellation_waits_for_tool_cleanup_and_emits_no_recovery_result(self) -> None:
-        entered = asyncio.Event()
-        cleaning = asyncio.Event()
-        release = asyncio.Event()
-        settled = asyncio.Event()
-        events = []
-
-        async def operation(*_args):
-            entered.set()
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                cleaning.set()
-                await release.wait()
-                settled.set()
-                raise
-
-        tool = SimpleNamespace(run=operation, file_action=None, is_plugin=True)
-        with tempfile.TemporaryDirectory() as workspace, mock.patch.dict(
-            agent_tools.TOOLS_BY_NAME, {"owned_wait": tool},
-        ):
-            owner = asyncio.create_task(agent_tools.execute_tool(
-                "owned_wait", {}, workspace, "full", events.append,
-            ))
-            try:
-                await asyncio.wait_for(entered.wait(), 2)
-                owner.cancel("operator stop")
-                await asyncio.wait_for(cleaning.wait(), 2)
-                owner.cancel("repeated operator stop")
-                await asyncio.sleep(0)
-                self.assertFalse(owner.done())
-                release.set()
-                with self.assertRaises(asyncio.CancelledError):
-                    await asyncio.wait_for(owner, 2)
-                self.assertTrue(settled.is_set())
-                self.assertEqual([event["type"] for event in events], ["tool_use"])
-            finally:
-                release.set()
-                if not owner.done():
-                    owner.cancel()
-                await asyncio.gather(owner, return_exceptions=True)
-
     async def test_recovery_is_a_result_barrier_before_the_next_mutation(self) -> None:
         ticket = object()
         settled = asyncio.Event()

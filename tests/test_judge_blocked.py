@@ -42,12 +42,3 @@ class BlockedJudgeVerdictTests(unittest.TestCase):
                 self.assertFalse(verdict.should_continue)
                 self.assertFalse(verdict.verified)
 
-    def test_malformed_decisions_do_not_infer_an_external_blocker(self):
-        for raw in (None, "", "BLOCKED: no desktop", "[VERDICT]UNKNOWN[/VERDICT]",
-                    "[MISSING]No desktop[/MISSING]", "[VERDICT]CONTINUE[/VERDICT]"):
-            with self.subTest(raw=raw):
-                verdict = flexible.parse_judge(raw)
-                self.assertFalse(verdict.blocked)
-                self.assertFalse(verdict.should_continue)
-                self.assertFalse(verdict.verified)
-

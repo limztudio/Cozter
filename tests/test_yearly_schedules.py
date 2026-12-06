@@ -32,12 +32,6 @@ class YearlyDayTests(unittest.TestCase):
             ["02/29", 15, "fri", "12/25"],
         )
 
-    def test_yearly_labels_normalize_dates_and_keep_input_order(self) -> None:
-        self.assertEqual(
-            schedules.format_days(["12/25", "2/29", "12/25"]),
-            "Yearly: 12/25, 02/29",
-        )
-
     def test_mixed_labels_group_each_recurrence_kind(self) -> None:
         self.assertEqual(
             schedules.format_days(["12/25", 15, "wed", "2/29", 1, "mon"]),

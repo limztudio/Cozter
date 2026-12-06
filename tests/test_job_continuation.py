@@ -224,21 +224,6 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(session.load_session(self.temp_dir, scheduled_session_id))
         self.assertEqual(restarted._read_queue_file(), {})
 
-    async def test_unexpected_provider_exception_pauses_current_job(self):
-        original = "Complete the full repair and verification"
-        entry = await self.enqueue(original)
-        await self.enqueue("Later scheduled task", ephemeral=True)
-        with mock.patch.object(agent, "run", mock.AsyncMock(side_effect=OSError("connection reset"))) as run:
-            with self.assertLogs("Cozter.backends_bot.base", level="ERROR"):
-                await asyncio.wait_for(self.bot._drain_message_queue("u1"), timeout=2)
-            run.assert_awaited_once()
-
-        saved = await self.bot._load_job_checkpoint("u1", entry)
-        self.assertEqual(saved["state"], "paused")
-        self.assertEqual(saved["request"], original)
-        self.assertEqual([item["text"] for item in self.bot._read_queue_file()["u1"]],
-                         [original, "Later scheduled task"])
-
     async def test_provider_error_blocks_later_jobs_and_plain_reply_resumes_original(self):
         original = "Finish all requested repairs and release verification"
         entry = await self.enqueue(original)

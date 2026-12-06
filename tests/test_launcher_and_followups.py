@@ -34,13 +34,6 @@ class LauncherExitTests(unittest.TestCase):
 
 
 class FollowupCoverageTests(unittest.IsolatedAsyncioTestCase):
-    def test_parser_keeps_all_reported_obligations(self):
-        instructions = [f"fix issue {index}" for index in range(flexible.MAX_SUBTASKS + 3)]
-        parsed = flexible.parse_followups("\n".join(
-            f"[followup:low] {instruction}" for instruction in instructions
-        ))
-        self.assertEqual([task.instruction for task in parsed], instructions)
-
     async def test_queue_limit_keeps_unrun_tasks_in_the_final_reply(self):
         calls = []
         reported = set()

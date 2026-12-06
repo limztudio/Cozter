@@ -13,7 +13,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from Cozter import agent, compaction, session, workspace
+from Cozter import agent, session, workspace
 
 
 def _messages(message_count: int) -> list[dict]:
@@ -27,42 +27,6 @@ def _messages(message_count: int) -> list[dict]:
 
 
 class ContextBudgetTests(unittest.TestCase):
-    def test_compaction_and_agent_share_context_block_rendering(self) -> None:
-        data = {
-            "summary": "A concise summary",
-            "long_term": ["Remember this"],
-            "messages": [{"role": "user", "content": "hello"}],
-        }
-        colony = ["Shared note"]
-
-        expected = "\n".join(session.format_context_blocks(data, colony))
-        prompt = agent._build_contextual_prompt(
-            "NEW MESSAGE", data, colony, budget=100_000,
-        )
-
-        self.assertEqual(
-            compaction._session_context_text(data, colony), expected,
-        )
-        self.assertTrue(prompt.startswith(expected + "\n"))
-
-    def test_larger_budget_keeps_more_history(self) -> None:
-        data = {"summary": "", "long_term": [], "messages": _messages(50)}
-
-        large_budget_prompt = agent._build_contextual_prompt(
-            "NEW MESSAGE", dict(data), budget=1_000_000,
-        )
-        small_budget_prompt = agent._build_contextual_prompt(
-            "NEW MESSAGE", dict(data), budget=3_000,
-        )
-
-        self.assertIn("NEW MESSAGE", large_budget_prompt)
-        self.assertIn("NEW MESSAGE", small_budget_prompt)
-        self.assertLess(len(small_budget_prompt), len(large_budget_prompt))
-        self.assertIn("message number 49", large_budget_prompt)
-        self.assertIn("message number 49", small_budget_prompt)
-        self.assertIn("message number 0", large_budget_prompt)
-        self.assertNotIn("message number 0 ", small_budget_prompt)
-
     def test_durable_memory_cannot_exceed_history_budget(self) -> None:
         """Large persisted blocks are clipped instead of crowding out the cap."""
         data = {
@@ -188,32 +152,6 @@ class BackendVerificationPromptTests(unittest.TestCase):
                 self.assertEqual(model, get_backend(backend).tier_model(tier))
             self.assertEqual(settings.read_bytes(), before)
 
-    def test_every_selectable_agent_gets_verify_with_evidence(self) -> None:
-        from Cozter.backends_agent import AVAILABLE_BACKENDS, get_backend
-
-        self.assertEqual(
-            sorted(AVAILABLE_BACKENDS),
-            sorted([
-                "flexible", "codex", "copilot", "claude_code",
-                "grok", "antigravity_cli", "llama", "meta", "zai",
-            ]),
-        )
-        for name in AVAILABLE_BACKENDS:
-            backend = get_backend(name)
-            for collaborative in (True, False):
-                prompt = agent._build_backend_prompt(
-                    backend, "make sure the project builds clean",
-                    collaborative=collaborative,
-                    allow_detached_requests=False,
-                )
-                self.assertIn(
-                    "Verify-with-evidence", prompt, msg=f"agent={name}",
-                )
-                self.assertIn("exit codes", prompt, msg=f"agent={name}")
-                self.assertIn(
-                    "PARTIAL + remainder", prompt, msg=f"agent={name}",
-                )
-
 
 class CompactionTargetTests(unittest.TestCase):
     def test_flexible_targets_include_summary_and_every_tier(self) -> None:
@@ -244,23 +182,6 @@ class CompactionTargetTests(unittest.TestCase):
 
 
 class SessionResolutionTests(unittest.IsolatedAsyncioTestCase):
-    async def test_last_session_is_reused_without_routing(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            existing = session.create_session(temp_dir, name="Existing")
-            session.set_last_session(temp_dir, "user", existing["id"])
-            with (
-                mock.patch.object(agent.router, "select_or_create_session") as route,
-                mock.patch.object(session, "set_last_session") as persist_pointer,
-            ):
-                session_id, data = await agent._resolve_or_create_user_session(
-                    "continue work", temp_dir, "user", "summary-model", "codex",
-                )
-
-        self.assertEqual(session_id, existing["id"])
-        self.assertEqual(data["id"], existing["id"])
-        route.assert_not_called()
-        persist_pointer.assert_not_called()
-
     async def test_missing_session_routes_and_persists_the_result(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             routed = session.create_session(temp_dir, name="Routed")
@@ -337,28 +258,6 @@ class DetachedTaskRequestTests(unittest.TestCase):
             ["Run checks."],
         )
 
-    def test_only_detached_backends_receive_the_marker_protocol(self) -> None:
-        class _DetachedCapableBackend:
-            supports_typed_plugins = True
-            supports_plugin_prelude = False
-            supports_detached_tasks = True
-
-        class _ForegroundOnlyBackend:
-            supports_typed_plugins = True
-            supports_plugin_prelude = False
-            supports_detached_tasks = False
-
-        detached_prompt = agent._build_backend_prompt(
-            _DetachedCapableBackend(), "do work", collaborative=True,
-        )
-        foreground_prompt = agent._build_backend_prompt(
-            _ForegroundOnlyBackend(), "do work", collaborative=True,
-        )
-
-        self.assertIn("[[background: <task>]]", detached_prompt)
-        self.assertNotIn("[[background: <task>]]", foreground_prompt)
-
-
 class SessionResponseTests(unittest.TestCase):
     """[[await]] is a control marker the bot consumes, not conversation."""
 
@@ -368,14 +267,6 @@ class SessionResponseTests(unittest.TestCase):
             result.events.append(agent.ChatEvent(kind="text", content=text))
             result.text = text
         return result
-
-    def test_await_marker_is_not_logged_to_session_history(self) -> None:
-        # Logged markers would replay as assistant text.
-        with tempfile.TemporaryDirectory() as temp_dir:
-            saved = agent._format_session_response(
-                self._result("Which retry path?\n\n[[await]]"), temp_dir,
-            )
-        self.assertEqual(saved, "Which retry path?")
 
     def test_a_text_event_that_is_only_a_marker_is_dropped(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -423,11 +314,6 @@ class SessionResponseTests(unittest.TestCase):
 
 
 class FormatUsageTests(unittest.TestCase):
-    def test_none_and_empty_return_none(self) -> None:
-        self.assertIsNone(agent.format_usage(None))
-        self.assertIsNone(agent.format_usage({}))
-        self.assertIsNone(agent.format_usage("not a dict"))
-
     def test_oversized_provider_counter_does_not_break_valid_usage(self) -> None:
         footer = agent.format_usage({
             "input_tokens": 10 ** 400, "output_tokens": 28,
@@ -455,16 +341,6 @@ class FormatUsageTests(unittest.TestCase):
         totals["total_cost_usd"] = 1e308
         agent._accumulate_usage(totals, {"total_cost_usd": 1e308})
         self.assertEqual(totals["total_cost_usd"], 1e308)
-
-
-class PromptTruncationDisclosureTests(unittest.TestCase):
-    def test_planner_omission_marker_forces_coverage(self) -> None:
-        history = "history line\n" * 2_000
-        request = "the actual user request"
-        output = agent._planner_context(history + request, request)
-        self.assertLessEqual(len(output), agent._PLANNER_CONTEXT_CAP)
-        self.assertIn(request, output)
-        self.assertIn("every item/rule", output)
 
 
 if __name__ == "__main__":

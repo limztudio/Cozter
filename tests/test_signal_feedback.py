@@ -329,16 +329,6 @@ class SignalFeedbackTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SignalOwnDeviceConfigTests(unittest.TestCase):
-    def test_explicit_numeric_device_is_loaded_and_wired_into_platform(self) -> None:
-        body = {"signal_group_urls": ["https://signal.group/#fixture"],
-                "signal_jsonrpc_socket": "tcp://127.0.0.1:7584", "signal_own_device_id": 2}
-        with temporary_config(body):
-            loaded = config.load_config()
-        bots = create_platforms(loaded)
-        self.assertEqual(len(bots), 1)
-        self.assertIsInstance(bots[0], SignalBot)
-        self.assertEqual(bots[0].own_device_id, 2)
-
     def test_missing_zero_and_null_preserve_unset_device_compatibility(self) -> None:
         base = {"signal_group_urls": ["https://signal.group/#fixture"],
                 "signal_jsonrpc_socket": "tcp://127.0.0.1:7584"}

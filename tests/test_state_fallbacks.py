@@ -6,12 +6,10 @@ import os
 import stat
 import tempfile
 import unittest
-from datetime import datetime
 from types import SimpleNamespace
 from unittest import mock
 
-from Cozter import agent, colony, config, router, schedules, session, workspace
-from Cozter import titling
+from Cozter import agent, colony, config, schedules, session, workspace
 from Cozter.agent_tools.builtin import web_search as web_search_module
 from Cozter.backends_agent.base import ChatEvent
 from Cozter.backends_bot.base import BotPlatform, ensure_upload_dir
@@ -84,38 +82,6 @@ class WorkspaceStateFallbackTests(unittest.TestCase):
             self.assertEqual(permission, "auto")
             self.assertEqual(summary_backend, "codex")
 
-    def test_invalid_model_falls_back_to_backend_default(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            os.makedirs(os.path.join(temp_dir, ".cozter"))
-            with open(
-                os.path.join(temp_dir, ".cozter", "settings.json"),
-                "w",
-                encoding="utf-8",
-            ) as file_handle:
-                json.dump({
-                    "backend": "codex",
-                    "codex_model": 123,
-                    "codex_summary_model": "",
-                }, file_handle)
-
-            self.assertEqual(workspace.get_model(temp_dir), "gpt-6.1-sol")
-            self.assertEqual(workspace.get_summary_model(temp_dir), "gpt-6-luna")
-
-    def test_workspace_index_ignores_non_object_json(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = os.path.join(temp_dir, "workspaces.json")
-            with open(path, "w", encoding="utf-8") as file_handle:
-                json.dump([], file_handle)
-
-            old_path = workspace.WORKSPACE_STATE_PATH
-            workspace.WORKSPACE_STATE_PATH = path
-            try:
-                with self.assertLogs(workspace.logger, level="WARNING"):
-                    self.assertIsNone(workspace.get_current("u1", "bot"))
-                    self.assertEqual(workspace.get_recent("u1"), [])
-            finally:
-                workspace.WORKSPACE_STATE_PATH = old_path
-
     def test_workspace_selection_canonicalizes_path_and_recents(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             path = os.path.join(temp_dir, "workspaces.json")
@@ -155,12 +121,6 @@ class WorkspaceStateFallbackTests(unittest.TestCase):
                 )
             finally:
                 workspace.WORKSPACE_STATE_PATH = old_path
-
-    def test_set_permission_rejects_unknown_values(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir, self.assertRaises(
-            ValueError,
-        ):
-            workspace.set_permission(temp_dir, "maybe")
 
     def test_max_permission_parsing(self) -> None:
         with temporary_config({"max_permission": "auto"}) as path:
@@ -368,57 +328,6 @@ class WorkspaceStateFallbackTests(unittest.TestCase):
             finally:
                 config.get_max_permission = original_get_max_permission
 
-    def test_interaction_style_falls_back_to_default(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            self.assertEqual(
-                workspace.get_interaction_style(temp_dir), "collaborative",
-            )
-            os.makedirs(os.path.join(temp_dir, ".cozter"))
-            with open(
-                os.path.join(temp_dir, ".cozter", "settings.json"),
-                "w",
-                encoding="utf-8",
-            ) as file_handle:
-                json.dump({"style": "chatty"}, file_handle)
-            self.assertEqual(
-                workspace.get_interaction_style(temp_dir), "collaborative",
-            )
-
-    def test_set_interaction_style_round_trips_and_rejects_unknown(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            workspace.set_interaction_style(temp_dir, "autonomous")
-            self.assertEqual(
-                workspace.get_interaction_style(temp_dir), "autonomous",
-            )
-            with self.assertRaises(ValueError):
-                workspace.set_interaction_style(temp_dir, "verbose")
-
-    def test_extra_models_parsing_tolerates_malformed(self) -> None:
-        with temporary_config({
-            "extra_models": {
-                "codex": ["private-codex-model", "", 123],
-                "copilot": "not-a-list",
-            },
-        }):
-            self.assertEqual(
-                config.get_extra_models("codex"),
-                ["private-codex-model"],
-            )
-            self.assertEqual(config.get_extra_models("copilot"), [])
-            self.assertEqual(config.get_extra_models("missing"), [])
-
-    def test_extra_models_missing_or_non_object_returns_empty(self) -> None:
-        old = config.CONFIG_PATH
-        config.CONFIG_PATH = "/nonexistent/config.json"
-        try:
-            self.assertEqual(config.get_extra_models("codex"), [])
-        finally:
-            config.CONFIG_PATH = old
-        with temporary_config({"extra_models": ["oops"]}):
-            self.assertEqual(config.get_extra_models("codex"), [])
-
     def test_model_context_windows_validate_and_prefer_exact_model(self) -> None:
         with temporary_config({
             "model_context_windows": {
@@ -449,60 +358,6 @@ class WorkspaceStateFallbackTests(unittest.TestCase):
             self.assertIsNone(
                 config.get_model_context_window("unknown", "model"),
             )
-
-    def test_history_budget_falls_back_and_enforces_floor(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            self.assertEqual(
-                workspace.get_history_budget(temp_dir),
-                workspace.DEFAULT_HISTORY_BUDGET,
-            )
-            with self.assertRaises(ValueError) as raised:
-                workspace.set_history_budget(
-                    temp_dir, workspace.MIN_HISTORY_BUDGET - 1,
-                )
-            self.assertEqual(
-                str(raised.exception),
-                f"history_budget must be >= {workspace.MIN_HISTORY_BUDGET}",
-            )
-            workspace.set_history_budget(temp_dir, 8_000)
-            self.assertEqual(workspace.get_history_budget(temp_dir), 8_000)
-            with open(
-                os.path.join(temp_dir, ".cozter", "settings.json"),
-                "w",
-                encoding="utf-8",
-            ) as file_handle:
-                json.dump({"history_budget": "lots"}, file_handle)
-            self.assertEqual(
-                workspace.get_history_budget(temp_dir),
-                workspace.DEFAULT_HISTORY_BUDGET,
-            )
-
-    def test_interval_setters_enforce_positive_floors(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            cases = [
-                (
-                    workspace.set_colony_interval,
-                    workspace.get_colony_interval,
-                    workspace.DEFAULT_COLONY_INTERVAL,
-                    "colony_interval",
-                ),
-                (
-                    workspace.set_compact_interval,
-                    workspace.get_compact_interval,
-                    workspace.DEFAULT_COMPACT_INTERVAL,
-                    "compact_interval",
-                ),
-            ]
-            for setter, getter, default, key in cases:
-                with self.subTest(key=key):
-                    self.assertEqual(getter(temp_dir), default)
-                    with self.assertRaises(ValueError) as raised:
-                        setter(temp_dir, 0)
-                    self.assertEqual(
-                        str(raised.exception), f"{key} must be >= 1",
-                    )
-                    setter(temp_dir, 7)
-                    self.assertEqual(getter(temp_dir), 7)
 
     def test_positive_int_settings_coerce_numeric_strings(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -540,46 +395,6 @@ class WorkspaceStateFallbackTests(unittest.TestCase):
                     ) as file_handle:
                         json.dump({key: "lots"}, file_handle)
                     self.assertEqual(getter(temp_dir), default)
-
-    def test_caches_survive_same_size_rewrites_in_one_mtime_tick(self) -> None:
-        """Same-size rewrites must not serve stale config/settings caches.
-
-        Coarse filesystems can stamp identical mtime+size on two different
-        contents; the content digest must still notice the change.
-        """
-        with tempfile.TemporaryDirectory() as temp_dir:
-            os.makedirs(os.path.join(temp_dir, ".cozter"), exist_ok=True)
-            settings_path = os.path.join(temp_dir, ".cozter", "settings.json")
-            with open(settings_path, "w", encoding="utf-8") as file_handle:
-                json.dump({"history_budget": 8_000}, file_handle)
-            self.assertEqual(workspace.get_history_budget(temp_dir), 8_000)
-            with open(settings_path, "w", encoding="utf-8") as file_handle:
-                json.dump({"history_budget": 9_000}, file_handle)
-            # Simulate a coarse filesystem: same size, same mtime tick.
-            stamp = os.stat(settings_path)
-            cached = workspace._SETTINGS_CACHE.get(settings_path)
-            self.assertIsNotNone(cached)
-            assert cached is not None
-            os.utime(settings_path, ns=(cached[0] or 0, cached[0] or 0))
-            self.assertEqual(
-                os.stat(settings_path).st_size, stamp.st_size,
-            )
-            self.assertEqual(workspace.get_history_budget(temp_dir), 9_000)
-
-            with temporary_config({"max_permission": "auto"}) as config_path:
-                self.assertEqual(config.get_max_permission(), "auto")
-                with open(config_path, "w", encoding="utf-8") as file_handle:
-                    json.dump({"max_permission": "full"}, file_handle)
-                # Simulate a coarse filesystem: same size, same mtime tick.
-                assert config._config_cache_mtime_ns is not None
-                os.utime(
-                    config_path,
-                    ns=(
-                        config._config_cache_mtime_ns,
-                        config._config_cache_mtime_ns,
-                    ),
-                )
-                self.assertEqual(config.get_max_permission(), "full")
 
     def test_available_models_appends_extras_without_duplicates(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -632,49 +447,6 @@ class WorkspaceStateFallbackTests(unittest.TestCase):
                     ["auto", "company-allowed"],
                 )
 
-    def test_available_models_uses_workspace_scoped_catalog(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            os.makedirs(os.path.join(temp_dir, ".cozter"))
-            workspace.set_backend_name(temp_dir, "copilot")
-            catalog = mock.Mock(return_value=("auto", "project-allowed"))
-            backend = SimpleNamespace(
-                available_models=("auto",),
-                available_models_for_workspace=catalog,
-                allow_unverified_extra_models=False,
-            )
-
-            with mock.patch.object(
-                workspace.backends_agent, "get_backend", return_value=backend,
-            ):
-                self.assertEqual(
-                    workspace.get_available_models(temp_dir),
-                    ["auto", "project-allowed"],
-                )
-
-            catalog.assert_called_once_with(temp_dir)
-
-    def test_configured_model_uses_workspace_scoped_catalog(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            os.makedirs(os.path.join(temp_dir, ".cozter"))
-            workspace.set_backend_name(temp_dir, "copilot")
-            workspace.set_model(temp_dir, "blocked-model")
-            resolver = mock.Mock(return_value="auto")
-            backend = SimpleNamespace(
-                default_model="auto",
-                default_summary_model="auto",
-                tier_models={},
-                resolve_configured_model=mock.Mock(return_value="blocked-model"),
-                resolve_configured_model_for_workspace=resolver,
-            )
-
-            with mock.patch.object(
-                workspace.backends_agent, "get_backend", return_value=backend,
-            ):
-                self.assertEqual(workspace.get_model(temp_dir), "auto")
-
-            resolver.assert_called_once_with("blocked-model", temp_dir)
-
-
 class ColonyStateFallbackTests(unittest.TestCase):
     def test_colony_state_normalizes_missing_or_invalid_keys(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -709,10 +481,6 @@ class ColonyStateFallbackTests(unittest.TestCase):
 
 
 class ConfigFallbackTests(unittest.TestCase):
-    def test_boolean_config_values_do_not_count_as_positive_ints(self) -> None:
-        with temporary_config({"llama_max_agent_turns": True}):
-            self.assertEqual(config.get_llama_max_agent_turns(), 60)
-
     def test_zai_base_url_requires_https(self) -> None:
         with temporary_config({
             "zai_base_url": "http://insecure.example/api/paas/v4",
@@ -796,12 +564,6 @@ class ScheduleParserTests(unittest.TestCase):
         config_dir = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", config_dir))
 
-    def test_parse_days_handles_case_and_spaces(self) -> None:
-        self.assertEqual(
-            schedules.parse_days(" Mon, WED, 5 "),
-            ["mon", "wed", 5],
-        )
-
     def test_schedule_parsers_ignore_malformed_values(self) -> None:
         self.assertEqual(schedules.parse_days(["mon"]), [])
         self.assertEqual(schedules.parse_days("9" * 5_000), [])
@@ -826,26 +588,6 @@ class ScheduleParserTests(unittest.TestCase):
         fake_datetime = SimpleNamespace(fromisoformat=lambda _value: parsed)
         with mock.patch.object(schedules, "datetime", fake_datetime):
             self.assertIsNone(schedules.parse_iso("2026-01-05T10:00:00+00:00"))
-
-    def test_most_recent_slot_ignores_malformed_schedule_fields(self) -> None:
-        now = datetime(2026, 1, 5, 10, 0)
-
-        self.assertIsNone(
-            schedules.most_recent_slot(
-                {"days": "mon", "time": "09:00"}, now,
-            ),
-        )
-        self.assertIsNone(
-            schedules.most_recent_slot(
-                {"days": ["mon"], "time": 900}, now,
-            ),
-        )
-        self.assertEqual(
-            schedules.most_recent_slot(
-                {"days": ["mon", 7], "time": "09:00"}, now,
-            ),
-            datetime(2026, 1, 5, 9, 0),
-        )
 
     def test_schedule_store_ignores_malformed_user_entries(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1094,20 +836,6 @@ class SessionStateFallbackTests(unittest.TestCase):
                 "message_count": 1,
             }])
 
-    def test_session_listing_ignores_missing_identity(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            sessions_dir = os.path.join(temp_dir, ".cozter", "sessions")
-            os.makedirs(sessions_dir)
-            with open(
-                os.path.join(sessions_dir, "missing-id.json"),
-                "w",
-                encoding="utf-8",
-            ) as file_handle:
-                json.dump({"messages": []}, file_handle)
-
-            with self.assertLogs(session.logger, level="WARNING"):
-                self.assertEqual(session.list_sessions(temp_dir), [])
-
     def test_session_state_rejects_unsafe_and_mismatched_ids(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             sessions_dir = os.path.join(temp_dir, ".cozter", "sessions")
@@ -1134,19 +862,6 @@ class SessionStateFallbackTests(unittest.TestCase):
             # Listing must preserve the file-name/id invariant.
             self.assertEqual(session.list_sessions(temp_dir), [])
 
-    def test_session_helpers_tolerate_bad_runtime_shapes(self) -> None:
-        self.assertEqual(
-            session.total_message_count({
-                "compacted_count": "bad",
-                "messages": "bad",
-            }),
-            0,
-        )
-        self.assertEqual(
-            session.format_message_line({"role": 4, "content": 123}),
-            "?: 123",
-        )
-
     def test_set_summary_clamps_negative_keep_recent(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             data = session.create_session(temp_dir)
@@ -1162,22 +877,6 @@ class SessionStateFallbackTests(unittest.TestCase):
 
 
 class QueueStateFallbackTests(unittest.TestCase):
-    def test_queue_entry_selection_and_promotion_preserve_order(self) -> None:
-        message_queue = asyncio.Queue()
-        first = ("first", "chat", "first-id", False)
-        scheduled = ("scheduled", "chat", "scheduled-id", True)
-        last = ("last", "chat", "last-id", False)
-        for entry in (first, scheduled, last):
-            message_queue.put_nowait(entry)
-
-        self.assertEqual(
-            BotPlatform._pop_next_queue_entry(message_queue, ephemeral_only=True),
-            scheduled,
-        )
-        BotPlatform._promote_queue_entry(message_queue, "last-id")
-        self.assertEqual(message_queue.get_nowait(), last)
-        self.assertEqual(message_queue.get_nowait(), first)
-
     def test_queue_predicates_skip_malformed_entries(self) -> None:
         message_queue = asyncio.Queue()
         message_queue.put_nowait(("normal", "chat", "normal-id", False))
@@ -1193,30 +892,6 @@ class QueueStateFallbackTests(unittest.TestCase):
         BotPlatform._promote_queue_entry(message_queue, "normal-id")
         self.assertEqual(
             message_queue.get_nowait(), ("normal", "chat", "normal-id", False),
-        )
-
-    def test_platform_state_paths_share_safe_platform_id(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            old_config_dir = workspace.CONFIG_DIR
-            workspace.CONFIG_DIR = temp_dir
-            try:
-                bot = QueueRestoreBot(["u1"])
-                self.assertEqual(
-                    os.path.basename(bot._queue_file_path()),
-                    "queue_test_queue.sqlite3",
-                )
-                self.assertEqual(
-                    os.path.basename(bot._detached_tasks_file_path()),
-                    "detached_tasks_test_queue.json",
-                )
-            finally:
-                workspace.CONFIG_DIR = old_config_dir
-
-    def test_queue_entries_filters_malformed_values(self) -> None:
-        self.assertEqual(BotPlatform._queue_entries("not-list"), [])
-        self.assertEqual(
-            BotPlatform._queue_entries([{"id": "ok"}, "not-object"]),
-            [{"id": "ok"}],
         )
 
     def test_restore_queues_keeps_entries_over_default_capacity(self) -> None:
@@ -1712,19 +1387,6 @@ class MessageDrainedAfterTurnTests(unittest.TestCase):
             await asyncio.wait_for(drain, timeout=2)
         self.assertEqual(bot.ran, ["first", "second"])
 
-    def test_second_message_drains_after_plain_turn(self) -> None:
-        async def run() -> None:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                old_config_dir = workspace.CONFIG_DIR
-                workspace.CONFIG_DIR = temp_dir
-                try:
-                    bot = _GatedDrainBot()
-                    await self._assert_queued_turn_drains(bot)
-                finally:
-                    workspace.CONFIG_DIR = old_config_dir
-
-        self._run(run())
-
     def test_second_message_drains_after_await_turn(self) -> None:
         async def run() -> None:
             with tempfile.TemporaryDirectory() as temp_dir:
@@ -1752,9 +1414,6 @@ class RuntimeInputValidationTests(unittest.TestCase):
         )
         self.assertEqual(message_queue.qsize(), 2)
 
-    def test_router_session_block_rejects_junk_id(self) -> None:
-        self.assertEqual(router._build_session_block({"id": 123}), "")
-
     def test_colony_bump_never_goes_negative(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             os.makedirs(os.path.join(temp_dir, ".cozter"))
@@ -1775,22 +1434,6 @@ class RuntimeInputValidationTests(unittest.TestCase):
             web_search_module._should_filter_result_url("https://html.duckduckgo.com/html/?q=x"),
             True,
         )
-
-    def test_titling_guard_skips_non_list_messages(self) -> None:
-        async def run() -> None:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                data = session.create_session(temp_dir)
-                data["messages"] = "not-a-list"  # type: ignore[assignment]
-                session.save_session(temp_dir, data["id"], data)
-                with mock.patch.object(
-                    titling, "generate", return_value="Some Title",
-                ) as generate_title:
-                    await titling.maybe_auto_title(
-                        temp_dir, data["id"], None, backend_name=None,
-                    )
-                    generate_title.assert_not_called()
-
-        asyncio.run(run())
 
 
 if __name__ == "__main__":

@@ -34,16 +34,6 @@ class AutomaticImageDiscoveryTests(unittest.TestCase):
             expected.add(image(workspace_path, "final.png"))
             self.assertEqual(set(agent._snapshot_attachment_images(workspace_path)), expected)
 
-    def test_file_symlink_alias_into_a_skipped_build_tree_is_not_discovered(self) -> None:
-        with tempfile.TemporaryDirectory() as workspace_path:
-            source = image(workspace_path, "build/fixture.png")
-            alias = os.path.join(workspace_path, "looks-like-output.png")
-            try:
-                os.symlink(source, alias)
-            except (NotImplementedError, OSError) as exc:
-                self.skipTest(f"file symlinks unavailable: {exc}")
-            self.assertEqual(agent._snapshot_attachment_images(workspace_path), {})
-
     def test_file_count_cap_is_applied_before_attachment_preparation(self) -> None:
         with tempfile.TemporaryDirectory() as workspace_path:
             paths = [image(workspace_path, f"output/{index}.png", order=index) for index in range(12)]

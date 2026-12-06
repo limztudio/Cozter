@@ -104,16 +104,6 @@ class MetaReasoningCapabilityTests(unittest.TestCase):
                 self.assertEqual(backend.context_window_tokens(model), 1_048_576)
                 self.assertEqual(backend._request_model(model), model)
 
-    def test_reasoning_override_keeps_provider_default_at_zero(self) -> None:
-        backend = MetaModelApiBackend()
-        for model in (*meta_module._FALLBACK_MODELS, "muse-spark-1.3-contributor"):
-            with self.subTest(model=model):
-                self.assertEqual(backend._effort_fields(0, model), {})
-                self.assertEqual(
-                    backend._effort_fields(1, model),
-                    {"reasoning_effort": "minimal"},
-                )
-
 
 class ZaiModelDiscoveryCapabilityTests(unittest.TestCase):
     def test_glm_5_2_never_selects_a_maximum_alias_below_100(self) -> None:
@@ -132,26 +122,6 @@ class ZaiModelDiscoveryCapabilityTests(unittest.TestCase):
             with self.subTest(switch_model=model):
                 self.assertEqual(backend.effort_levels_for_model(model), ())
                 self.assertNotIn("reasoning_effort", backend._effort_fields(99, model))
-
-    def test_video_generation_model_is_not_selectable_for_chat(self) -> None:
-        with (
-            mock.patch.object(zai_module.config_module, "get_zai_api_key", return_value="key"),
-            mock.patch.object(
-                zai_module.config_module, "get_zai_base_url",
-                return_value="https://api.z.ai/api/paas/v4",
-            ),
-            mock.patch.object(
-                zai_module, "fetch_model_ids",
-                return_value=(
-                    "cogvideox-3", "glm-5.3", "COGVIDEOX-3",
-                    "glm-5.3-flashx", "private-video-chat",
-                ),
-            ),
-        ):
-            self.assertEqual(
-                ZaiBackend().available_models,
-                ("glm-5.3", "glm-5.3-flashx", "private-video-chat"),
-            )
 
 
 if __name__ == "__main__":

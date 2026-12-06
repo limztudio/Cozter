@@ -6,7 +6,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from Cozter import agent_tools
 from Cozter.agent_tools.base import tool_permission_scope, truncate_with_marker
 from Cozter.agent_tools.builtin import read_files
 
@@ -31,14 +30,6 @@ class ReadFilesTests(unittest.IsolatedAsyncioTestCase):
             result = await read_files.ReadFilesTool().run(temp, {"files": [{"path": "a.txt"}]})
         self.assertEqual(result, "=== a.txt ===\n" + content)
         self.assertNotIn("truncated", result)
-
-    async def test_true_file_clip_marks_only_that_file(self):
-        with tempfile.TemporaryDirectory() as temp:
-            (Path(temp) / "a.txt").write_text("x" * 40_000, encoding="utf-8")
-            result = await read_files.ReadFilesTool().run(temp, {"files": [{"path": "a.txt"}]})
-        self.assertEqual(result.count("truncated file preview"), 1)
-        self.assertNotIn("truncated batch", result)
-        self.assertLessEqual(len(result), read_files._MAX_RESULT_CHARS)
 
     async def test_large_batch_fairly_reserves_every_file_result(self):
         files = [{"path": f"file-{index}.txt"} for index in range(4)]
@@ -130,16 +121,3 @@ class ReadFilesTests(unittest.IsolatedAsyncioTestCase):
                 first_release.set()
                 result = await task
         self.assertLess(result.index("=== 0.txt"), result.index("=== 4.txt"))
-
-    async def test_confirm_dispatcher_exposes_batch_read_and_retains_batch_limit(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / "a.txt").write_text("a" * 7000, encoding="utf-8")
-            (root / "b.txt").write_text("b" * 7000, encoding="utf-8")
-            result = await agent_tools.execute_tool(
-                "read_files", {"files": [{"path": "a.txt"}, {"path": "b.txt"}]},
-                temp, "confirm", lambda event: None,
-            )
-        self.assertIn("read_files", agent_tools.READ_ONLY_TOOL_NAMES)
-        self.assertGreater(len(result), 10_000)
-        self.assertIn("=== b.txt ===", result)

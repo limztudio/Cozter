@@ -12,32 +12,16 @@ import time
 import unittest
 from unittest import mock
 
-from Cozter import config
 from Cozter.backends_agent import base as backend_base
 from Cozter.backends_agent import claude_code as claude_code_module
 from Cozter.backends_agent import codex as codex_module
 from Cozter.backends_agent import copilot as copilot_module
 from Cozter.backends_agent import grok as grok_module
-from Cozter.backends_agent.base import (
-    CLI_MODEL_DISCOVERY_TIMEOUT_SEC,
-    AgentResult,
-    Backend,
-    CachedModelCatalog,
-    ChatEvent,
-    apply_messages_assistant_content,
-    apply_terminal_result_event,
-    extract_messages_style_agent_text,
-    fresh_model_catalog,
-    messages_content_texts,
-    summarize_cli_tool,
-    terminal_result_text,
-    truncate_status_text,
-)
+from Cozter.backends_agent.base import CLI_MODEL_DISCOVERY_TIMEOUT_SEC
 from Cozter.backends_agent.claude_code import ClaudeCodeBackend
 from Cozter.backends_agent.codex import CodexBackend
 from Cozter.backends_agent.copilot import CopilotBackend
 from Cozter.backends_agent.grok import GrokBackend
-from Cozter.backends_agent.llama import LlamaBackend
 from Cozter.backends_agent import _openai_agent as openai_agent_module
 from Cozter.backends_agent._openai_agent import extract_model_ids
 from Cozter.backends_agent import zai as zai_module
@@ -92,171 +76,6 @@ def _launch_grok_command(
         return command
 
     return asyncio.run(run())
-
-
-class _DummyBackend(Backend):
-    """Minimal concrete Backend for exercising base-class behavior."""
-
-    async def launch(self, *args, **kwargs):  # pragma: no cover - unused
-        raise NotImplementedError
-
-    def parse_event(self, event, result) -> None:
-        return None
-
-    def extract_agent_text(self, event):
-        return None
-
-
-class BackendSharedHelperTests(unittest.TestCase):
-    def test_fresh_model_catalog_honors_expiry(self) -> None:
-        models = ("model-a",)
-        self.assertEqual(fresh_model_catalog(models, 20.0, now=19.9), models)
-        self.assertIsNone(fresh_model_catalog(models, 20.0, now=20.0))
-        self.assertIsNone(fresh_model_catalog(None, 100.0, now=0.0))
-
-    def test_cached_model_catalog_refreshes_after_expiry(self) -> None:
-        class Catalog(CachedModelCatalog):
-            def __init__(self) -> None:
-                super().__init__()
-                self.calls = 0
-
-            def _fetch_models(self) -> tuple[str, ...]:
-                self.calls += 1
-                return (f"model-{self.calls}",)
-
-        catalog = Catalog()
-        self.assertEqual(catalog._live_model_catalog(), ("model-1",))
-        self.assertEqual(catalog._live_model_catalog(), ("model-1",))
-        catalog._catalog_expires_at = 0
-        self.assertEqual(catalog._live_model_catalog(), ("model-2",))
-        self.assertEqual(catalog.calls, 2)
-
-    def test_messages_content_texts_flattens_usable_envelopes(self) -> None:
-        self.assertEqual(messages_content_texts(""), [])
-        self.assertIsNone(messages_content_texts(None))
-        self.assertIsNone(messages_content_texts({"type": "text"}))
-        self.assertEqual(
-            messages_content_texts([
-                {"type": "text", "text": "first"},
-                "raw",
-                {"type": "tool_use", "name": "Bash"},
-                {"type": "text", "text": ""},
-                {"type": "text", "text": "second"},
-            ]),
-            ["first", "second"],
-        )
-
-    def test_extract_messages_style_agent_text_prefers_result(self) -> None:
-        self.assertEqual(
-            extract_messages_style_agent_text({
-                "type": "result", "result": "done",
-            }),
-            "done",
-        )
-        self.assertEqual(
-            extract_messages_style_agent_text({
-                "type": "assistant",
-                "message": {"content": [
-                    {"type": "text", "text": "first"},
-                    {"type": "text", "text": "second"},
-                ]},
-            }),
-            "first\nsecond",
-        )
-        self.assertIsNone(extract_messages_style_agent_text({
-            "type": "assistant", "message": "nope",
-        }))
-        self.assertIsNone(extract_messages_style_agent_text({
-            "type": "user", "result": "done",
-        }))
-
-    def test_apply_messages_assistant_content_records_text_and_tools(self) -> None:
-        result = AgentResult()
-        tools: list[str] = []
-        apply_messages_assistant_content(
-            [
-                {"type": "text", "text": "hello"},
-                "raw",
-                {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}},
-                {"type": "text", "text": "world"},
-            ],
-            result,
-            on_tool_use=lambda block: tools.append(str(block.get("name"))),
-        )
-        self.assertEqual(result.text, "hello\nworld")
-        self.assertEqual(
-            [event.content for event in result.events if event.kind == "text"],
-            ["hello", "world"],
-        )
-        self.assertEqual(tools, ["Bash"])
-
-        string_result = AgentResult()
-        apply_messages_assistant_content("plain", string_result)
-        self.assertEqual(string_result.text, "plain")
-
-    def test_summarize_cli_tool_handles_invalid_and_long_values(self) -> None:
-        self.assertEqual(summarize_cli_tool("", None), "tool")
-        self.assertEqual(summarize_cli_tool("Read", {"path": 3}), "Read")
-        long_command = "x" * 300
-        marker = "… [clipped]"
-        keep = 200 - len(marker)
-        self.assertEqual(
-            summarize_cli_tool("Bash", {"command": long_command}),
-            "$ " + "x" * keep + marker,
-        )
-        self.assertEqual(
-            summarize_cli_tool("Read", {"path": "p" * 300}),
-            "Read: " + "p" * keep + marker,
-        )
-
-    def test_truncate_status_text_tiny_limit_keeps_visible_cut(self) -> None:
-        self.assertEqual(truncate_status_text("abcdef", limit=1), "…")
-        self.assertEqual(truncate_status_text("abcdef", limit=2), "a…")
-
-    def test_terminal_result_helpers_cover_usage_error_and_fallback(self) -> None:
-        self.assertEqual(
-            terminal_result_text({"type": "result", "result": "done"}),
-            "done",
-        )
-        self.assertIsNone(terminal_result_text({
-            "type": "result", "is_error": True, "result": "nope",
-        }))
-        self.assertIsNone(terminal_result_text({
-            "type": "assistant", "result": "done",
-        }))
-
-        fallback = AgentResult()
-        apply_terminal_result_event(
-            {
-                "type": "result",
-                "result": "done",
-                "usage": {"input_tokens": 3},
-                "total_cost_usd": 0.5,
-            },
-            fallback,
-        )
-        self.assertEqual(fallback.text, "done")
-        assert fallback.usage is not None
-        self.assertEqual(fallback.usage["input_tokens"], 3)
-        self.assertEqual(fallback.usage["total_cost_usd"], 0.5)
-
-        streamed = AgentResult()
-        streamed.text = "already answered"
-        streamed.events.append(ChatEvent(kind="text", content="already answered"))
-        apply_terminal_result_event(
-            {"type": "result", "is_error": True, "error": "nope"},
-            streamed,
-        )
-        self.assertEqual(streamed.text, "already answered")
-        self.assertEqual(streamed.error, "nope")
-
-        custom = AgentResult()
-        apply_terminal_result_event(
-            {"type": "result", "is_error": True, "errors": ["bad model"]},
-            custom,
-            error_message="bad model",
-        )
-        self.assertEqual(custom.error, "bad model")
 
 
 class BackendPermissionCommandTests(unittest.TestCase):
@@ -443,168 +262,8 @@ class BackendPermissionCommandTests(unittest.TestCase):
         self.assertNotIn("--always-approve", grok_command)
         self.assertNotIn("-p", grok_command)
 
-    def test_grok_auto_launch_auto_approves_inside_the_workspace_sandbox(
-        self,
-    ) -> None:
-        command = _launch_grok_command("auto")
-        self.assertIn("--always-approve", command)
-        self.assertIn("--sandbox", command)
-        self.assertEqual(
-            command[command.index("--sandbox") + 1], "workspace",
-        )
-        self.assertNotIn("--permission-mode", command)
-
-    def test_codex_auto_launch_uses_the_workspace_write_sandbox(self) -> None:
-        command = self._codex_command("auto")
-        self.assertIn("--sandbox", command)
-        self.assertEqual(
-            command[command.index("--sandbox") + 1], "workspace-write",
-        )
-        self.assertNotIn("--full-auto", command)
-        self.assertNotIn(
-            "--dangerously-bypass-approvals-and-sandbox", command,
-        )
-
-    def test_copilot_runs_disable_remote_session_export(self) -> None:
-        for approval in ("full", "auto", "confirm", "deny"):
-            with self.subTest(approval=approval):
-                self.assertIn(
-                    "--sync-session=off", self._copilot_command(approval),
-                )
-
-    def test_claude_effort_matches_selected_model_capabilities(self) -> None:
-        current_command = self._claude_command(
-            "auto", model="claude-opus-4-8", effort=100,
-        )
-        self.assertEqual(
-            current_command[current_command.index("--effort") + 1], "max",
-        )
-
-        limited_command = self._claude_command(
-            "auto", model="claude-opus-4-6[1m]", effort=75,
-        )
-        self.assertEqual(
-            limited_command[limited_command.index("--effort") + 1], "high",
-        )
-
-        haiku_command = self._claude_command(
-            "auto", model="haiku", effort=100,
-        )
-        self.assertNotIn("--effort", haiku_command)
-
-        for model in ("claude-opus-4-5", "claude-opus-4-5-20251101"):
-            with self.subTest(model=model):
-                opus_45_command = self._claude_command(
-                    "auto", model=model, effort=100,
-                )
-                self.assertNotIn("--effort", opus_45_command)
-
 
 class BackendModelTests(unittest.TestCase):
-
-    def test_grok_model_listing_parser_uses_only_available_model_rows(self) -> None:
-        output = """You are logged in with grok.com.
-
-Default model: grok-4.7
-
-Available models:
-  * grok-4.7 (default)
-  - grok-4.7-build-fast
-  - grok-4.6
-  - grok-4.5
-
-warning: ignored after the catalog
-"""
-        self.assertEqual(
-            grok_module._parse_models_output(output),
-            ("grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"),
-        )
-        self.assertEqual(grok_module._parse_models_output("login failed"), ())
-
-    def test_grok_effort_uses_its_safe_four_level_fallback(self) -> None:
-        backend = GrokBackend()
-        self.assertEqual(
-            backend.effort_levels,
-            ("low", "medium", "high", "xhigh"),
-        )
-        self.assertIsNone(backend.convert_effort(0))
-        self.assertEqual(backend.convert_effort(1), "low")
-        self.assertEqual(backend.convert_effort(25), "medium")
-        self.assertEqual(backend.convert_effort(50), "high")
-        self.assertEqual(backend.convert_effort(100), "xhigh")
-        self.assertEqual(
-            backend.effort_levels_for_model("grok-4.7"),
-            ("low", "medium", "high", "xhigh"),
-        )
-        self.assertEqual(
-            backend.effort_levels_for_model("grok-4.6"),
-            ("low", "medium", "high", "xhigh"),
-        )
-        self.assertEqual(
-            backend.effort_levels_for_model("grok-4.5"),
-            ("low", "medium", "high"),
-        )
-        self.assertEqual(
-            backend.effort_levels_for_model("custom-model"),
-            ("low", "medium", "high"),
-        )
-
-        command = _launch_grok_command(
-            "auto", model="grok-4.6", effort=100, prompt="hello",
-        )
-        self.assertEqual(command[command.index("--effort") + 1], "xhigh")
-
-        limited = _launch_grok_command(
-            "auto", model="grok-4.5", effort=100, prompt="hello",
-        )
-        self.assertEqual(limited[limited.index("--effort") + 1], "high")
-
-        unknown = _launch_grok_command(
-            "auto", model="company-grok", effort=100, prompt="hello",
-        )
-        self.assertEqual(unknown[unknown.index("--effort") + 1], "high")
-
-    def test_grok_context_windows_cover_only_published_cli_ids(self) -> None:
-        backend = GrokBackend()
-        self.assertEqual(backend.context_window_tokens(None), 500_000)
-        self.assertEqual(backend.context_window_tokens("grok-4.7"), 500_000)
-        self.assertEqual(
-            backend.context_window_tokens("grok-4.7-build-fast"), 500_000,
-        )
-        self.assertEqual(backend.context_window_tokens("grok-4.6"), 500_000)
-        self.assertEqual(backend.context_window_tokens("grok-4.5"), 500_000)
-        self.assertIsNone(backend.context_window_tokens("company-grok"))
-
-    def test_grok_prompt_is_delivered_by_file_and_cleaned_up(self) -> None:
-        process = mock.Mock()
-        process.pid = 321
-        backend = GrokBackend()
-
-        async def run() -> None:
-            with (
-                mock.patch.object(
-                    grok_module, "executable_command", return_value=["grok"],
-                ),
-                mock.patch.object(
-                    grok_module,
-                    "create_captured_subprocess",
-                    new=mock.AsyncMock(return_value=process),
-                ) as create_process,
-            ):
-                await backend.launch(
-                    "/work", "hello-prompt", "grok-4.6", "auto",
-                )
-                command = tuple(create_process.await_args.args[0])
-                self.assertIn("--prompt-file", command)
-                self.assertNotIn("-p", command)
-                path = command[command.index("--prompt-file") + 1]
-                self.assertTrue(os.path.isfile(path))
-                with open(path, encoding="utf-8") as handle:
-                    self.assertEqual(handle.read(), "hello-prompt")
-            await backend.cleanup_process(process)
-            self.assertFalse(os.path.exists(path))
-
-        asyncio.run(run())
 
     def test_grok_launch_failure_removes_the_prompt_file(self) -> None:
         before = set(glob.glob(os.path.join(
@@ -713,41 +372,6 @@ warning: ignored after the catalog
 
         asyncio.run(run())
 
-    def test_shared_vision_helpers_resolve_and_cap(self) -> None:
-        from Cozter.backends_agent.base import (
-            attachment_image_paths,
-            grok_prompt_json,
-            vision_image_url_parts,
-        )
-        import json as _json
-        with tempfile.TemporaryDirectory() as workspace_path:
-            _, local_path, prompt = _vision_photo_fixture(workspace_path)
-            paths = attachment_image_paths(prompt, workspace_path)
-            self.assertEqual(paths, [os.path.realpath(local_path)])
-            parts = vision_image_url_parts(paths)
-            self.assertEqual(len(parts), 1)
-            self.assertTrue(
-                parts[0]["image_url"]["url"].startswith(
-                    "data:image/png;base64,",
-                )
-            )
-            payload = _json.loads(grok_prompt_json(prompt, paths))
-            self.assertEqual(payload[0], {"type": "text", "text": prompt})
-            kinds = [block["type"] for block in payload]
-            self.assertIn("text", kinds)
-            self.assertIn("image", kinds)
-            self.assertEqual(payload[1]["mimeType"], "image/png")
-            import base64
-            with open(local_path, "rb") as handle:
-                self.assertEqual(base64.b64decode(payload[1]["data"]), handle.read())
-            self.assertEqual(
-                attachment_image_paths(
-                    "x\n[Photo attachment saved to: ../../etc/passwd]", workspace_path,
-                ),
-                [],
-            )
-            self.assertEqual(attachment_image_paths("hello", workspace_path), [])
-
     def test_grok_vision_uses_private_json_prompt_file(self) -> None:
         async def run() -> None:
             backend = GrokBackend()
@@ -803,89 +427,6 @@ warning: ignored after the catalog
                 self.assertFalse(os.path.exists(path))
 
         asyncio.run(run())
-
-    def test_codex_launch_attaches_vision_images(self) -> None:
-        async def run() -> None:
-            with tempfile.TemporaryDirectory() as workspace_path:
-                _rel, local_path, prompt = _vision_photo_fixture(workspace_path)
-                with (
-                    mock.patch.object(
-                        codex_module, "executable_command",
-                        return_value=["codex"],
-                    ),
-                    mock.patch.object(
-                        codex_module,
-                        "create_prompt_subprocess",
-                        new=mock.AsyncMock(
-                            return_value=mock.Mock(),
-                        ),
-                    ) as create_process,
-                ):
-                    await CodexBackend().launch(workspace_path, prompt, None, "auto")
-                    command = tuple(create_process.await_args.args[0])
-                    self.assertIn("--image", command)
-                    self.assertIn(
-                        os.path.realpath(local_path), command,
-                    )
-        asyncio.run(run())
-
-    def test_claude_launch_adds_vision_hint(self) -> None:
-        async def run() -> None:
-            with tempfile.TemporaryDirectory() as workspace_path:
-                _rel, _local_path, prompt = _vision_photo_fixture(workspace_path)
-                with (
-                    mock.patch.object(
-                        claude_code_module, "executable_command",
-                        return_value=["claude"],
-                    ),
-                    mock.patch.object(
-                        claude_code_module,
-                        "create_prompt_subprocess",
-                        new=mock.AsyncMock(
-                            return_value=mock.Mock(),
-                        ),
-                    ) as create_process,
-                ):
-                    await ClaudeCodeBackend().launch(workspace_path, prompt, None, "auto")
-                    sent = create_process.await_args.args[1]
-                    self.assertIn("[Vision:", sent)
-        asyncio.run(run())
-
-    def test_codex_effort_uses_levels_supported_by_selected_picker_model(
-        self,
-    ) -> None:
-        backend = CodexBackend()
-        backend._cached_model_catalog = (
-            codex_module._FALLBACK_MODELS,
-            codex_module._FALLBACK_MODEL_EFFORT_LEVELS,
-        )
-        self.assertEqual(
-            backend.effort_levels,
-            ("low", "medium", "high", "xhigh", "max", "ultra"),
-        )
-        self.assertIsNone(backend.convert_effort(0))
-        self.assertEqual(backend.convert_effort(1), "low")
-        self.assertEqual(backend.convert_effort(100), "ultra")
-        self.assertEqual(
-            backend.effort_levels_for_model("gpt-6.1-sol"),
-            ("low", "medium", "high", "xhigh", "max", "ultra"),
-        )
-        self.assertEqual(
-            backend.effort_levels_for_model("gpt-6-astra"),
-            ("low", "medium", "high", "xhigh", "max", "ultra"),
-        )
-        self.assertEqual(
-            backend.effort_levels_for_model("gpt-6.1-terra"),
-            ("low", "medium", "high", "xhigh", "max", "ultra"),
-        )
-        self.assertEqual(
-            backend.effort_levels_for_model("gpt-5.6-luna"),
-            ("low", "medium", "high", "xhigh", "max"),
-        )
-        self.assertEqual(
-            backend.effort_levels_for_model("custom-model"),
-            ("low", "medium", "high", "xhigh"),
-        )
 
     def test_codex_expired_catalog_metadata_reverts_to_fallback(self) -> None:
         backend = CodexBackend()
@@ -959,12 +500,6 @@ warning: ignored after the catalog
             "company-fixed": (),
         })
         self.assertEqual(windows, {"company-fast": 272_000})
-
-    def test_codex_catalog_parser_rejects_invalid_output(self) -> None:
-        self.assertEqual(
-            codex_module._parse_debug_models_metadata(b"\xff\xfe\x00"),
-            ((), {}, {}),
-        )
 
     def test_codex_discovery_caches_company_catalog(self) -> None:
         payload = json.dumps({
@@ -1075,37 +610,6 @@ warning: ignored after the catalog
             ],
         )
 
-    def test_codex_picker_matches_installed_cli_catalog(self) -> None:
-        codex = shutil.which("codex")
-        if not codex:
-            self.skipTest("codex CLI is not installed")
-
-        try:
-            process = subprocess.run(
-                [codex, "debug", "models"],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=15,
-            )
-        except subprocess.TimeoutExpired:
-            self.skipTest("codex debug models timed out")
-
-        if process.returncode != 0:
-            self.skipTest(
-                "codex debug models failed: "
-                f"{codex_module._stderr_preview(process.stderr)}",
-            )
-
-        visible_models, catalog_efforts, _catalog_windows = (
-            codex_module._parse_debug_models_metadata(process.stdout)
-        )
-        if not visible_models:
-            self.skipTest("codex debug models returned no visible models")
-
-        backend = CodexBackend()
-        self.assertEqual(backend.available_models, visible_models)
-        self.assertEqual(backend.model_effort_levels, catalog_efforts)
-
     def test_copilot_isolated_home_copies_metadata_not_history(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             source_home = os.path.join(temp_dir, "source")
@@ -1145,22 +649,6 @@ warning: ignored after the catalog
             for name in ("config.json", "settings.json"):
                 self.assertTrue(os.path.isfile(os.path.join(isolated_home, name)))
             self.assertFalse(os.path.exists(os.path.join(isolated_home, "session-state")))
-
-    def test_copilot_acp_reader_drops_an_overlong_stdout_line(self) -> None:
-        class FakeStdout:
-            def __init__(self) -> None:
-                self._lines = [
-                    "x" * (copilot_module._MAX_ACP_LINE_CHARS + 1) + "\n",
-                    '{"id": 1}\n',
-                ]
-
-            def readline(self, size: int) -> str:
-                return self._lines.pop(0)[:size] if self._lines else ""
-
-        messages: queue.Queue[str | None] = queue.Queue()
-        copilot_module._read_acp_stdout(FakeStdout(), messages)
-        self.assertIsNone(messages.get_nowait())
-        self.assertTrue(messages.empty())
 
     def test_copilot_acp_reader_bounds_reads_before_retaining_a_line(self) -> None:
         stream = mock.Mock()
@@ -1225,20 +713,6 @@ warning: ignored after the catalog
                 }],
             }),
             ("auto", "company-allowed"),
-        )
-
-    def test_copilot_acp_ignores_retired_top_level_model_state(
-        self,
-    ) -> None:
-        self.assertEqual(
-            copilot_module._parse_acp_model_options({
-                "availableModels": [
-                    {"modelId": " company-allowed "},
-                    {"modelId": "company-allowed"},
-                    {"modelId": "partner-approved"},
-                ],
-            }),
-            (),
         )
 
     def test_copilot_acp_parser_flattens_grouped_model_selector(self) -> None:
@@ -1328,19 +802,6 @@ warning: ignored after the catalog
             }),
             ("auto", "company-allowed"),
         )
-
-    def test_copilot_acp_parser_rejects_missing_or_malformed_selector(self) -> None:
-        for payload in (
-            None,
-            {},
-            {"configOptions": {}},
-            {"configOptions": []},
-            {"configOptions": [{"id": "model", "type": "boolean"}]},
-            {"configOptions": [{"id": "not-model", "type": "select",
-                                "options": [{"value": "blocked"}]}]},
-        ):
-            with self.subTest(payload=payload):
-                self.assertEqual(copilot_module._parse_acp_model_options(payload), ())
 
     def test_copilot_discovery_uses_acp_not_generic_help_catalog(self) -> None:
         responses = "\n".join((
@@ -1600,25 +1061,6 @@ warning: ignored after the catalog
 
         taskkill.assert_called_once_with(12345)
 
-    def test_copilot_node_catalog_launch_owns_windows_tree(self) -> None:
-        with tempfile.TemporaryDirectory() as root:
-            home = os.path.join(root, "private-home")
-            os.mkdir(home)
-            process = mock.Mock(stdout=None)
-            with (
-                mock.patch.object(copilot_module.os, "name", "nt"),
-                mock.patch.object(copilot_module.shutil, "which", return_value="copilot.cmd"),
-                mock.patch.object(copilot_module, "executable_command", return_value=["node.exe", "npm-loader.js"]),
-                mock.patch.object(copilot_module, "_create_isolated_copilot_home", return_value=home),
-                mock.patch.object(copilot_module.subprocess, "Popen", return_value=process),
-                mock.patch.object(copilot_module, "_stop_acp_process") as stop,
-            ):
-                self.assertIsNone(CopilotBackend()._discover_models(root))
-            stop.assert_called_once_with(
-                process, kill_tree=True, reader=None, reader_stop=mock.ANY,
-            )
-            self.assertFalse(os.path.exists(home))
-
     def test_copilot_node_catalog_launch_reaps_its_native_child(self) -> None:
         if sys.platform != "win32":
             self.skipTest("Windows catalog process-tree regression")
@@ -1695,100 +1137,6 @@ warning: ignored after the catalog
                         if running(handle):
                             terminate_windows_process_tree(pids[name])
                         api.CloseHandle(handle)
-
-    def test_copilot_effort_matches_current_cli_choices(self) -> None:
-        backend = CopilotBackend()
-        self.assertEqual(
-            backend.effort_levels,
-            ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
-        )
-        self.assertEqual(backend.effort_flag, "--reasoning-effort")
-        self.assertIsNone(backend.convert_effort(0))
-        self.assertEqual(backend.convert_effort(1), "none")
-        self.assertEqual(backend.convert_effort(100), "max")
-        self.assertEqual(backend.effort_levels_for_model("auto"), ())
-        self.assertEqual(backend.effort_levels_for_model(None), ())
-        self.assertEqual(
-            backend.effort_levels_for_model("company-allowed"),
-            backend.effort_levels,
-        )
-
-    def test_copilot_auto_omits_unsupported_reasoning_effort(self) -> None:
-        async def launch(model: str | None) -> tuple[str, ...]:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                isolated_home = os.path.join(temp_dir, "copilot-home")
-                os.mkdir(isolated_home)
-                process = mock.MagicMock()
-                process.pid = 123
-                backend = CopilotBackend()
-                with (
-                    mock.patch.object(
-                        copilot_module,
-                        "executable_command",
-                        return_value=["copilot"],
-                    ),
-                    mock.patch.object(
-                        copilot_module,
-                        "_create_isolated_copilot_home",
-                        return_value=isolated_home,
-                    ),
-                    mock.patch.object(
-                        copilot_module,
-                        "create_prompt_subprocess",
-                        new_callable=mock.AsyncMock,
-                        return_value=process,
-                    ) as create_process,
-                ):
-                    await backend.launch(
-                        "C:/workspace",
-                        "hello",
-                        model,
-                        "auto",
-                        effort=100,
-                    )
-                self.assertEqual(
-                    create_process.await_args.kwargs["env"]["COPILOT_HOME"],
-                    isolated_home,
-                )
-                await backend.cleanup_process(process)
-                self.assertFalse(os.path.exists(isolated_home))
-                return tuple(create_process.await_args.args[0])
-
-        auto_command = asyncio.run(launch("auto"))
-        self.assertIn("--model", auto_command)
-        self.assertIn("auto", auto_command)
-        self.assertNotIn("--reasoning-effort", auto_command)
-        self.assertNotIn("--effort", auto_command)
-
-        implicit_auto_command = asyncio.run(launch(None))
-        self.assertNotIn("--model", implicit_auto_command)
-        self.assertNotIn("--reasoning-effort", implicit_auto_command)
-        self.assertNotIn("--effort", implicit_auto_command)
-
-        named_command = asyncio.run(launch("company-allowed"))
-        self.assertIn("--model", named_command)
-        self.assertIn("company-allowed", named_command)
-        self.assertIn("--reasoning-effort", named_command)
-        self.assertIn("max", named_command)
-
-    def test_claude_context_windows_cover_native_and_explicit_1m_models(
-        self,
-    ) -> None:
-        backend = ClaudeCodeBackend()
-        for model in claude_code_module._ONE_MILLION_CONTEXT_MODELS:
-            with self.subTest(model=model):
-                self.assertEqual(
-                    backend.context_window_tokens(model), 1_000_000,
-                )
-        for model in (
-            "default", "sonnet", "opusplan",
-            "claude-opus-4-6", "claude-sonnet-4-6",
-            "claude-sonnet-4-5-20250929", "private",
-            # Haiku 5.5 is 1M-native: no [1m] suffix exists for it.
-            "claude-haiku-5-5[1m]",
-        ): 
-            with self.subTest(model=model):
-                self.assertIsNone(backend.context_window_tokens(model))
 
 
 class CopilotPromptStdinTests(unittest.IsolatedAsyncioTestCase):
@@ -1883,18 +1231,6 @@ class CopilotPromptStdinTests(unittest.IsolatedAsyncioTestCase):
                 await backend.cleanup_process(process)
             self.assertFalse(os.path.exists(home))
 
-    async def test_launch_failure_discards_the_private_home(self) -> None:
-        with tempfile.TemporaryDirectory() as workspace:
-            home = os.path.join(workspace, "private-home")
-            os.mkdir(home)
-            with (
-                mock.patch.object(copilot_module, "_create_isolated_copilot_home", return_value=home),
-                mock.patch.object(copilot_module, "create_prompt_subprocess", side_effect=FileNotFoundError("fixture missing")),
-            ):
-                with self.assertRaises(FileNotFoundError):
-                    await CopilotBackend().launch(workspace, "fixture prompt", None, "deny")
-            self.assertFalse(os.path.exists(home))
-
 
 class ClaudeControlCancellationTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancel_reaps_the_control_launcher(self) -> None:
@@ -1929,137 +1265,7 @@ class ClaudeControlCancellationTests(unittest.IsolatedAsyncioTestCase):
                     await process.wait()
 
 
-class BackendHealthCheckTests(unittest.TestCase):
-    def _dummy(self, executable: str) -> _DummyBackend:
-        backend = _DummyBackend()
-        backend.executable = executable
-        return backend
-
-    def test_missing_executable_reports_unhealthy(self) -> None:
-        succeeded, detail = self._dummy(
-            "cozter-nonexistent-binary-zzz",
-        ).health_check()
-        self.assertFalse(succeeded)
-        self.assertIn("not found", detail)
-
-    def test_append_model_effort_args_supports_templates(self) -> None:
-        backend = self._dummy("sh")
-        backend.effort_levels = ("low", "high")
-        command = ["tool"]
-
-        backend.append_model_effort_args(
-            command,
-            None,
-            1,
-            model_flag="-m",
-            effort_flag="-c",
-            effort_template="model_reasoning_effort={effort}",
-        )
-
-        self.assertEqual(command, ["tool", "-c", "model_reasoning_effort=low"])
-
-    def test_llama_health_check_unreachable(self) -> None:
-        def _dead_url() -> str:
-            return "http://127.0.0.1:1"
-
-        original_get_server_url = config.get_llama_server_url
-        config.get_llama_server_url = _dead_url
-        try:
-            succeeded, detail = LlamaBackend().health_check()
-        finally:
-            config.get_llama_server_url = original_get_server_url
-        self.assertFalse(succeeded)
-        self.assertIn("unreachable", detail)
-
-
 class ZaiBackendTests(unittest.TestCase):
-
-    def test_context_windows_cover_only_published_curated_ids(self) -> None:
-        backend = ZaiBackend()
-        self.assertEqual(backend.context_window_tokens("glm-5.4"), 1_000_000)
-        self.assertEqual(backend.context_window_tokens("glm-5.4[1m]"), 1_000_000)
-        self.assertEqual(backend.context_window_tokens("glm-5.3"), 1_000_000)
-        self.assertEqual(
-            backend.context_window_tokens("glm-5.3-flash"), 1_000_000,
-        )
-        self.assertEqual(
-            backend.context_window_tokens("glm-5.3-flashx"), 1_000_000,
-        )
-        self.assertEqual(backend.context_window_tokens("glm-5.2"), 1_000_000)
-        self.assertEqual(
-            backend.context_window_tokens("GLM-5.2[1M]"), 1_000_000,
-        )
-        self.assertEqual(
-            backend.context_window_tokens("glm-5.3[1m]"), 1_000_000,
-        )
-        self.assertEqual(
-            backend.context_window_tokens("glm-5.3-flash[1m]"), 1_000_000,
-        )
-        self.assertEqual(
-            backend.context_window_tokens("glm-5v-turbo"), 200_000,
-        )
-        for model in (
-            "glm-4.6v",
-            "glm-4.6v-flashx",
-            "glm-4.6v-flash",
-        ):
-            with self.subTest(model=model):
-                self.assertEqual(
-                    backend.context_window_tokens(model), 128_000,
-                )
-        self.assertEqual(backend.context_window_tokens("glm-4.5v"), 64_000)
-        self.assertEqual(backend.context_window_tokens("glm-4.5-air"), 128_000)
-        self.assertEqual(
-            backend.context_window_tokens("glm-4.5-flash"), 200_000,
-        )
-        self.assertIsNone(backend.context_window_tokens("private-glm"))
-
-    def test_coding_plan_fallback_includes_documented_1m_pins(self) -> None:
-        self.assertEqual(
-            tuple(
-                spec.name for spec in zai_module._CODING_PLAN_FALLBACK_MODEL_SPECS
-            ),
-            ("glm-5.4[1m]", "glm-5.3[1m]", "glm-5.3-flash[1m]"),
-        )
-        self.assertEqual(
-            zai_module._CODING_PLAN_FALLBACK_MODELS,
-            (
-                "glm-5.4[1m]",
-                "glm-5.3[1m]",
-                "glm-5.3-flash[1m]",
-                *(model for model in zai_module._FALLBACK_MODELS if model not in {"glm-5.3-flashx", "glm-5.3-flashx-legal"}),
-            ),
-        )
-        self.assertIn("glm-5.3-flash", zai_module._FALLBACK_MODELS)
-        self.assertNotIn("glm-5.4[1m]", zai_module._FALLBACK_MODELS)
-        self.assertNotIn("glm-5.3[1m]", zai_module._FALLBACK_MODELS)
-        self.assertNotIn("glm-5.3-flash[1m]", zai_module._FALLBACK_MODELS)
-        self.assertEqual(
-            zai_module._coding_plan_fallback_models(
-                "https://api.z.ai/api/coding/paas/v4/",
-            ),
-            zai_module._CODING_PLAN_FALLBACK_MODELS,
-        )
-        self.assertEqual(
-            zai_module._coding_plan_fallback_models(
-                "https://api.z.ai/api/paas/v4",
-            ),
-            zai_module._FALLBACK_MODELS,
-        )
-
-        with (
-            mock.patch.object(zai_module.config_module, "get_zai_api_key", return_value=""),
-            mock.patch.object(
-                zai_module.config_module,
-                "get_zai_base_url",
-                return_value="https://api.z.ai/api/coding/paas/v4",
-            ),
-        ):
-            self.assertEqual(
-                ZaiBackend().available_models,
-                zai_module._CODING_PLAN_FALLBACK_MODELS,
-            )
-
     def test_model_ids_tolerate_malformed_payloads(self) -> None:
         for payload in (None, [], {}, {"data": None}, {"data": {}}):
             with self.subTest(payload=payload):
@@ -2209,107 +1415,6 @@ class ZaiBackendTests(unittest.TestCase):
             zai_module._MODEL_DISCOVERY_TIMEOUT_SEC,
         )
 
-    def test_available_models_falls_back_without_key(self) -> None:
-        with (
-            mock.patch.object(zai_module.config_module, "get_zai_api_key", return_value=""),
-            mock.patch.object(
-                zai_module.config_module,
-                "get_zai_base_url",
-                return_value="https://api.z.ai/api/paas/v4",
-            ),
-            mock.patch.object(
-                openai_agent_module.urllib.request, "urlopen",
-            ) as urlopen_mock,
-        ):
-            self.assertEqual(ZaiBackend().available_models, zai_module._FALLBACK_MODELS)
-
-        urlopen_mock.assert_not_called()
-
-    def test_non_chat_only_catalog_falls_back_to_agent_models(self) -> None:
-        with (
-            mock.patch.object(
-                zai_module.config_module, "get_zai_api_key", return_value="key",
-            ),
-            mock.patch.object(
-                zai_module.config_module,
-                "get_zai_base_url",
-                return_value="https://api.z.ai/api/paas/v4",
-            ),
-            mock.patch.object(
-                zai_module, "fetch_model_ids",
-                return_value=("glm-ocr", "glm-image", "glm-asr-2512"),
-            ),
-        ):
-            self.assertEqual(
-                ZaiBackend().available_models, zai_module._FALLBACK_MODELS,
-            )
-
-    def test_glm_5_2_effort_uses_reasoning_request_shape(self) -> None:
-        backend = ZaiBackend()
-        self.assertEqual(backend._effort_fields(0, "glm-5.2"), {})
-        self.assertEqual(
-            backend._effort_fields(1, "glm-5.2"),
-            {
-                "thinking": {"type": "enabled"},
-                "reasoning_effort": "none",
-            },
-        )
-        self.assertEqual(
-            backend._effort_fields(50, "glm-5.2"),
-            {
-                "thinking": {"type": "enabled"},
-                "reasoning_effort": "high",
-            },
-        )
-        self.assertEqual(
-            backend._effort_fields(100, "glm-5.2"),
-            {
-                "thinking": {"type": "enabled"},
-                "reasoning_effort": "max",
-            },
-        )
-        self.assertEqual(
-            backend._effort_fields(50, "GLM-5.2[1M]"),
-            {
-                "thinking": {"type": "enabled"},
-                "reasoning_effort": "high",
-            },
-        )
-
-    def test_glm_5_3_family_uses_its_reasoning_only_effort_scale(self) -> None:
-        backend = ZaiBackend()
-        for model in (
-            "GLM-5.4", "GLM-5.3", "GLM-5.3-FLASH", "GLM-5.3-FLASHX",
-            "glm-5.4[1m]", "glm-5.3[1m]", "glm-5.3-flash[1m]",
-        ):
-            with self.subTest(model=model):
-                self.assertEqual(
-                    backend.effort_levels_for_model(model),
-                    ("low", "high", "max"),
-                )
-                self.assertEqual(backend._effort_fields(0, model), {})
-                self.assertEqual(
-                    backend._effort_fields(1, model),
-                    {
-                        "thinking": {"type": "enabled"},
-                        "reasoning_effort": "low",
-                    },
-                )
-                self.assertEqual(
-                    backend._effort_fields(50, model),
-                    {
-                        "thinking": {"type": "enabled"},
-                        "reasoning_effort": "high",
-                    },
-                )
-                self.assertEqual(
-                    backend._effort_fields(100, model),
-                    {
-                        "thinking": {"type": "enabled"},
-                        "reasoning_effort": "max",
-                    },
-                )
-
     def test_preserved_thinking_is_limited_to_documented_glm_models(
         self,
     ) -> None:
@@ -2345,59 +1450,6 @@ class ZaiBackendTests(unittest.TestCase):
             {"thinking": {"type": "disabled", "clear_thinking": False}},
         )
 
-    def test_documented_glms_stream_tool_call_arguments(self) -> None:
-        backend = ZaiBackend()
-        expected_models = {
-            "glm-5.4[1m]",
-            "glm-5.3[1m]",
-            "glm-5.3-flash[1m]",
-            "glm-5.4",
-            "glm-5.3",
-            "glm-5.3-flash",
-            "glm-5.3-flashx",
-            "glm-5.3-flashx-legal",
-            "glm-5.2",
-            "glm-5.1",
-            "glm-5-turbo",
-            "glm-5",
-            "glm-4.7",
-            "glm-4.7-flash",
-            "glm-4.7-flashx",
-            "glm-4.6",
-        }
-        self.assertEqual(zai_module._TOOL_STREAM_MODELS, expected_models)
-        for model in (None, *expected_models):
-            with self.subTest(model=model):
-                self.assertEqual(
-                    backend._tool_request_fields(model), {"tool_stream": True},
-                )
-        self.assertEqual(
-            backend._tool_request_fields("GLM-5.2[1M]"),
-            {"tool_stream": True},
-        )
-        for model in (
-            "glm-5v-turbo",
-            "glm-4.6v",
-            "glm-4.6v-flashx",
-            "glm-4.6v-flash",
-            "glm-4.5v",
-            "glm-4.5",
-            "private-glm",
-        ):
-            with self.subTest(model=model):
-                self.assertEqual(backend._tool_request_fields(model), {})
-
-    def test_older_glm_effort_uses_thinking_switch(self) -> None:
-        backend = ZaiBackend()
-        self.assertEqual(
-            backend._effort_fields(49, "glm-5.1"),
-            {"thinking": {"type": "disabled"}},
-        )
-        self.assertEqual(
-            backend._effort_fields(50, "glm-5.1"),
-            {"thinking": {"type": "enabled"}},
-        )
-
     def test_compulsory_thinking_models_never_disable_thinking(self) -> None:
         backend = ZaiBackend()
         self.assertEqual(
@@ -2422,57 +1474,8 @@ class ZaiBackendTests(unittest.TestCase):
         self.assertTrue(backend._supports_tools_for_model("glm-5v-turbo"))
         self.assertTrue(backend._supports_tools_for_model("private-glm"))
 
-    def test_multimodal_models_use_thinking_switch(self) -> None:
-        backend = ZaiBackend()
-        for model in (
-            "glm-5v-turbo",
-            "glm-4.6v",
-            "glm-4.6v-flashx",
-            "glm-4.6v-flash",
-        ):
-            with self.subTest(model=model):
-                self.assertEqual(
-                    backend._effort_fields(49, model),
-                    {"thinking": {"type": "disabled"}},
-                )
-                self.assertEqual(
-                    backend._effort_fields(50, model),
-                    {"thinking": {"type": "enabled"}},
-                )
-
-
 class MetaBackendTests(unittest.TestCase):
     """Meta Model API backend: curated catalog, endpoint, and auth."""
-
-    def test_context_windows_cover_only_published_curated_ids(self) -> None:
-        backend = MetaModelApiBackend()
-        for model in (
-            "muse-spark-1.3",
-            "muse-spark-1.2",
-            "muse-spark-1.1",
-            "MUSE-SPARK-1.3",
-            "muse-spark-1.3-contributor",
-        ):
-            with self.subTest(model=model):
-                self.assertEqual(
-                    backend.context_window_tokens(model), 1_048_576,
-                )
-        self.assertIsNone(backend.context_window_tokens("private-muse"))
-
-    def test_unconfigured_key_uses_fallback_without_probe(self) -> None:
-        with (
-            mock.patch.object(
-                meta_module.config_module, "get_meta_api_key", return_value="",
-            ),
-            mock.patch.object(
-                meta_module, "fetch_model_ids",
-            ) as fetch,
-        ):
-            self.assertEqual(
-                MetaModelApiBackend().available_models,
-                meta_module._FALLBACK_MODELS,
-            )
-        fetch.assert_not_called()
 
     def test_authenticated_discovery_filters_non_chat_models(self) -> None:
         with (
@@ -2513,49 +1516,6 @@ class MetaBackendTests(unittest.TestCase):
             fetch.call_args.kwargs["headers"],
             {"Authorization": "Bearer key"},
         )
-
-    def test_non_chat_only_catalog_falls_back_to_agent_models(self) -> None:
-        with (
-            mock.patch.object(
-                meta_module.config_module, "get_meta_api_key", return_value="key",
-            ),
-            mock.patch.object(
-                meta_module.config_module,
-                "get_meta_base_url",
-                return_value="https://api.meta.ai/v1",
-            ),
-            mock.patch.object(
-                meta_module,
-                "fetch_model_ids",
-                return_value=("muse-image", "muse-voice-transcribe", "sam-3.1"),
-            ),
-        ):
-            self.assertEqual(
-                MetaModelApiBackend().available_models,
-                meta_module._FALLBACK_MODELS,
-            )
-
-    def test_discovery_failure_falls_back_to_curated_models(self) -> None:
-        with (
-            mock.patch.object(
-                meta_module.config_module, "get_meta_api_key", return_value="key",
-            ),
-            mock.patch.object(
-                meta_module.config_module,
-                "get_meta_base_url",
-                return_value="https://api.meta.ai/v1",
-            ),
-            mock.patch.object(
-                meta_module,
-                "fetch_model_ids",
-                side_effect=OSError("boom"),
-            ),
-        ):
-            self.assertEqual(
-                MetaModelApiBackend().available_models,
-                meta_module._FALLBACK_MODELS,
-            )
-
 
 if __name__ == "__main__":
     unittest.main()

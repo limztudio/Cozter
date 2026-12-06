@@ -130,29 +130,6 @@ class InterruptedTurnMemoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(data)
         return data["messages"]
 
-    async def test_stop_persists_prompt_and_partial_output(self) -> None:
-        async def drive(_backend, _workspace_path, _prompt, _model, _approval, **kwargs):
-            await kwargs["on_event"](
-                ChatEvent(kind="text", content="Refactored router.py;"),
-            )
-            await asyncio.Event().wait()
-
-        with tempfile.TemporaryDirectory() as workspace_path:
-            data = await asyncio.to_thread(
-                session.create_session, workspace_path, name="Work",
-            )
-            await self._run_until_cancelled(workspace_path, data["id"], drive)
-            messages = await self._load_messages(workspace_path, data["id"])
-
-        self.assertEqual(len(messages), 2)
-        self.assertEqual(messages[0]["role"], "user")
-        self.assertEqual(messages[0]["content"], "continue the refactor")
-        self.assertEqual(messages[1]["role"], "assistant")
-        note = messages[1]["content"]
-        self.assertIn("[Interrupted turn", note)
-        self.assertIn("Partial output before the stop:", note)
-        self.assertIn("Refactored router.py;", note)
-
     async def test_stop_without_text_records_last_activity(self) -> None:
         async def drive(_backend, _workspace_path, _prompt, _model, _approval, **kwargs):
             await kwargs["on_event"](

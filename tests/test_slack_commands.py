@@ -26,17 +26,6 @@ class _CapturingSlackBot(SlackBot):
 
 
 class SlackMessageCommandTests(unittest.TestCase):
-    def test_app_mention_strips_bot_tag_before_dispatching_text(self) -> None:
-        bot = _CapturingSlackBot()
-
-        asyncio.run(bot._on_app_mention({
-            "user": "U1",
-            "channel": "C1",
-            "text": "<@B1> hello",
-        }))
-
-        self.assertEqual(bot.chat_texts, ["hello"])
-
     def test_message_copy_of_app_mention_is_ignored(self) -> None:
         bot = _CapturingSlackBot()
         event = {

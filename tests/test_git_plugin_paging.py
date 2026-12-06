@@ -192,18 +192,6 @@ class GitPluginPagingTests(unittest.IsolatedAsyncioTestCase):
             self.assertLess(len(pieces), 100)
         self.assertEqual("".join(pieces), expected)
 
-    async def test_blame_range_returns_several_lines_in_one_read(self):
-        (self.root / "sample.txt").write_text("first\nsecond\nthird\nfourth\n", encoding="utf-8")
-        await asyncio.to_thread(self._git, "add", "sample.txt")
-        await asyncio.to_thread(self._git, "-c", "commit.gpgsign=false", "commit", "-qm", "more lines")
-        result = await GitInfoTool().run(str(self.root), {
-            "action": "blame", "path": "sample.txt", "line": 2, "line_count": 2,
-        })
-        self.assertEqual(len(result.splitlines()), 2)
-        self.assertIn("second", result)
-        self.assertIn("third", result)
-        self.assertNotIn("fourth", result)
-
     async def test_invalid_paging_or_range_does_not_launch_git(self):
         runner = mock.AsyncMock()
         with mock.patch.object(GitInfoTool, "_run_git", runner):

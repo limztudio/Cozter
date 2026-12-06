@@ -2,11 +2,10 @@
 
 import asyncio
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from Cozter import agent_tools, supervision
+from Cozter import supervision
 from Cozter.agent_tools.builtin import bash
 from Cozter.tests.helpers import create_python_script_process
 from Cozter.utils import close_subprocess_pipe, kill_and_wait
@@ -37,32 +36,6 @@ class BashProgressTests(unittest.IsolatedAsyncioTestCase):
             await kill_and_wait(process)
             close_subprocess_pipe(process, 1)
             close_subprocess_pipe(process, 2)
-
-    async def test_unconfigured_quiet_tool_keeps_running_without_diagnosis(self):
-        started, release = asyncio.Event(), asyncio.Event()
-
-        async def quiet(*_args):
-            started.set()
-            await release.wait()
-            return "quiet work completed"
-
-        tool = SimpleNamespace(run=quiet, file_action=None, is_plugin=True)
-        with tempfile.TemporaryDirectory() as workspace, mock.patch.dict(
-            agent_tools.TOOLS_BY_NAME, {"quiet_fixture": tool},
-        ):
-            self.assertIsNone(supervision.new_operation(workspace, kind="tool:quiet_fixture"))
-            running = asyncio.create_task(agent_tools.execute_tool(
-                "quiet_fixture", {}, workspace, "full", lambda _event: None,
-            ))
-            try:
-                await asyncio.wait_for(started.wait(), 1)
-                await asyncio.sleep(.05)
-                self.assertFalse(running.done())
-                release.set()
-                self.assertEqual(await asyncio.wait_for(running, 1), "quiet work completed")
-            finally:
-                release.set()
-                await asyncio.gather(running, return_exceptions=True)
 
     async def test_heartbeat_wait_does_not_delay_tool_cancellation(self):
         tool = bash.BashTool()

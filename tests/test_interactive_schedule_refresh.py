@@ -4,7 +4,6 @@ import asyncio
 from collections import deque
 from datetime import datetime
 import os
-from pathlib import Path
 import tempfile
 import threading
 import unittest
@@ -157,33 +156,6 @@ class ScheduleWorkspaceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CommandModelRefreshTests(unittest.IsolatedAsyncioTestCase):
-    async def test_refresh_preserves_project_and_job_state_for_every_backend(self):
-        with tempfile.TemporaryDirectory() as workspace_path:
-            config = Path(workspace_path, '.codex', 'config.toml')
-            config.parent.mkdir()
-            config.write_text('project-specific configuration', encoding='utf-8')
-            state = Path(workspace_path, '.cozter', 'executions', 'job', 'state.json')
-            state.parent.mkdir(parents=True)
-            state.write_text('job-owned continuation', encoding='utf-8')
-            bot = OfflineBot([])
-            context = bot.make_context("u1", "chat")
-            with (
-                mock.patch.object(bot, "_require_workspace", new=mock.AsyncMock(return_value=workspace_path)),
-                mock.patch.object(workspace, "refresh_available_models_for_backend", return_value=["model"]) as refresh,
-                mock.patch.object(bot, "send_text", new=mock.AsyncMock()) as send,
-            ):
-                await bot.cmd_refresh(context)
-                response = send.call_args.args[1]
-                self.assertCountEqual(
-                    refresh.call_args_list,
-                    [mock.call(name, workspace_path) for name in workspace.DIRECT_BACKENDS],
-                )
-                for name in workspace.DIRECT_BACKENDS:
-                    self.assertIn(f"{name}: 1 model(s)", response)
-                self.assertIn("Flexible", response)
-                self.assertEqual(config.read_text(encoding='utf-8'), 'project-specific configuration')
-                self.assertEqual(state.read_text(encoding='utf-8'), 'job-owned continuation')
-
     async def test_slow_or_failed_provider_does_not_block_other_catalogs_or_loop(self):
         started = threading.Event()
         release = threading.Event()

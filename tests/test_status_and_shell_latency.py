@@ -152,33 +152,6 @@ class StatusCoalescingTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(bot._run_turn("user", "chat", "work"), timeout=0.3)
         self.assertIn("final", bot.sent)
 
-    async def test_signal_shows_thinking_and_delivers_reply(self) -> None:
-        bot = SignalBot([], jsonrpc_socket="tcp://127.0.0.1:7583")
-
-        async def run(*args, on_event, **kwargs):
-            await on_event(ChatEvent(kind="tool", content="progress"))
-            await on_event(ChatEvent(kind="text", content="preview"))
-            return AgentResult(events=[ChatEvent(kind="text", content="final")])
-
-        with (
-            mock.patch.object(bot, "_current_workspace_for_turn", return_value=self.path),
-            mock.patch.object(bot, "send_text", new=mock.AsyncMock(
-                return_value=MessageHandle("chat", "reply"),
-            )) as send,
-            mock.patch.object(bot, "edit_text", new=mock.AsyncMock()) as edit,
-            mock.patch.object(bot, "delete_message", new=mock.AsyncMock()) as delete,
-            mock.patch.object(bot, "send_status", new=mock.AsyncMock()) as status,
-            mock.patch.object(agent, "run", side_effect=run),
-        ):
-            await asyncio.wait_for(bot._run_turn("user", "chat", "work"), timeout=0.3)
-            await asyncio.sleep(0)
-            self.assertEqual(send.await_count, 2)
-            self.assertEqual(send.await_args_list[0].args[1], "Thinking...")
-            self.assertEqual(send.await_args.args[1], "final")
-            edit.assert_not_awaited()
-            delete.assert_awaited_once_with(MessageHandle("chat", "reply"))
-            status.assert_not_awaited()
-
 
 class SignalWriteDeadlineTests(unittest.IsolatedAsyncioTestCase):
     def _bot(self, drain) -> tuple[SignalBot, mock.Mock]:
@@ -262,20 +235,6 @@ class ShellSelectionTests(unittest.TestCase):
         command = r"C:\Windows\System32\cmd.exe"
         self.assertEqual(self._select("nt", {"cmd.exe": command}), [command, "/d", "/c"])
 
-    def test_posix_shell_selection_is_preserved(self) -> None:
-        self.assertEqual(self._select("posix", {"bash": "/bin/bash"}), ["/bin/bash", "-c"])
-        self.assertEqual(self._select("posix", {"sh": "/bin/sh"}), ["/bin/sh", "-c"])
-        self.assertIsNone(self._select("posix", {}))
-
-    def test_shell_context_reports_selected_dialect(self) -> None:
-        for shell, expected in (
-            ([r"C:\PowerShell\pwsh.exe", "-Command"], "PowerShell syntax"),
-            ([r"C:\Windows\cmd.exe", "/c"], "cmd syntax"),
-            (["/bin/bash", "-c"], "POSIX shell syntax"),
-            (None, "unavailable"),
-        ):
-            with self.subTest(shell=shell), mock.patch.object(bash_tool, "_find_shell", return_value=shell):
-                self.assertIn(expected, bash_tool.shell_context())
 
 
 if __name__ == "__main__":

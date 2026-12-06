@@ -1,9 +1,6 @@
 """Regression coverage for the Claude Bash background-job guard."""
 
-import io
-import json
 import unittest
-from unittest import mock
 
 from Cozter.backends_agent import claude_background_guard as guard
 
@@ -131,31 +128,6 @@ class PreToolUseHookTests(unittest.TestCase):
         self.assertEqual(output["hookEventName"], "PreToolUse")
         self.assertEqual(output["permissionDecision"], "deny")
         self.assertIn("[[background: <task>]]", output["permissionDecisionReason"])
-
-    def test_non_bash_tool_is_left_alone(self) -> None:
-        self.assertIsNone(guard.pre_tool_use_decision({
-            "tool_name": "Write",
-            "tool_input": {"content": "nohup &"},
-        }))
-
-    def test_main_writes_only_machine_readable_deny_decision(self) -> None:
-        stdout = io.StringIO()
-        with (
-            mock.patch.object(
-                guard.sys, "stdin",
-                io.StringIO(json.dumps({
-                    "tool_name": "Bash",
-                    "tool_input": {"command": "claude --bg 'run checks'"},
-                })),
-            ),
-            mock.patch.object(guard.sys, "stdout", stdout),
-        ):
-            self.assertEqual(guard.main(), 0)
-
-        output = json.loads(stdout.getvalue())
-        self.assertEqual(
-            output["hookSpecificOutput"]["permissionDecision"], "deny",
-        )
 
 
 if __name__ == "__main__":

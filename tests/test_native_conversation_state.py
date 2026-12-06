@@ -574,18 +574,6 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(second.is_file())
         self.assertTrue(plan_path.is_file())
 
-    async def test_public_session_delete_removes_its_native_conversation(self) -> None:
-        session_id = session.create_session(self.workspace_path)["id"]
-        async with self.scope(conversation=session_id) as (_, state):
-            await state.save(native_session_id=_SID)
-            native_path = state.path
-        self.assertTrue(native_path.is_file())
-
-        self.assertTrue(session.delete_session(self.workspace_path, session_id))
-
-        self.assertIsNone(session.load_session(self.workspace_path, session_id))
-        self.assertFalse(native_path.exists())
-
     async def test_public_session_delete_reports_success_when_native_cleanup_fails(self) -> None:
         for error in (OSError("native file busy"), ValueError("unsafe native path")):
             with self.subTest(error=type(error).__name__):

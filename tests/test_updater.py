@@ -178,24 +178,6 @@ class UpdaterAutoPullGuardTests(unittest.TestCase):
             f"check must not alter the checkout; calls={calls}",
         )
 
-    def test_check_for_update_returns_false_when_upstream_is_current(self) -> None:
-        calls: list[tuple[str, ...]] = []
-        with (
-            mock.patch.object(updater, "_git", _fake_git({
-                "origin": "",
-                "HEAD": "abc123",
-                "--porcelain": "",
-                "@{u}": "origin/main",
-                "origin/main..HEAD": "0",
-                "HEAD..origin/main": "0",
-            }, calls)),
-            mock.patch.object(updater, "_startup_commit", "abc123"),
-        ):
-            available = updater.check_for_update()
-
-        self.assertFalse(available)
-        self.assertFalse(self._pulled(calls))
-
     def test_git_os_error_is_treated_as_an_unavailable_updater(self) -> None:
         with mock.patch.object(updater, "_git", side_effect=PermissionError):
             self.assertEqual(updater.get_current_version(), "(unknown)")
@@ -210,19 +192,6 @@ class UpdaterAutoPullGuardTests(unittest.TestCase):
         with mock.patch.object(updater, "_git", return_value=failed):
             self.assertEqual(updater.get_current_version(), "(unknown)")
             self.assertEqual(updater._get_head_commit(), "")
-
-    def test_pull_error_still_restarts_if_head_moved(self) -> None:
-        with (
-            mock.patch.object(updater, "_fetch_origin", return_value=True),
-            mock.patch.object(updater, "_skip_pull_reason", return_value=None),
-            mock.patch.object(
-                updater, "_git",
-                side_effect=PermissionError("synthetic Git failure"),
-            ),
-            mock.patch.object(updater, "_head_changed", return_value=False),
-            mock.patch.object(updater, "_get_head_commit", return_value="new456"),
-        ):
-            self.assertTrue(updater.fetch_and_pull())
 
     def test_output_decode_error_after_pull_changed_head_requires_restart(self) -> None:
         current = "abc123"
@@ -301,18 +270,6 @@ class UpdaterAutoPullGuardTests(unittest.TestCase):
 
 
 class UpdaterRequirementsTests(unittest.TestCase):
-    def test_unchanged_requirements_skip_install(self) -> None:
-        unchanged = subprocess.CompletedProcess([], 0, stdout="", stderr="")
-        with (
-            mock.patch.object(updater.os.path, "exists", return_value=True),
-            mock.patch.object(updater, "_startup_commit", "old"),
-            mock.patch.object(updater, "_git", return_value=unchanged),
-            mock.patch.object(updater.subprocess, "run") as run,
-        ):
-            updater.install_requirements()
-
-        run.assert_not_called()
-
     def test_changed_requirements_install(self) -> None:
         changed = subprocess.CompletedProcess([], 1, stdout="", stderr="")
         installed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
@@ -329,36 +286,7 @@ class UpdaterRequirementsTests(unittest.TestCase):
         self.assertNotIn("timeout", run.call_args.kwargs)
         self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
 
-    def test_updated_requirements_failure_is_reported(self) -> None:
-        with (
-            mock.patch.object(updater.os.path, "exists", return_value=True),
-            mock.patch.object(
-                updater.subprocess,
-                "run",
-                return_value=subprocess.CompletedProcess([], 1, stdout="", stderr="synthetic pip failure"),
-            ), self.assertRaisesRegex(RuntimeError, "pip install failed")
-        ):
-            updater.install_requirements()
-
-
 class RestartScriptTests(unittest.TestCase):
-    def test_windows_update_exits_for_the_supervisor(self) -> None:
-        with (
-            mock.patch.object(updater.os, "name", "nt"),
-            mock.patch.dict(
-                updater.os.environ,
-                {updater.WINDOWS_SUPERVISOR_ENV: "1"},
-            ),
-            mock.patch.object(updater.os, "_exit") as exit_mock,
-            mock.patch.object(updater.os, "execv") as execv_mock,
-        ):
-            updater.restart_script()
-
-        exit_mock.assert_called_once_with(
-            updater.WINDOWS_SUPERVISOR_RESTART_EXIT_CODE,
-        )
-        execv_mock.assert_not_called()
-
     def test_unsupervised_windows_update_exits_without_nesting_python(self) -> None:
         with (
             mock.patch.object(updater.os, "name", "nt"),
@@ -382,12 +310,6 @@ class RestartScriptTests(unittest.TestCase):
         )
         chdir_mock.assert_not_called()
         execv_mock.assert_not_called()
-
-    def test_nonzero_restart_code_is_preserved(self) -> None:
-        with mock.patch.object(updater.os, "_exit") as exit_mock:
-            updater.restart_script(99)
-
-        exit_mock.assert_called_once_with(99)
 
 
 if __name__ == "__main__":

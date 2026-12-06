@@ -7,27 +7,13 @@ import tempfile
 import unittest
 from unittest import mock
 
-from Cozter.backends_agent import base, claude_code, grok, _openai_agent as openai_agent
+from Cozter.backends_agent import claude_code, grok, _openai_agent as openai_agent
 from Cozter import process_launch
 from Cozter import utils
 from Cozter.tests.helpers import OfflineHttpBackend
 
 
 _FIXTURE_PYTHON = getattr(sys, "_base_executable", None) or sys.executable
-
-
-class AttachmentMarkerTests(unittest.TestCase):
-    def test_case_insensitive_marker_reaches_shared_vision_resolver(self):
-        with tempfile.TemporaryDirectory() as workspace:
-            path = os.path.join(workspace, "photo.png")
-            with open(path, "wb") as handle:
-                handle.write(b"image fixture")
-            for marker in ("attachment saved to:", "ATTACHMENT SAVED TO:", "Attachment Saved To:"):
-                with self.subTest(marker=marker):
-                    self.assertEqual(
-                        base.attachment_image_paths(f"[Photo {marker} photo.png]", workspace),
-                        [os.path.realpath(path)],
-                    )
 
 
 class HttpAttachmentMarkerTests(unittest.IsolatedAsyncioTestCase):

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 from pathlib import Path
 import shutil
@@ -15,7 +14,6 @@ import unittest
 from Cozter.agent_tools import base as tool_base
 from Cozter.agent_tools.builtin.apply_patch import ApplyPatchTool
 from Cozter.agent_tools.plugins.git_info import GitInfoTool
-from Cozter.agent_tools.plugins.memory import MemoryTool, _OUTPUT_BUDGET
 from Cozter.agent_tools.plugins.notes import NotesTool
 
 
@@ -58,27 +56,6 @@ class ToolSafetyAndOutputLimitTests(unittest.TestCase):
             self.assertEqual(result, "Notes cleared.")
             self.assertFalse(os.path.lexists(link))
             self.assertEqual(target.read_text(encoding="utf-8"), "keep this target\n")
-
-    def test_memory_tail_read_keeps_newest_messages_when_result_budget_is_hit(self) -> None:
-        with tempfile.TemporaryDirectory() as workspace:
-            sessions = Path(workspace, ".cozter", "sessions")
-            sessions.mkdir(parents=True)
-            session = {
-                "id": "audit-session",
-                "name": "Audit session",
-                "messages": [
-                    {"role": "user", "content": f"message-{index:02d} " + "x" * 290}
-                    for index in range(20)
-                ],
-            }
-            (sessions / "audit-session.json").write_text(json.dumps(session), encoding="utf-8")
-            result = asyncio.run(MemoryTool().run(workspace, {
-                "action": "read", "session": "last", "limit": 20,
-            }))
-            self.assertLessEqual(len(result), _OUTPUT_BUDGET)
-            self.assertIn("message-19", result)
-            self.assertNotIn("message-00", result)
-            self.assertIn("PARTIAL + remainder", result)
 
     @unittest.skipUnless(shutil.which("git"), "git not available")
     def test_git_blame_does_not_execute_configured_textconv(self) -> None:

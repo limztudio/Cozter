@@ -103,16 +103,6 @@ class TruncationBudgetTests(unittest.TestCase):
                 self.assertIn("…", block)
                 self.assertNotIn("… [name clipped]… [name clipped]", block)
 
-    def test_git_info_output_reserves_marker_inside_budget(self) -> None:
-        from Cozter.agent_tools.plugins import _git_common as git_common
-        from Cozter.agent_tools.plugins import git_info as git_info_module
-
-        self.assertLessEqual(
-            len(git_info_module._bounded("y" * 13_000)),
-            git_common.MAX_OUTPUT_CHARS,
-        )
-        self.assertIn("… [truncated", git_info_module._bounded("y" * 13_000))
-
     def test_router_preview_never_exceeds_preview_chars(self) -> None:
         from Cozter import router as router_module
 

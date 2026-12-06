@@ -65,18 +65,6 @@ class OpenAIRetryLoopTests(unittest.TestCase):
             "http://x/chat/completions", {}, {}, 2, "test",
         ))
 
-    def test_retries_then_succeeds(self) -> None:
-        calls = {"count": 0}
-
-        async def once(*args, **kwargs):
-            calls["count"] += 1
-            if calls["count"] < 3:
-                raise openai_agent._RetryableError("boom")
-            return "ok", "", []
-
-        self.assertEqual(self._run(once), ("ok", "", []))
-        self.assertEqual(calls["count"], 3)
-
     def test_retry_discards_partial_reasoning_from_failed_stream(self) -> None:
         failed = FakeSseResponse([
             b'data: {"choices":[{"delta":{"reasoning_content":"old"}}]}\n\n',

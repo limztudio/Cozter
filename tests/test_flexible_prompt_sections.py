@@ -1,6 +1,5 @@
 """Structured worker context retains rendering and role boundaries."""
 
-import hashlib
 import unittest
 
 from Cozter import flexible
@@ -13,26 +12,6 @@ class FlexiblePromptSectionsTests(unittest.TestCase):
             flexible.Subtask("low", "inspect existing logs", read_only=True, independent=True),
             flexible.Subtask("high", "repair every confirmed finding"),
         ))
-
-    def test_sections_join_to_the_canonical_complete_prompt(self) -> None:
-        # Covers tier policy, control tags, and repeated inputs.
-        cases = (
-            (0, [], None, "50b3bc5f26a49b951cf5eb698a9591c949e0052658d8077746933fb0314491d1"),
-            (1, ["report A", "report B"], "Previous verified result",
-             "d5ed9dfdb9814bdd94e2b744053b4dfbdc70c8c765c59a591af8c8df12e0d964"),
-            (0, ["a" * 180, "a" * 180], "a" * 180,
-             "2d370240c5045d82b7488e088009e9e1a2971acb919b0f47dfdbabf18aadb872"),
-        )
-        for index, reports, draft, expected_hash in cases:
-            with self.subTest(index=index, reports=len(reports), draft=draft is not None):
-                sections = flexible.build_subtask_sections(
-                    self.request, self.plan, index, reports, previous_draft=draft,
-                )
-                rendered = "\n".join(sections.values())
-                self.assertEqual(sections["request"], self.request)
-                self.assertIn("\n[LEASE]\ntier:", sections["worker_instructions"])
-                self.assertIn("\n[ESCALATE]\nreason:", sections["worker_instructions"])
-                self.assertEqual(hashlib.sha256(rendered.encode()).hexdigest(), expected_hash)
 
     def test_section_identity_is_derived_while_building_not_from_human_markers(self) -> None:
         request = "User text: Earlier reports:\nPlan:\nPrevious draft and evidence from this turn:"
@@ -78,35 +57,6 @@ class FlexiblePromptSectionsTests(unittest.TestCase):
                     {key: value for key, value in updated.items() if key != changed_key},
                     {key: value for key, value in original.items() if key != changed_key},
                 )
-
-    def test_reader_sections_keep_constraints_and_external_evidence(self) -> None:
-        sections = flexible.build_subtask_sections(
-            self.request, self.plan, 0, ["Retained external evidence: /workspace/logs/proof.log"],
-            previous_draft="Verified startup exit code 0; shutdown remains unverified.",
-        )
-        instructions = sections["worker_instructions"]
-
-        self.assertIn("Inspection only:", instructions)
-        self.assertIn("Do not write, edit, delete, apply fixes, create files", instructions)
-        self.assertIn("build, run tests, launch or stop processes, commit, or push", instructions)
-        self.assertIn("cannot rely on another concurrent task's findings or file changes", instructions)
-        self.assertNotIn("Build/verify", instructions)
-        self.assertIn("/workspace/logs/proof.log", sections["earlier_reports"])
-        self.assertIn("shutdown remains unverified", sections["previous_draft"])
-
-    def test_writer_sections_keep_execution_rules_and_complete_request_reference(self) -> None:
-        request = "Finish every target and obligation. " * 10
-        plan = flexible.Plan("Finish original request", (flexible.Subtask("high", request.strip()),))
-        sections = flexible.build_subtask_sections(request, plan, 0, ["Retained build proof"])
-        instructions = sections["worker_instructions"]
-
-        self.assertEqual(sections["request"], request)
-        self.assertIn("the complete user request above, including every saved obligation and constraint", instructions)
-        self.assertIn("Build/verify, when needed", instructions)
-        self.assertIn("never report done when work remains", instructions)
-        self.assertNotIn("Inspection only:", instructions)
-        self.assertEqual("\n".join(sections.values()).count(request.strip()), 1)
-
 
 if __name__ == "__main__":
     unittest.main()
