@@ -17,8 +17,8 @@ from Cozter.agent_tools.builtin.multi_edit import MultiEditTool
 
 class EditFileReadLimitTests(unittest.TestCase):
     def test_at_limit_utf8_crlf_content_keeps_existing_behavior(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "note.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "note.txt")
             raw = "one\r\ntwo café\r\n".encode()
             with open(path, "wb") as file_handle:
                 file_handle.write(raw)
@@ -69,15 +69,15 @@ class EditFileReadLimitTests(unittest.TestCase):
 
     def test_edit_tools_reject_oversized_files_without_writing(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                path = os.path.join(tmp, "note.txt")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                path = os.path.join(temp_dir, "note.txt")
                 original = b"alpha beta"
                 with open(path, "wb") as file_handle:
                     file_handle.write(original)
 
                 with mock.patch.object(base, "_MAX_EDIT_FILE_BYTES", 8):
                     edit_result = await EditFileTool().run(
-                        tmp,
+                        temp_dir,
                         {
                             "path": "note.txt",
                             "old_string": "alpha",
@@ -85,7 +85,7 @@ class EditFileReadLimitTests(unittest.TestCase):
                         },
                     )
                     multi_result = await MultiEditTool().run(
-                        tmp,
+                        temp_dir,
                         {
                             "path": "note.txt",
                             "edits": [{

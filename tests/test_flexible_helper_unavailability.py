@@ -13,7 +13,7 @@ from Cozter.tests.test_flexible_tier_leases import lease
 
 class FlexibleHelperUnavailabilityTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
         self.tiers = {
             "low": ("llama", "local-low"),
             "mid": ("llama", "local-mid"),
@@ -24,19 +24,19 @@ class FlexibleHelperUnavailabilityTests(unittest.IsolatedAsyncioTestCase):
         self.labels = []
         self.record = None
 
-    async def internal(self, _backend, _ws, _prompt, _model, *, label, **_kwargs):
+    async def internal(self, _backend, _workspace_path, _prompt, _model, *, label, **_kwargs):
         self.labels.append(label)
         return self.plan if label == "Flexible planner" else "Verified requested work."
 
     async def invoke(self, drive, *, job="helper-cache"):
-        async with execution_state.execution_scope(self.ws, job, "Repair the parent obligation"):
+        async with execution_state.execution_scope(self.workspace_path, job, "Repair the parent obligation"):
             with (
                 mock.patch.object(agent, "run_internal_backend", self.internal),
                 mock.patch.object(agent, "_drive_backend", drive),
             ):
                 try:
                     return await agent._run_flexible(
-                        "Original request", "Original request", self.ws,
+                        "Original request", "Original request", self.workspace_path,
                         approval="full", effort=0, collaborative=False,
                         summary_backend_name="meta", summary_model="summary",
                         on_event=None, inject_queue=None, injected=[],
@@ -53,7 +53,7 @@ class FlexibleHelperUnavailabilityTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(error=error):
                 calls = Counter()
 
-                async def drive(backend, _ws, prompt, model, _approval, **_kwargs):
+                async def drive(backend, _workspace_path, prompt, model, _approval, **_kwargs):
                     calls[backend.name, model] += 1
                     if backend.name == "meta":
                         turn = calls[backend.name, model]
@@ -166,7 +166,7 @@ class FlexibleHelperUnavailabilityTests(unittest.IsolatedAsyncioTestCase):
         calls = Counter()
         sibling_done = asyncio.Event()
 
-        async def drive(_backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(_backend, _workspace_path, prompt, *_args, **_kwargs):
             index = int(prompt.split("[Sub-task ", 1)[1].split("/", 1)[0])
             calls[index] += 1
             if index == 1:

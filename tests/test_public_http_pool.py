@@ -16,7 +16,7 @@ from aiohttp import web
 
 from Cozter.agent_tools import base, _http_types, _public_resolver
 from Cozter.agent_tools.plugins.http_request import HttpRequestTool
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.tests.helpers import OfflineHttpBackend
 
 
@@ -313,9 +313,9 @@ class PublicHttpPoolTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             mock.patch.object(_http_types, "PublicResolver", side_effect=self._resolver),
-            mock.patch.object(oa, "current_run", return_value=None),
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
-            mock.patch.object(oa.tools, "execute_tool", side_effect=execute),
+            mock.patch.object(openai_agent, "current_run", return_value=None),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+            mock.patch.object(openai_agent.tools, "execute_tool", side_effect=execute),
         ):
             await asyncio.gather(worker("worker-a"), worker("worker-b"))
         self.assertEqual(len(pools), 2)

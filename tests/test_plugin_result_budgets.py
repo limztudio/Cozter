@@ -14,7 +14,7 @@ from Cozter.agent_tools.plugins.calculator import CalculatorTool
 from Cozter.agent_tools.plugins.git_info import GitInfoTool
 from Cozter.agent_tools.plugins.git_ops import GitOpsTool
 from Cozter.agent_tools.plugins.git_sync import GitSyncTool
-from Cozter.tests.test_agent_plugins import FakeResponse, FakeSession
+from Cozter.tests.test_agent_plugins import FakeHttpResponse, FakeHttpSession
 
 
 class PluginCliHelpTests(unittest.TestCase):
@@ -61,7 +61,7 @@ class PluginResultBudgetTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_http_request_preserves_the_requested_body_and_metadata(self):
         body = "request-body-" * 900
-        session = FakeSession([FakeResponse(
+        session = FakeHttpSession([FakeHttpResponse(
             status=200, url="https://api.example.com/data",
             headers={"Content-Type": "text/plain"}, body=body.encode(),
         )])
@@ -80,7 +80,7 @@ class PluginResultBudgetTests(unittest.IsolatedAsyncioTestCase):
         body = "fetch-body-" * 2_500
 
         with (
-            mock.patch.object(web_fetch, "_open_public_http_session", FakeSession([]).open),
+            mock.patch.object(web_fetch, "_open_public_http_session", FakeHttpSession([]).open),
             mock.patch.object(web_fetch, "_fetch_following_redirects", new_callable=mock.AsyncMock,
                               return_value=("https://example.com/data", "text/plain", body, False)),
         ):

@@ -61,7 +61,7 @@ class _ExtendedLimitInformation(ctypes.Structure):
 
 def _kernel32():
     """Load typed Win32 bindings lazily so importing is safe on any OS."""
-    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     signatures = {
         "CreateJobObjectW": ([ctypes.c_void_p, ctypes.c_wchar_p], ctypes.c_void_p),
         "OpenJobObjectW": (
@@ -82,10 +82,10 @@ def _kernel32():
         "CloseHandle": ([ctypes.c_void_p], ctypes.c_int32),
     }
     for name, (arguments, result) in signatures.items():
-        function = getattr(api, name)
+        function = getattr(kernel32, name)
         function.argtypes = arguments
         function.restype = result
-    return api
+    return kernel32
 
 
 def _last_error() -> int:
@@ -105,19 +105,19 @@ def _job_error(operation: str) -> RuntimeError:
     )
 
 
-def _belongs_to_launch_job(api, name: str) -> bool:
+def _belongs_to_launch_job(kernel32, name: str) -> bool:
     """Verify an inherited marker without retaining the parent's job handle."""
-    handle = api.OpenJobObjectW(_JOB_OBJECT_QUERY, False, name)
+    handle = kernel32.OpenJobObjectW(_JOB_OBJECT_QUERY, False, name)
     if not handle:
         # A stale marker never disables protection; create a fresh job instead.
         return False
     try:
         belongs = ctypes.c_int32()
-        if not api.IsProcessInJob(api.GetCurrentProcess(), handle, ctypes.byref(belongs)):
+        if not kernel32.IsProcessInJob(kernel32.GetCurrentProcess(), handle, ctypes.byref(belongs)):
             raise _job_error("IsProcessInJob")
         return bool(belongs.value)
     finally:
-        api.CloseHandle(handle)
+        kernel32.CloseHandle(handle)
 
 
 def ensure_launch_job() -> bool:
@@ -135,34 +135,34 @@ def ensure_launch_job() -> bool:
     with _JOB_LOCK:
         if _protected:
             return True
-        api = _kernel32()
+        kernel32 = _kernel32()
         marker = os.environ.get(_LAUNCH_JOB_ENV)
-        if marker and _belongs_to_launch_job(api, marker):
+        if marker and _belongs_to_launch_job(kernel32, marker):
             _protected = True
             return True
 
         name = f"Local\\CozterLaunch-{os.getpid()}-{uuid.uuid4().hex}"
         getattr(ctypes, "set_last_error")(0)
         # NULL security attributes mean the handle cannot be inherited.
-        handle = api.CreateJobObjectW(None, name)
+        handle = kernel32.CreateJobObjectW(None, name)
         if not handle:
             raise _job_error("CreateJobObjectW")
         if _last_error() == _ERROR_ALREADY_EXISTS:
-            api.CloseHandle(handle)
+            kernel32.CloseHandle(handle)
             raise RuntimeError("Cozter's unique launcher job already exists; startup stopped.")
         try:
             information = _ExtendedLimitInformation()
             information.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            if not api.SetInformationJobObject(
+            if not kernel32.SetInformationJobObject(
                 handle, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
                 ctypes.byref(information), ctypes.sizeof(information),
             ):
                 raise _job_error("SetInformationJobObject")
-            if not api.AssignProcessToJobObject(handle, api.GetCurrentProcess()):
+            if not kernel32.AssignProcessToJobObject(handle, kernel32.GetCurrentProcess()):
                 raise _job_error("AssignProcessToJobObject")
         except BaseException:
             # Assignment has not succeeded, so closing cannot kill this process.
-            api.CloseHandle(handle)
+            kernel32.CloseHandle(handle)
             raise
 
         _job_handle = handle

@@ -92,14 +92,14 @@ _SIGNAL_WORD_CHAR_RE = re.compile(r"\w")
 _SIGNAL_INLINE_START_RE = re.compile(r"[`*_~|]")
 
 
-def _signal_rate_limit_delay(exc: BaseException) -> float | None:
+def _signal_rate_limit_delay(error: BaseException) -> float | None:
     """Return the server-requested wait when signal-cli reports a throttle.
 
     Matches ``RetryLaterException: Retry after N seconds`` (and any other
     ``Retry after N seconds`` wording). Returns None when the error is not
     a rate-limit so callers only sleep-and-retry on real throttles.
     """
-    match = _SIGNAL_RETRY_AFTER_RE.search(str(exc))
+    match = _SIGNAL_RETRY_AFTER_RE.search(str(error))
     if match is None:
         return None
     return bounded_retry_delay(
@@ -911,12 +911,12 @@ class SignalBot(BotPlatform):
             return
         if text.startswith("/"):
             await self.dispatch_command(
-                self._ctx(group_id, text=text),
+                self._context(group_id, text=text),
             )
             return
 
         if isinstance(attachments, list) and attachments:
-            if await self._dispatch_known_command_text(self._ctx(group_id, text=text)):
+            if await self._dispatch_known_command_text(self._context(group_id, text=text)):
                 return
             await self._handle_attachments(
                 group_id, text, attachments,
@@ -925,7 +925,7 @@ class SignalBot(BotPlatform):
 
         if text:
             await self.dispatch_text(
-                self._ctx(group_id, text=text),
+                self._context(group_id, text=text),
             )
 
     async def _handle_attachments(
@@ -934,8 +934,8 @@ class SignalBot(BotPlatform):
         caption: str,
         attachments: list[Any],
     ) -> None:
-        ctx_for_reply = self._ctx(group_id, text=caption)
-        upload_dir = await self._attachment_upload_dir(ctx_for_reply)
+        reply_context = self._context(group_id, text=caption)
+        upload_dir = await self._attachment_upload_dir(reply_context)
         if upload_dir is None:
             return
 
@@ -948,17 +948,17 @@ class SignalBot(BotPlatform):
                 )
             except UploadTooLargeError:
                 error_text = upload_limit_message(self.max_upload_bytes)
-            except Exception as exc:
-                logger.warning("Failed to import Signal attachment: %s", exc)
-                error_text = f"Failed to download attachment: {exc}"
+            except Exception as error:
+                logger.warning("Failed to import Signal attachment: %s", error)
+                error_text = f"Failed to download attachment: {error}"
             else:
                 if info is not None:
                     await self.dispatch_file(
-                        self._ctx(group_id, attachment=info),
+                        self._context(group_id, attachment=info),
                     )
                 continue
             try:
-                await ctx_for_reply.reply_text(error_text)
+                await reply_context.reply_text(error_text)
             except Exception as reply_error:
                 logger.warning(
                     "Failed to report Signal attachment error: %s",
@@ -1001,7 +1001,7 @@ class SignalBot(BotPlatform):
             caption,
         )
 
-    def _ctx(
+    def _context(
         self,
         group_id: str,
         *,
@@ -1244,8 +1244,8 @@ class SignalBot(BotPlatform):
                 finally:
                     self._last_send_monotonic = time.monotonic()
 
-        def _retry_delay(exc: BaseException, attempt: int) -> float | None:
-            parsed = _signal_rate_limit_delay(exc)
+        def _retry_delay(error: BaseException, attempt: int) -> float | None:
+            parsed = _signal_rate_limit_delay(error)
             if parsed is None:
                 return None
             return max(parsed, _SIGNAL_SEND_BASE_DELAY_SEC * (2 ** (attempt - 1)))
@@ -1254,13 +1254,13 @@ class SignalBot(BotPlatform):
             _send_once,
             max_attempts=_SIGNAL_SEND_MAX_ATTEMPTS,
             retry_delay=_retry_delay,
-            on_retry=lambda attempt, delay, exc: logger.warning(
+            on_retry=lambda attempt, delay, error: logger.warning(
                 "Signal throttled send (attempt %d/%d); "
                 "retrying in %.1fs: %s",
                 attempt,
                 _SIGNAL_SEND_MAX_ATTEMPTS,
                 delay,
-                _safe_error_message(exc),
+                _safe_error_message(error),
             ),
         )
 
@@ -1301,18 +1301,18 @@ class SignalBot(BotPlatform):
             self._recent_incoming_keys.discard(old_key)
 
 
-def _safe_error_message(exc: BaseException) -> str:
-    text = str(exc).strip() or exc.__class__.__name__
+def _safe_error_message(error: BaseException) -> str:
+    text = str(error).strip() or error.__class__.__name__
     text = _SIGNAL_GROUP_URL_RE.sub("<signal-group-url>", text)
     return _SIGNAL_GROUP_SCHEME_RE.sub("<signal-group-url>", text)
 
 
-def _is_jsonrpc_transport_error(exc: BaseException) -> bool:
-    if isinstance(exc, (ConnectionError, OSError)):
+def _is_jsonrpc_transport_error(error: BaseException) -> bool:
+    if isinstance(error, (ConnectionError, OSError)):
         return True
-    if not isinstance(exc, SignalCliError):
+    if not isinstance(error, SignalCliError):
         return False
-    text = str(exc).casefold()
+    text = str(error).casefold()
     return any(
         marker in text
         for marker in (
@@ -1545,16 +1545,16 @@ def _add_signal_text_styles(
 
 
 def _format_signal_cli_receive_exception(item: dict[str, Any]) -> str:
-    exc = item.get("exception")
-    if not isinstance(exc, dict):
+    exception_payload = item.get("exception")
+    if not isinstance(exception_payload, dict):
         return ""
 
-    exc_type = str(exc.get("type") or "").strip()
-    message = str(exc.get("message") or "").strip()
+    exc_type = str(exception_payload.get("type") or "").strip()
+    message = str(exception_payload.get("message") or "").strip()
     if exc_type and message:
         detail = f"{exc_type}: {message}"
     else:
-        detail = exc_type or message or json.dumps(exc, default=str)
+        detail = exc_type or message or json.dumps(exception_payload, default=str)
 
     envelope = item.get("envelope")
     timestamp = _extract_timestamp_from_value(envelope)
@@ -1889,8 +1889,8 @@ def _attachment_filename(attachment: dict[str, Any]) -> str:
         if isinstance(value, str) and value.strip():
             return os.path.basename(value.strip())
     attachment_id = _attachment_id(attachment) or "attachment"
-    ext = _extension_for_content_type(attachment.get("contentType"))
-    return f"signal_{attachment_id}{ext}"
+    extension = _extension_for_content_type(attachment.get("contentType"))
+    return f"signal_{attachment_id}{extension}"
 
 
 def _attachment_id(attachment: dict[str, Any]) -> str:

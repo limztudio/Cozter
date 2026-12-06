@@ -275,7 +275,7 @@ class SignalJsonRpcRequestTests(unittest.TestCase):
         async def run() -> None:
             bot = SignalBot([SIGNAL_GROUP_URL], jsonrpc_socket="/tmp/s")
 
-            class Writer:
+            class _FailingDrainWriter:
                 def write(self, _data: bytes) -> None:
                     return None
 
@@ -284,7 +284,7 @@ class SignalJsonRpcRequestTests(unittest.TestCase):
                     future.set_exception(SignalCliError("JSON-RPC reader closed"))
                     raise ConnectionError("JSON-RPC writer closed")
 
-            bot._jsonrpc_writer = Writer()  # type: ignore[assignment]
+            bot._jsonrpc_writer = _FailingDrainWriter()  # type: ignore[assignment]
             bot._jsonrpc_connected = lambda: True  # type: ignore[method-assign]
             loop = asyncio.get_running_loop()
             previous_handler = loop.get_exception_handler()
@@ -303,7 +303,7 @@ class SignalJsonRpcRequestTests(unittest.TestCase):
         asyncio.run(run())
 
     def test_cancelled_request_is_removed_from_pending_map(self) -> None:
-        class Writer:
+        class _EventfulWriter:
             def __init__(self) -> None:
                 self.written = asyncio.Event()
 
@@ -315,7 +315,7 @@ class SignalJsonRpcRequestTests(unittest.TestCase):
 
         async def run() -> None:
             bot = SignalBot([SIGNAL_GROUP_URL], jsonrpc_socket="/tmp/s")
-            writer = Writer()
+            writer = _EventfulWriter()
             bot._jsonrpc_writer = writer  # type: ignore[assignment]
             bot._jsonrpc_connected = lambda: True  # type: ignore[method-assign]
 
@@ -425,7 +425,7 @@ class SignalJsonRpcTransportTests(unittest.TestCase):
         asyncio.run(run())
 
 
-class SignalIdCoercionTests(unittest.TestCase):
+class PlatformIdCoercionTests(unittest.TestCase):
     def test_timestamp_rejects_bool_and_junk(self) -> None:
         self.assertIsNone(_extract_timestamp_from_value({"timestamp": True}))
         self.assertIsNone(_extract_timestamp_from_value({"timestamp": False}))

@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 from Cozter import agent_tools, backends_agent, config, execution_state, process_observation, supervision, utils
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.tests.helpers import OfflineHttpBackend
 from Cozter.tests.test_http_execution_continuation import make_tool_call
 
@@ -69,7 +69,7 @@ class HangDiagnosisBackendTests(unittest.IsolatedAsyncioTestCase):
 
             with (
                 mock.patch.object(backends_agent, "get_backend", return_value=OfflineHttpBackend()),
-                mock.patch.object(oa, "_stream_completion", side_effect=stream),
+                mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
                 mock.patch.object(supervision, "_observe", new=mock.AsyncMock()),
                 mock.patch.object(config, "get_hang_check_interval_seconds", return_value=.001),
                 mock.patch.object(config, "get_hang_diagnose_after_seconds", return_value=.001),
@@ -143,7 +143,7 @@ class HangDiagnosisBackendTests(unittest.IsolatedAsyncioTestCase):
             ticket.review_history = [{"verdict": "uncertain", "evidence": "Previous review did not inspect directory children"}]
             with (
                 mock.patch.object(backends_agent, "get_backend", return_value=OfflineHttpBackend()),
-                mock.patch.object(oa, "_stream_completion", side_effect=stream),
+                mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
                 mock.patch.object(supervision, "_observe", new=mock.AsyncMock()),
                 mock.patch.object(config, "get_hang_check_interval_seconds", return_value=.001),
                 mock.patch.object(config, "get_hang_diagnose_after_seconds", return_value=.001),
@@ -197,9 +197,9 @@ class HangDiagnosisBackendTests(unittest.IsolatedAsyncioTestCase):
             supervision.diagnostic_scope(),
             agent_tools.skill_planning_scope(),
             agent_tools.diagnostic_reading_scope(),
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
-            mock.patch.object(oa.tools, "execute_tool", new=mock.AsyncMock(return_value="local evidence")) as execute,
-            mock.patch.object(oa, "_vision_parts_for_prompt", side_effect=AssertionError("No diagnostic vision expansion")),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+            mock.patch.object(openai_agent.tools, "execute_tool", new=mock.AsyncMock(return_value="local evidence")) as execute,
+            mock.patch.object(openai_agent, "_vision_parts_for_prompt", side_effect=AssertionError("No diagnostic vision expansion")),
         ):
             await LongWorkerBackend()._run_agent(
                 SimpleNamespace(emit=events.append), workspace,
@@ -209,7 +209,7 @@ class HangDiagnosisBackendTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(execute.await_count, 8)
         self.assertNotIn("tools", payloads[-1])
         prompt = payloads[0]["messages"][0]["content"]
-        for worker_rule in (oa.WHOLE_SCOPE_RULE, oa.DOC_FOLLOWING_RULE, oa.PROGRESS_RULE, oa.VISION_RULE):
+        for worker_rule in (openai_agent.WHOLE_SCOPE_RULE, openai_agent.DOC_FOLLOWING_RULE, openai_agent.PROGRESS_RULE, openai_agent.VISION_RULE):
             self.assertNotIn(worker_rule, prompt)
         self.assertIn("strict JSON diagnosis", prompt)
         self.assertEqual({row["function"]["name"] for row in payloads[0]["tools"]}, agent_tools.DIAGNOSTIC_READ_TOOL_NAMES)
@@ -220,7 +220,7 @@ class HangDiagnosisBackendTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as workspace:
             ticket = supervision.Operation(supervision.Worker(workspace, "offline", "model-a"), "tool:bash")
             ticket.output = "original output"
-            proc = SimpleNamespace(returncode=0)
+            process = SimpleNamespace(returncode=0)
 
             async def launch(path, _prompt, model, *, approval, compaction, effort):
                 self.assertEqual((path, model, approval, compaction), (workspace, "model-a", "confirm", False))
@@ -229,7 +229,7 @@ class HangDiagnosisBackendTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(execution_state.current_run())
                 self.assertIsNone(supervision.new_operation(workspace, "generation"))
                 supervision.note_output("doctor-private output")
-                schema = oa._tools_for_approval(approval, compaction)
+                schema = openai_agent._tools_for_approval(approval, compaction)
                 self.assertEqual({row["function"]["name"] for row in schema}, agent_tools.DIAGNOSTIC_READ_TOOL_NAMES)
 
                 async def inherited_checks():
@@ -238,7 +238,7 @@ class HangDiagnosisBackendTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIsNone(supervision.new_operation(workspace, "tool:read_file"))
 
                 await asyncio.create_task(inherited_checks())
-                return proc
+                return process
 
             backend = SimpleNamespace(launch=mock.AsyncMock(side_effect=launch))
             with (
@@ -259,12 +259,12 @@ class HangDiagnosisBackendTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(agent_tools.diagnostic_reading_active())
                 self.assertIsNotNone(supervision.new_operation(workspace, "generation"))
                 self.assertEqual(ticket.output, "original output")
-                cleanup.assert_awaited_once_with(backend, proc, log=supervision.logger)
+                cleanup.assert_awaited_once_with(backend, process, log=supervision.logger)
 
     async def test_diagnostic_deadline_settles_its_process_and_restores_context(self):
         entered = asyncio.Event()
         drained = asyncio.Event()
-        proc = SimpleNamespace(returncode=None)
+        target_process = SimpleNamespace(returncode=None)
 
         async def drain(*_args, **_kwargs):
             entered.set()
@@ -273,11 +273,11 @@ class HangDiagnosisBackendTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 drained.set()
 
-        async def kill(process):
-            self.assertIs(process, proc)
-            process.returncode = 130
+        async def kill(killed_process):
+            self.assertIs(killed_process, target_process)
+            killed_process.returncode = 130
 
-        backend = SimpleNamespace(launch=mock.AsyncMock(return_value=proc))
+        backend = SimpleNamespace(launch=mock.AsyncMock(return_value=target_process))
         with tempfile.TemporaryDirectory() as workspace:
             ticket = supervision.Operation(supervision.Worker(workspace, "offline", "model-a"), "generation")
             with (
@@ -290,8 +290,8 @@ class HangDiagnosisBackendTests(unittest.IsolatedAsyncioTestCase):
                     await supervision._diagnose(ticket, {}, .02)
                 self.assertTrue(entered.is_set())
                 self.assertTrue(drained.is_set())
-                reap.assert_awaited_once_with(proc)
-                cleanup.assert_awaited_once_with(backend, proc, log=supervision.logger)
+                reap.assert_awaited_once_with(target_process)
+                cleanup.assert_awaited_once_with(backend, target_process, log=supervision.logger)
             self.assertFalse(agent_tools.diagnostic_reading_active())
 
     async def test_model_launch_failure_does_not_change_original_operation_or_permissions(self):

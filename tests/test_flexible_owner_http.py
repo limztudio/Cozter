@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from Cozter import agent, execution_state, flexible, session
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.tests import test_flexible_owner_runtime as owner_fixture
 from Cozter.tests import test_flexible_tier_leases as lease_fixture
 
@@ -23,12 +23,12 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
         self.clear_owner_history = False
         self.owner_followup = False
         self.owner_lease = True
-        self.enterContext(mock.patch.object(oa, "_system_prompt", return_value="Current owner policy"))
-        self.tools = self.enterContext(mock.patch.object(oa, "_tools_for_approval", return_value=None))
-        self.enterContext(mock.patch.object(oa, "_stream_completion", side_effect=self.stream))
+        self.enterContext(mock.patch.object(openai_agent, "_system_prompt", return_value="Current owner policy"))
+        self.tools = self.enterContext(mock.patch.object(openai_agent, "_tools_for_approval", return_value=None))
+        self.enterContext(mock.patch.object(openai_agent, "_stream_completion", side_effect=self.stream))
 
     async def stream(self, _endpoint, payload, *_args, **_kwargs):
-        self.assertIsNone(oa._HTTP_CONTINUATION_BOOTSTRAP.get())
+        self.assertIsNone(openai_agent._HTTP_CONTINUATION_BOOTSTRAP.get())
         model = payload.get("model")
         self.requests.append((model, copy.deepcopy(payload)))
         if model == "muse-spark-1.3":
@@ -39,7 +39,7 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
                     else "LATER-SPECIALIST-FINDING-B"), "", []
         self.assertEqual(model, "local-low")
         self.owner_calls += 1
-        self.parent_record = oa.current_run()
+        self.parent_record = openai_agent.current_run()
         if self.owner_calls == 1:
             report = lease_fixture.lease("high", "second-focused-decision") if self.owner_lease else ""
             if self.owner_followup:
@@ -82,7 +82,7 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
             if payload["model"] == "muse-spark-1.3":
                 helper_calls += 1
                 return "HIGH-DECISION: retain registry ownership.", "", []
-            self.parent_record = oa.current_run()
+            self.parent_record = openai_agent.current_run()
             owner_payloads.append(copy.deepcopy(payload))
             if len(owner_payloads) == 1:
                 self.policy_revision = "ROUTING-POLICY-NEW"
@@ -93,7 +93,7 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
                 return "[followup:low] Verify the selected registry invariant", "", []
             return "The same low owner implemented and verified the original scope.", "", []
 
-        with (mock.patch.object(oa, "_stream_completion", side_effect=stream),
+        with (mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
               mock.patch.object(agent, "_drive_backend", side_effect=drive)):
             result, restarting = await self.invoke()
 
@@ -122,7 +122,7 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
         waiting_for_provider = asyncio.Event()
 
         async def stream(_endpoint, payload, *_args, **_kwargs):
-            self.parent_record = oa.current_run()
+            self.parent_record = openai_agent.current_run()
             owner_payloads.append(copy.deepcopy(payload))
             if len(owner_payloads) == 1:
                 self.policy_revision = "ROUTING-POLICY-NEW"
@@ -134,7 +134,7 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
                 return "[followup:low] Verify the final registry export", "", []
             return "All original obligations verified by the same owner.", "", []
 
-        with mock.patch.object(oa, "_stream_completion", side_effect=stream):
+        with mock.patch.object(openai_agent, "_stream_completion", side_effect=stream):
             running = asyncio.create_task(self.invoke())
             try:
                 await asyncio.wait_for(waiting_for_provider.wait(), 5)
@@ -168,7 +168,7 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
         owner_payloads = []
 
         async def stream(_endpoint, payload, *_args, **_kwargs):
-            self.parent_record = oa.current_run()
+            self.parent_record = openai_agent.current_run()
             owner_payloads.append(copy.deepcopy(payload))
             count = len(owner_payloads)
             if count == 1:
@@ -179,7 +179,7 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
                 return f"[followup:low] Verify remaining invariant {count}", "", []
             return "All registry invariants verified.", "", []
 
-        with mock.patch.object(oa, "_stream_completion", side_effect=stream):
+        with mock.patch.object(openai_agent, "_stream_completion", side_effect=stream):
             result, restarting = await self.invoke()
 
         self.assertFalse(restarting)
@@ -269,7 +269,7 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
         async def stream(_endpoint, payload, *_args, **_kwargs):
             self.assertEqual(payload["model"], "local-low")
             payloads.append(copy.deepcopy(payload))
-            self.parent_record = oa.current_run()
+            self.parent_record = openai_agent.current_run()
             identities.append((self.parent_record.path, self.parent_record.get("http_identity")))
             if len(payloads) == 1:
                 return "\n".join(f"[followup:low] {instruction}" for instruction in instructions), "", []
@@ -298,7 +298,7 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
                 await self.parent_record.save(http_messages=[])
             return value
 
-        with (mock.patch.object(oa, "_stream_completion", side_effect=stream),
+        with (mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
               mock.patch.object(agent, "_drive_backend", side_effect=drive)):
             result, restarting = await self.invoke()
 
@@ -334,7 +334,7 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_resolved_repeat_limit_does_not_poison_judge_scope_and_regression_gets_fresh_delta(self):
         self.plan = owner_fixture.owner_plan(specialists=[])
-        sid = session.create_session(self.ws, name="Owner regression generations")["id"]
+        session_id = session.create_session(self.workspace_path, name="Owner regression generations")["id"]
         original = "Repair the cache export and documentation, retaining the whole original scope."
         job = "owner-regression-generations"
         old_scope = "Verify dependent cache export"
@@ -372,7 +372,7 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
                 return flexible.JudgeVerdict(True, "A new export regression appeared", "RECHECK-EXPORT-MARKER"), False
             return flexible.JudgeVerdict(False, verified=True), False
 
-        with (mock.patch.object(oa, "_stream_completion", side_effect=stream),
+        with (mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
               mock.patch.object(agent, "run_internal_backend", self.internal),
               mock.patch.object(agent, "_judge_draft", side_effect=judge),
               mock.patch.object(agent, "_compaction_context_targets", return_value=()),
@@ -380,9 +380,9 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
               mock.patch.object(agent, "_append_new_attachment_images", new=mock.AsyncMock()),
               mock.patch.object(agent, "_run_post_turn_maintenance", new=mock.AsyncMock())):
             result = await agent.run(
-                original, self.ws, 7, approval="full", model="unused-flexible-model",
+                original, self.workspace_path, 7, approval="full", model="unused-flexible-model",
                 backend_name="flexible", summary_backend_name="meta", summary_model="offline-summary",
-                session_id=sid, execution_id=job,
+                session_id=session_id, execution_id=job,
             )
 
         self.assertFalse(result.error)
@@ -397,7 +397,7 @@ class FlexibleOwnerHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fresh_delta.count(old_scope), 1)
         self.assertIn("Previously reported completed obligations: 1, 2, 3.", fresh_delta)
         self.assertIn("Remaining obligations: 4, 5.", fresh_delta)
-        async with execution_state.execution_scope(self.ws, job, original):
+        async with execution_state.execution_scope(self.workspace_path, job, original):
             self.record = await execution_state.record("flexible_plan")
         generations = [row for row in self.record.get("owner_obligations")["0"] if row["instruction"] == old_scope]
         self.assertEqual(len(generations), 2)

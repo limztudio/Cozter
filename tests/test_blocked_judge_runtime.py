@@ -32,8 +32,8 @@ class BlockedJudgeRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_initial_and_tail_verdict_preserve_work_for_automatic_recovery(self):
         for tail in (False, True):
-            with self.subTest(tail=tail), tempfile.TemporaryDirectory() as ws:
-                data = session.create_session(ws, name="Blocked execution")
+            with self.subTest(tail=tail), tempfile.TemporaryDirectory() as workspace_path:
+                data = session.create_session(workspace_path, name="Blocked execution")
                 blocked = flexible.JudgeVerdict(
                     False, "Required graphics checks have no visible desktop",
                     "Recheck and recover the authorized visible desktop", verified=False, blocked=True,
@@ -45,7 +45,7 @@ class BlockedJudgeRuntimeTests(unittest.IsolatedAsyncioTestCase):
                       mock.patch.object(agent, "_judge_draft", mock.AsyncMock(side_effect=verdicts)),
                       mock.patch.object(agent, "_run_post_turn_maintenance", mock.AsyncMock()),
                       mock.patch.object(flexible, "JUDGE_MAX_CONTINUES", 1)):
-                    result = await agent.run("Build and exercise graphics", ws, 1,
+                    result = await agent.run("Build and exercise graphics", workspace_path, 1,
                                              backend_name="meta", session_id=data["id"])
                 self.assertEqual(worker.await_count, 2 if tail else 1)
                 self.assertFalse(result.completion_verified)
@@ -56,7 +56,7 @@ class BlockedJudgeRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("Required graphics checks have no visible desktop", result.text)
                 self.assertIn("Recheck and recover the authorized visible desktop", result.text)
                 self.assertTrue(BotPlatform._job_result_is_incomplete(result))
-                await agent._wait_for_pending_session_writes(ws)
+                await agent._wait_for_pending_session_writes(workspace_path)
 
 
 if __name__ == "__main__":

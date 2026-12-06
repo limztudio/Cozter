@@ -41,8 +41,8 @@ class _UploadProbe(OfflineBot):
 
 class AttachmentDeliveryLatencyTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.ws))
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.workspace_path))
         self.bot = _UploadProbe()
         self.enterContext(mock.patch.object(self.bot, "start_detached_task_watcher"))
 
@@ -59,7 +59,7 @@ class AttachmentDeliveryLatencyTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.bot.started.wait(), 1)
         with (mock.patch.object(base, "_ATTACHMENT_TAIL_WAIT_SEC", .03),
               self.assertLogs("Cozter.performance", "INFO") as logs):
-            await asyncio.wait_for(self.bot._send_result("chat", self.ws, self.reply(), uid="u1"), 1)
+            await asyncio.wait_for(self.bot._send_result("chat", self.workspace_path, self.reply(), user_id="u1"), 1)
         self.assertEqual(self.bot.sent, ["Later completed answer"])
         self.assertFalse(tail.done())
         self.assertEqual(self.bot.active, 1)
@@ -71,7 +71,7 @@ class AttachmentDeliveryLatencyTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelling_later_text_wait_propagates_without_cancelling_earlier_upload(self):
         tail = self.bot._track_attachment_upload("u1", "chat", ["old.png"])
         await asyncio.wait_for(self.bot.started.wait(), 1)
-        reply = asyncio.create_task(self.bot._send_result("chat", self.ws, self.reply(), uid="u1"))
+        reply = asyncio.create_task(self.bot._send_result("chat", self.workspace_path, self.reply(), user_id="u1"))
         await asyncio.sleep(0)
         reply.cancel()
         with self.assertRaises(asyncio.CancelledError):
@@ -87,12 +87,12 @@ class AttachmentDeliveryLatencyTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.bot.started.wait(), 1)
         result = self.reply()
         record = await self.bot._stage_reply_delivery(
-            "u1", entry_id, "chat", self.ws, result, allow_await=False,
+            "u1", entry_id, "chat", self.workspace_path, result, allow_await=False,
         )
         with (mock.patch.object(base, "_ATTACHMENT_TAIL_WAIT_SEC", .01),
               mock.patch.object(base.agent, "run", mock.AsyncMock()) as run):
             delivered = await asyncio.wait_for(self.bot._deliver_staged_reply(
-                record, ws=self.ws, result=result, awaiting_uid="u1",
+                record, workspace_path=self.workspace_path, result=result, awaiting_user_id="u1",
             ), 1)
         self.assertTrue(delivered)
         self.assertEqual(self.bot.sent, ["Later completed answer"])
@@ -106,7 +106,7 @@ class AttachmentDeliveryLatencyTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_older_upload_does_not_fail_the_later_reply(self):
         tail = self.bot._track_attachment_upload("u1", "chat", ["old.png"])
         await asyncio.wait_for(self.bot.started.wait(), 1)
-        reply = asyncio.create_task(self.bot._send_result("chat", self.ws, self.reply(), uid="u1"))
+        reply = asyncio.create_task(self.bot._send_result("chat", self.workspace_path, self.reply(), user_id="u1"))
         await asyncio.sleep(0)
         tail.cancel()
         await asyncio.gather(tail, return_exceptions=True)
@@ -133,7 +133,7 @@ class AttachmentDeliveryLatencyTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.bot.started.wait(), 1)
         second = self.bot._track_attachment_upload("u1", "chat", ["C.png", "D.png"])
         with mock.patch.object(base, "_ATTACHMENT_TAIL_WAIT_SEC", .01):
-            await self.bot._send_result("chat", self.ws, self.reply(), uid="u1")
+            await self.bot._send_result("chat", self.workspace_path, self.reply(), user_id="u1")
         self.assertEqual(self.bot.files, ["A.png", "B.png"])
         self.assertEqual(self.bot.sent, ["Later completed answer"])
         self.bot.release.set()

@@ -90,11 +90,11 @@ class CleanTitleTests(unittest.TestCase):
 
 class TruncationBudgetTests(unittest.TestCase):
     def test_colony_session_name_clip_never_exceeds_name_space(self) -> None:
-        from Cozter import colony as colony_mod
+        from Cozter import colony as colony_module
 
         long_name = "n" * 5_000
         for budget in (5, 20, 60, 500, 3_000):
-            block, complete = colony_mod._session_block_with_coverage(
+            block, complete = colony_module._session_block_with_coverage(
                 "sid123", long_name, [], budget,
             )
             self.assertEqual(complete, bool(block))
@@ -103,28 +103,28 @@ class TruncationBudgetTests(unittest.TestCase):
                 self.assertIn("…", block)
                 self.assertNotIn("… [name clipped]… [name clipped]", block)
 
-    def test_status_clips_reserve_marker_inside_budget(self) -> None:
+    def test_git_info_output_reserves_marker_inside_budget(self) -> None:
         from Cozter.agent_tools.plugins import _git_common as git_common
-        from Cozter.agent_tools.plugins import git_info as git_info_mod
+        from Cozter.agent_tools.plugins import git_info as git_info_module
 
         self.assertLessEqual(
-            len(git_info_mod._bounded("y" * 13_000)),
+            len(git_info_module._bounded("y" * 13_000)),
             git_common.MAX_OUTPUT_CHARS,
         )
-        self.assertIn("… [truncated", git_info_mod._bounded("y" * 13_000))
+        self.assertIn("… [truncated", git_info_module._bounded("y" * 13_000))
 
     def test_router_preview_never_exceeds_preview_chars(self) -> None:
-        from Cozter import router as router_mod
+        from Cozter import router as router_module
 
         long_prompt = "p" * 2_000
-        body = router_mod._build_router_prompt(long_prompt, [], 0)
+        body = router_module._build_router_prompt(long_prompt, [], 0)
         user_section = body.split("Existing sessions")[0]
         self.assertIn("…", user_section)
         # preview block + header + separators.
         self.assertLessEqual(
             len(user_section),
             len("User message:\n")
-            + router_mod.ROUTER_PROMPT_PREVIEW_CHARS + 2,
+            + router_module.ROUTER_PROMPT_PREVIEW_CHARS + 2,
         )
 
 

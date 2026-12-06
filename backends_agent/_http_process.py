@@ -70,10 +70,10 @@ class HttpAgentProcess:
             await await_cancelled(self._task)
         return self.returncode if self.returncode is not None else 0
 
-    def start(self, coro: Awaitable[None]) -> None:
+    def start(self, coroutine: Awaitable[None]) -> None:
         async def _driver() -> None:
             try:
-                await coro
+                await coroutine
                 self.returncode = 0
             except asyncio.CancelledError:
                 self.returncode = 130
@@ -90,10 +90,10 @@ class HttpAgentProcess:
         def _finalize(task: asyncio.Task[None]) -> None:
             # Send EOF even if cancelled before _driver runs.
             if task.cancelled():
-                if inspect.iscoroutine(coro):
-                    coro.close()
-                elif isinstance(coro, asyncio.Future):
-                    coro.cancel()
+                if inspect.iscoroutine(coroutine):
+                    coroutine.close()
+                elif isinstance(coroutine, asyncio.Future):
+                    coroutine.cancel()
                 if self.returncode is None:
                     self.returncode = 130
             self.stdout.feed_eof()

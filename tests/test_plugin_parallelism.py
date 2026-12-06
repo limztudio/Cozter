@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from Cozter import agent_tools
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.tests.helpers import OfflineHttpBackend, OfflineRecord
 
 
@@ -47,17 +47,17 @@ class PluginParallelismTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(declaration=declaration):
                 plugin = _plugin(parallel_safe=declaration)
                 with mock.patch.dict(agent_tools.TOOLS_BY_NAME, {plugin.name: plugin}):
-                    self.assertFalse(oa._parallel_read_tool(plugin.name))
+                    self.assertFalse(openai_agent._parallel_read_tool(plugin.name))
         plugin = _plugin(parallel_safe=True)
         with mock.patch.dict(agent_tools.TOOLS_BY_NAME, {plugin.name: plugin}):
-            self.assertTrue(oa._parallel_read_tool(plugin.name))
+            self.assertTrue(openai_agent._parallel_read_tool(plugin.name))
 
     def test_shadowing_a_read_builtin_requires_its_own_contract(self):
-        self.assertTrue(oa._parallel_read_tool("read_file"))
+        self.assertTrue(openai_agent._parallel_read_tool("read_file"))
         replacement = _plugin("read_file")
         with mock.patch.dict(agent_tools.TOOLS_BY_NAME, {"read_file": replacement}):
-            self.assertFalse(oa._parallel_read_tool("read_file"))
-        self.assertFalse(oa._parallel_read_tool("unregistered_plugin"))
+            self.assertFalse(openai_agent._parallel_read_tool("read_file"))
+        self.assertFalse(openai_agent._parallel_read_tool("unregistered_plugin"))
 
     async def test_plugin_waves_are_bounded_ordered_and_durable_before_barriers(self):
         record = OfflineRecord()
@@ -104,8 +104,8 @@ class PluginParallelismTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             mock.patch.dict(agent_tools.TOOLS_BY_NAME, {plugin.name: plugin, barrier.name: barrier}),
-            mock.patch.object(oa, "current_run", return_value=record),
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
+            mock.patch.object(openai_agent, "current_run", return_value=record),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
             mock.patch.object(agent_tools, "execute_tool", side_effect=execute),
         ):
             await self._run()
@@ -140,8 +140,8 @@ class PluginParallelismTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             mock.patch.dict(agent_tools.TOOLS_BY_NAME, {plugin.name: plugin}),
-            mock.patch.object(oa, "current_run", return_value=None),
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
+            mock.patch.object(openai_agent, "current_run", return_value=None),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
             mock.patch.object(agent_tools, "execute_tool", side_effect=execute),
         ):
             await self._run()
@@ -157,8 +157,8 @@ class PluginParallelismTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             mock.patch.dict(agent_tools.TOOLS_BY_NAME, {plugin.name: plugin}),
-            mock.patch.object(oa, "current_run", return_value=None),
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
+            mock.patch.object(openai_agent, "current_run", return_value=None),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
         ):
             events = await self._run(approval="confirm")
         plugin.run.assert_not_awaited()

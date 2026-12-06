@@ -27,7 +27,7 @@ class _StreamingBackend:
     supports_typed_plugins = True
 
     def __init__(self) -> None:
-        self.proc: asyncio.subprocess.Process | None = None
+        self.process: asyncio.subprocess.Process | None = None
         self.cleaned = False
 
     async def launch(self, *_args, **_kwargs) -> asyncio.subprocess.Process:
@@ -36,10 +36,10 @@ class _StreamingBackend:
             "print(json.dumps({'type': 'message'}), flush=True)\n"
             "time.sleep(60)\n"
         )
-        self.proc = await create_python_script_process(script)
-        return self.proc
+        self.process = await create_python_script_process(script)
+        return self.process
 
-    async def cleanup_process(self, _proc: asyncio.subprocess.Process) -> None:
+    async def cleanup_process(self, _process: asyncio.subprocess.Process) -> None:
         self.cleaned = True
 
     @staticmethod
@@ -86,10 +86,10 @@ class AgentProcessCleanupTests(unittest.TestCase):
                 "print('stdin-closed=' + str(sys.stdin.read() == ''))\n"
                 "print('stderr-output', file=sys.stderr)\n"
             )
-            proc = await process_launch.create_captured_subprocess(
+            process = await process_launch.create_captured_subprocess(
                 [sys.executable, "-c", script],
             )
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5)
+            stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=5)
             self.assertEqual(stdout.decode().replace("\r\n", "\n"), "stdin-closed=True\n")
             self.assertEqual(stderr.decode().replace("\r\n", "\n"), "stderr-output\n")
 
@@ -169,13 +169,13 @@ class AgentProcessCleanupTests(unittest.TestCase):
                 "print('backend configuration rejected', file=sys.stderr)\n"
                 "sys.exit(2)\n"
             )
-            proc = await asyncio.wait_for(
+            process = await asyncio.wait_for(
                 process_launch.create_prompt_subprocess(
                     [sys.executable, "-c", script], "x" * (1024 * 1024),
                 ), timeout=5,
             )
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5)
-            self.assertEqual(proc.returncode, 2)
+            stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=5)
+            self.assertEqual(process.returncode, 2)
             self.assertEqual(stdout, b"")
             self.assertEqual(stderr.decode().strip(), "backend configuration rejected")
 
@@ -184,20 +184,20 @@ class AgentProcessCleanupTests(unittest.TestCase):
     def test_failed_prompt_reaper_closes_unread_pipes(self) -> None:
         """A failed prompt path owns no readers, so it must close both pipes."""
         async def run() -> None:
-            proc = mock.Mock()
-            proc.returncode = None
+            process = mock.Mock()
+            process.returncode = None
             with (
                 mock.patch.object(
                     process_launch, "kill_and_wait", new_callable=mock.AsyncMock,
                 ) as kill_and_wait,
                 mock.patch.object(process_launch, "close_subprocess_pipe") as close,
             ):
-                await process_launch.reap_failed_subprocess(proc)
+                await process_launch.reap_failed_subprocess(process)
 
-            kill_and_wait.assert_awaited_once_with(proc)
+            kill_and_wait.assert_awaited_once_with(process)
             self.assertEqual(
                 close.call_args_list,
-                [mock.call(proc, 1), mock.call(proc, 2)],
+                [mock.call(process, 1), mock.call(process, 2)],
             )
 
         asyncio.run(run())
@@ -209,28 +209,28 @@ class AgentProcessCleanupTests(unittest.TestCase):
             async def fail_callback(_event: ChatEvent) -> None:
                 raise RuntimeError("delivery failed")
 
-            with tempfile.TemporaryDirectory() as tmp:
-                data = session.create_session(tmp)
+            with tempfile.TemporaryDirectory() as temp_dir:
+                data = session.create_session(temp_dir)
                 with mock.patch.object(
                     agent.backends_agent, "get_backend", return_value=backend,
                 ), self.assertRaisesRegex(RuntimeError, "delivery failed"):
                     await agent.run(
                         "hello",
-                        tmp,
+                        temp_dir,
                         1,
                         on_event=fail_callback,
                         backend_name=backend.name,
                         session_id=data["id"],
                     )
 
-            assert backend.proc is not None
+            assert backend.process is not None
             self.assertTrue(backend.cleaned)
             try:
-                self.assertIsNotNone(backend.proc.returncode)
+                self.assertIsNotNone(backend.process.returncode)
             finally:
-                if backend.proc.returncode is None:
-                    backend.proc.kill()
-                    await backend.proc.wait()
+                if backend.process.returncode is None:
+                    backend.process.kill()
+                    await backend.process.wait()
 
         asyncio.run(run())
 
@@ -238,8 +238,8 @@ class AgentProcessCleanupTests(unittest.TestCase):
     def test_exited_parent_with_inherited_pipes_is_reaped(self) -> None:
         """A child retaining stdout/stderr must not strand the agent turn."""
         async def run() -> tuple[object, bool, int]:
-            with tempfile.TemporaryDirectory() as tmp:
-                pid_path = os.path.join(tmp, "child.pid")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                pid_path = os.path.join(temp_dir, "child.pid")
 
                 class ExitedParentBackend:
                     name = "exited-parent"
@@ -267,7 +267,7 @@ class AgentProcessCleanupTests(unittest.TestCase):
                 try:
                     result, restarting = await asyncio.wait_for(
                         agent._drive_backend(
-                            ExitedParentBackend(), tmp, "prompt", None,
+                            ExitedParentBackend(), temp_dir, "prompt", None,
                             "auto", effort=0,
                         ),
                         timeout=2,
@@ -298,8 +298,8 @@ class AgentProcessCleanupTests(unittest.TestCase):
     def test_exited_parent_json_flood_is_bounded_and_reaped(self) -> None:
         """A child cannot keep a completed turn alive with valid JSON."""
         async def run() -> tuple[bool, int]:
-            with tempfile.TemporaryDirectory() as tmp:
-                pid_path = os.path.join(tmp, "flood-child.pid")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                pid_path = os.path.join(temp_dir, "flood-child.pid")
                 child_script = (
                     "import json\n"
                     "while True:\n"
@@ -331,7 +331,7 @@ class AgentProcessCleanupTests(unittest.TestCase):
                 try:
                     _result, restarting = await asyncio.wait_for(
                         agent._drive_backend(
-                            FloodBackend(), tmp, "prompt", None,
+                            FloodBackend(), temp_dir, "prompt", None,
                             "auto", effort=0,
                         ),
                         timeout=2,
@@ -404,8 +404,8 @@ class AgentProcessCleanupTests(unittest.TestCase):
     ) -> None:
         """A recognized ``claude --bg`` child survives bounded pipe cleanup."""
         async def run() -> tuple[object, bool, int, float]:
-            with tempfile.TemporaryDirectory() as tmp:
-                pid_path = os.path.join(tmp, "detached-child.pid")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                pid_path = os.path.join(temp_dir, "detached-child.pid")
 
                 class DetachedTaskBackend:
                     name = "claude"
@@ -435,7 +435,7 @@ class AgentProcessCleanupTests(unittest.TestCase):
                     started = time.monotonic()
                     result, restarting = await asyncio.wait_for(
                         agent._drive_backend(
-                            DetachedTaskBackend(), tmp, "prompt", None,
+                            DetachedTaskBackend(), temp_dir, "prompt", None,
                             "auto", effort=0,
                         ),
                         timeout=3.5,
@@ -474,8 +474,8 @@ class AgentProcessCleanupTests(unittest.TestCase):
     def test_exited_parent_with_closed_pipes_is_reaped(self) -> None:
         """A same-group child cannot evade teardown by closing its pipes."""
         async def run() -> tuple[bool, int]:
-            with tempfile.TemporaryDirectory() as tmp:
-                pid_path = os.path.join(tmp, "child.pid")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                pid_path = os.path.join(temp_dir, "child.pid")
 
                 class ClosedPipeChildBackend:
                     name = "closed-pipe-child"
@@ -505,7 +505,7 @@ class AgentProcessCleanupTests(unittest.TestCase):
                 try:
                     _result, restarting = await asyncio.wait_for(
                         agent._drive_backend(
-                            ClosedPipeChildBackend(), tmp, "prompt", None,
+                            ClosedPipeChildBackend(), temp_dir, "prompt", None,
                             "auto", effort=0,
                         ),
                         timeout=2,
@@ -534,8 +534,8 @@ class AgentProcessCleanupTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX process group behavior")
     def test_internal_drain_reaps_exited_parent_with_inherited_pipes(self) -> None:
         async def run() -> tuple[str, int]:
-            with tempfile.TemporaryDirectory() as tmp:
-                pid_path = os.path.join(tmp, "child.pid")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                pid_path = os.path.join(temp_dir, "child.pid")
                 script = (
                     "import json, subprocess, sys\n"
                     "child = subprocess.Popen(\n"
@@ -546,12 +546,12 @@ class AgentProcessCleanupTests(unittest.TestCase):
                     f"open({pid_path!r}, 'w').write(str(child.pid))\n"
                     "print(json.dumps({'text': 'summary'}), flush=True)\n"
                 )
-                proc = await process_launch.create_captured_subprocess(
+                process = await process_launch.create_captured_subprocess(
                     [sys.executable, "-c", script],
                     start_new_session=True,
                 )
 
-                class Backend:
+                class _DrainErrorBackend:
                     @staticmethod
                     def extract_agent_text(event: dict) -> str:
                         return event.get("text", "")
@@ -560,7 +560,7 @@ class AgentProcessCleanupTests(unittest.TestCase):
                 try:
                     text = await asyncio.wait_for(
                         utils.drain_llm_subprocess(
-                            proc, Backend(), "internal test",
+                            process, _DrainErrorBackend(), "internal test",
                         ),
                         timeout=2,
                     )
@@ -589,8 +589,8 @@ class AgentProcessCleanupTests(unittest.TestCase):
     def test_detached_stderr_child_cannot_hang_turn_cleanup(self) -> None:
         """A descendant outside the owned group must not hold /stop forever."""
         async def run() -> tuple[float, int]:
-            with tempfile.TemporaryDirectory() as tmp:
-                pid_path = os.path.join(tmp, "detached-child.pid")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                pid_path = os.path.join(temp_dir, "detached-child.pid")
 
                 class DetachedStderrBackend:
                     name = "detached-stderr"
@@ -620,7 +620,7 @@ class AgentProcessCleanupTests(unittest.TestCase):
                     started = time.monotonic()
                     await asyncio.wait_for(
                         agent._drive_backend(
-                            DetachedStderrBackend(), tmp, "prompt", None,
+                            DetachedStderrBackend(), temp_dir, "prompt", None,
                             "auto", effort=0,
                         ),
                         timeout=2.5,

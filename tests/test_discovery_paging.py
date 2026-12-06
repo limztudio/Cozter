@@ -63,26 +63,26 @@ class DiscoveryPageRenderingTests(unittest.TestCase):
 
 class DiscoveryToolPagingTests(unittest.IsolatedAsyncioTestCase):
     async def test_glob_pages_cover_unchanged_tree_once(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             expected: set[str] = set()
             # Creation order differs from lexical traversal order.
             for directory in ("z", "a", "m"):
                 for number in (3, 1, 2):
                     relative = os.path.join(directory, f"file-{number}.txt")
-                    path = Path(tmp, relative)
+                    path = Path(temp_dir, relative)
                     path.parent.mkdir(exist_ok=True)
                     path.write_text("hit\n", encoding="utf-8")
                     expected.add(relative.replace(os.sep, "/"))
             tool = GlobTool()
             collected: list[str] = []
             offset = 0
-            first = await tool.run(tmp, {"pattern": "**/*.txt", "max_results": 4})
+            first = await tool.run(temp_dir, {"pattern": "**/*.txt", "max_results": 4})
             self.assertEqual(
                 first,
-                await tool.run(tmp, {"pattern": "**/*.txt", "max_results": 4}),
+                await tool.run(temp_dir, {"pattern": "**/*.txt", "max_results": 4}),
             )
             for _ in range(10):
-                result = await tool.run(tmp, {
+                result = await tool.run(temp_dir, {
                     "pattern": "**/*.txt", "max_results": 4, "offset": offset,
                 })
                 rows = [line for line in result.splitlines() if line.endswith(".txt")]
@@ -99,10 +99,10 @@ class DiscoveryToolPagingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(collected, sorted(expected))
 
     async def test_grep_pages_cover_unchanged_tree_once(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             expected: set[str] = set()
             for filename in ("z.txt", "a.txt", "m.txt"):
-                Path(tmp, filename).write_text("hit one\nhit two\nhit three\n", encoding="utf-8")
+                Path(temp_dir, filename).write_text("hit one\nhit two\nhit three\n", encoding="utf-8")
                 expected.update(f"{filename}:{index}: hit {word}" for index, word in (
                     (1, "one"), (2, "two"), (3, "three"),
                 ))
@@ -110,7 +110,7 @@ class DiscoveryToolPagingTests(unittest.IsolatedAsyncioTestCase):
             collected: list[str] = []
             offset = 0
             for _ in range(10):
-                result = await tool.run(tmp, {
+                result = await tool.run(temp_dir, {
                     "pattern": "hit", "max_results": 4, "offset": offset,
                 })
                 rows = [line for line in result.splitlines() if re.match(r"[azm]\.txt:\d+: hit ", line)]
@@ -127,17 +127,17 @@ class DiscoveryToolPagingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(collected, sorted(expected))
 
     async def test_exact_cap_and_past_end_are_truthful_for_both_tools(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             for number in range(3):
-                Path(tmp, f"{number}.txt").write_text("hit\n", encoding="utf-8")
+                Path(temp_dir, f"{number}.txt").write_text("hit\n", encoding="utf-8")
             for tool, args, noun in (
                 (GlobTool(), {"pattern": "*.txt"}, "files"),
                 (GrepTool(), {"pattern": "hit"}, "matches"),
             ):
                 with self.subTest(tool=tool.name):
-                    exact = await tool.run(tmp, {**args, "max_results": 3})
+                    exact = await tool.run(temp_dir, {**args, "max_results": 3})
                     self.assertIsNone(_next_offset(exact), exact)
-                    beyond = await tool.run(tmp, {**args, "offset": 3, "max_results": 3})
+                    beyond = await tool.run(temp_dir, {**args, "offset": 3, "max_results": 3})
                     self.assertIn(f"No more {noun}", beyond)
                     self.assertIn("offset 3", beyond)
                     self.assertIsNone(_next_offset(beyond))

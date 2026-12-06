@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 from Cozter import agent
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.backends_agent.base import AgentResult
 from Cozter.tests import test_flexible_tier_leases as lease_tests
 
@@ -28,9 +28,9 @@ class FlexiblePromptRenderingTests(unittest.IsolatedAsyncioTestCase):
     async def test_ordinary_worker_reuses_full_render_without_bootstrap_scope(self):
         self.plan = "[PLAN]\n1. [mid] Repair the bounded cache dependency and verify its regression\n[/PLAN]"
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             self.assertEqual(backend.name, "zai")
-            self.assertIsNone(oa._HTTP_CONTINUATION_BOOTSTRAP.get())
+            self.assertIsNone(openai_agent._HTTP_CONTINUATION_BOOTSTRAP.get())
             self.assertEqual(len(self.renders), 1)
             self.assertEqual(prompt, self.renders[0][2])
             self.assertIn("Original request", prompt)
@@ -46,8 +46,8 @@ class FlexiblePromptRenderingTests(unittest.IsolatedAsyncioTestCase):
     async def test_http_helper_resume_renders_distinct_delta_and_complete_bootstrap(self):
         calls = []
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
-            bootstrap = oa._HTTP_CONTINUATION_BOOTSTRAP.get()
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
+            bootstrap = openai_agent._HTTP_CONTINUATION_BOOTSTRAP.get()
             calls.append((backend.name, prompt, bootstrap))
             if len(calls) == 1:
                 self.assertIsNone(bootstrap)

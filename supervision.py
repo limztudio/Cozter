@@ -91,12 +91,12 @@ def mark_replannable_read() -> None:
         ticket.can_replan = True
 
 
-def attach_process(proc: Any, command: str = "") -> None:
+def attach_process(process: Any, command: str = "") -> None:
     ticket = _OPERATION.get()
     if ticket is None:
         return
-    if ticket.process is not proc:
-        ticket.process = proc
+    if ticket.process is not process:
+        ticket.process = process
         ticket.identity = None
         ticket.snapshot = None
         _advance(ticket)
@@ -307,21 +307,21 @@ async def _diagnose(ticket: Operation, evidence: dict[str, Any], timeout: float)
         + json.dumps(evidence, ensure_ascii=False)
     )
     backend = backends_agent.get_backend(ticket.worker.backend)
-    proc = None
+    process = None
     with diagnostic_scope(), agent_tools.diagnostic_reading_scope(), execution_state.suspended_run():
         try:
             async with asyncio.timeout(timeout):
-                proc = await backend.launch(
+                process = await backend.launch(
                     ticket.worker.workspace, prompt, ticket.worker.model,
                     approval="confirm", compaction=False, effort=20,
                 )
-                raw = await drain_llm_subprocess(proc, backend, "hang diagnosis", log=logger)
+                raw = await drain_llm_subprocess(process, backend, "hang diagnosis", log=logger)
                 return _parse_diagnosis(raw)
         finally:
-            if proc is not None:
-                if proc.returncode is None:
-                    await kill_and_wait(proc)
-                await cleanup_backend_process(backend, proc, log=logger)
+            if process is not None:
+                if process.returncode is None:
+                    await kill_and_wait(process)
+                await cleanup_backend_process(backend, process, log=logger)
 
 
 def _write_report(ticket: Operation, evidence: dict[str, Any], decision: dict[str, Any]) -> str:

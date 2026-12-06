@@ -210,7 +210,7 @@ def _evaluate(node: ast.AST) -> Any:
             )
         if node.keywords:
             raise _CalculationError("keyword arguments are not supported")
-        arguments = [_evaluate(arg) for arg in node.args]
+        arguments = [_evaluate(argument) for argument in node.args]
         return _bounded_integer(function(*arguments))
     raise _CalculationError(
         f"syntax '{type(node).__name__}' is not supported; use plain"
@@ -218,7 +218,7 @@ def _evaluate(node: ast.AST) -> Any:
     )
 
 
-def _format(value: Any) -> str:
+def _format_result(value: Any) -> str:
     if isinstance(value, bool):
         raise _CalculationError("result is not a real number")
     if isinstance(value, complex):
@@ -265,7 +265,7 @@ def _calculate(args: dict) -> str:
 
     try:
         value = _evaluate(tree)
-        return _format(value)
+        return _format_result(value)
     except _CalculationError as exc:
         return f"Error: {exc}"
     except ZeroDivisionError:

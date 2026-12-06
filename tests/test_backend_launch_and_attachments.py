@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from Cozter.backends_agent import base, claude_code, grok, _openai_agent as oa
+from Cozter.backends_agent import base, claude_code, grok, _openai_agent as openai_agent
 from Cozter import process_launch
 from Cozter import utils
 from Cozter.tests.helpers import OfflineHttpBackend
@@ -35,8 +35,8 @@ class HttpAttachmentMarkerTests(unittest.IsolatedAsyncioTestCase):
         prompt = "[Photo ATTACHMENT SAVED TO: photo.png]"
         parts = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": "fixture"}}]
         with (
-            mock.patch.object(oa, "_vision_parts_for_prompt", return_value=parts) as prepare,
-            mock.patch.object(oa, "_stream_completion", return_value=("done", "", [])) as stream,
+            mock.patch.object(openai_agent, "_vision_parts_for_prompt", return_value=parts) as prepare,
+            mock.patch.object(openai_agent, "_stream_completion", return_value=("done", "", [])) as stream,
         ):
             await OfflineHttpBackend()._run_agent(mock.Mock(), ".", prompt, "model", "deny", False, 0)
         prepare.assert_called_once_with(prompt, ".")
@@ -50,11 +50,11 @@ class CapturedLaunchCancellationTests(unittest.IsolatedAsyncioTestCase):
         processes = []
 
         async def delayed_creation(*args, **kwargs):
-            proc = await original(*args, **kwargs)
-            processes.append(proc)
+            process = await original(*args, **kwargs)
+            processes.append(process)
             started.set()
             await release.wait()
-            return proc
+            return process
 
         with mock.patch.object(process_launch, "create_piped_subprocess", side_effect=delayed_creation):
             launch = asyncio.create_task(process_launch.create_captured_subprocess(
@@ -76,20 +76,20 @@ class CapturedLaunchCancellationTests(unittest.IsolatedAsyncioTestCase):
                 if not launch.done():
                     launch.cancel()
                 await asyncio.gather(launch, return_exceptions=True)
-                for proc in processes:
-                    if proc.returncode is None:
-                        await utils.kill_and_wait(proc)
-                    utils.close_subprocess_pipe(proc, 1)
-                    utils.close_subprocess_pipe(proc, 2)
+                for process in processes:
+                    if process.returncode is None:
+                        await utils.kill_and_wait(process)
+                    utils.close_subprocess_pipe(process, 1)
+                    utils.close_subprocess_pipe(process, 2)
 
     async def test_claude_startup_cancel_uses_launcher_only_cleanup(self):
         started, release = asyncio.Event(), asyncio.Event()
-        proc = mock.Mock(returncode=0)
+        process = mock.Mock(returncode=0)
 
         async def delayed_creation(*args, **kwargs):
             started.set()
             await release.wait()
-            return proc
+            return process
 
         with (
             mock.patch.object(process_launch, "create_piped_subprocess", side_effect=delayed_creation),
@@ -109,7 +109,7 @@ class CapturedLaunchCancellationTests(unittest.IsolatedAsyncioTestCase):
                 if not launch.done():
                     launch.cancel()
                 await asyncio.gather(launch, return_exceptions=True)
-        stop.assert_awaited_once_with(proc)
+        stop.assert_awaited_once_with(process)
         reap_tree.assert_not_awaited()
 
     async def test_grok_cancelled_creation_keeps_prompt_until_process_is_reaped(self):
@@ -119,13 +119,13 @@ class CapturedLaunchCancellationTests(unittest.IsolatedAsyncioTestCase):
 
         async def delayed_creation(command, **kwargs):
             prompt_paths.append(command[command.index("--prompt-file") + 1])
-            proc = await original(
+            process = await original(
                 [_FIXTURE_PYTHON, "-B", "-c", "import time; time.sleep(120)"], **kwargs,
             )
-            processes.append(proc)
+            processes.append(process)
             started.set()
             await release.wait()
-            return proc
+            return process
 
         with tempfile.TemporaryDirectory() as workspace, mock.patch.object(
             process_launch, "create_piped_subprocess", side_effect=delayed_creation,
@@ -146,11 +146,11 @@ class CapturedLaunchCancellationTests(unittest.IsolatedAsyncioTestCase):
                 if not launch.done():
                     launch.cancel()
                 await asyncio.gather(launch, return_exceptions=True)
-                for proc in processes:
-                    if proc.returncode is None:
-                        await utils.kill_and_wait(proc)
-                    utils.close_subprocess_pipe(proc, 1)
-                    utils.close_subprocess_pipe(proc, 2)
+                for process in processes:
+                    if process.returncode is None:
+                        await utils.kill_and_wait(process)
+                    utils.close_subprocess_pipe(process, 1)
+                    utils.close_subprocess_pipe(process, 2)
 
 
 if __name__ == "__main__":

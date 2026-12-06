@@ -33,18 +33,18 @@ class ApplyPatchLimitsTests(unittest.TestCase):
         return asyncio.run(ApplyPatchTool().run(workspace, {"patch": patch}))
 
     def test_new_file_with_long_valid_component_uses_short_temporary_name(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             name = "x" * 226 + ".txt"
             patch = f"--- /dev/null\n+++ b/{name}\n@@ -0,0 +1 @@\n+content\n"
-            result = self._run(tmp, patch)
+            result = self._run(temp_dir, patch)
             self.assertIn(": created (1 lines)", result)
-            with open(os.path.join(tmp, name), encoding="utf-8") as file_handle:
+            with open(os.path.join(temp_dir, name), encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "content\n")
-            self.assertEqual(os.listdir(tmp), [name], "temporary files were not cleaned up")
+            self.assertEqual(os.listdir(temp_dir), [name], "temporary files were not cleaned up")
 
     def _assert_zero_context_patch(self, original: str, expected: str) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "data.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "data.txt")
             with open(path, "w", encoding="utf-8") as file_handle:
                 file_handle.write(original)
             patch = "".join(difflib.unified_diff(
@@ -52,7 +52,7 @@ class ApplyPatchLimitsTests(unittest.TestCase):
                 expected.splitlines(keepends=True),
                 fromfile="a/data.txt", tofile="b/data.txt", n=0,
             ))
-            self.assertIn("applied", self._run(tmp, patch))
+            self.assertIn("applied", self._run(temp_dir, patch))
             with open(path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), expected)
 
@@ -76,119 +76,119 @@ class ApplyPatchLimitsTests(unittest.TestCase):
                 self._assert_zero_context_patch(original, expected)
 
     def test_inserting_into_an_empty_existing_file_adds_no_phantom_line(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "data.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "data.txt")
             with open(path, "w", encoding="utf-8"):
                 pass
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- a/data.txt\n+++ b/data.txt\n"
                 "@@ -0,0 +1 @@\n+one\n"
             ))
 
-            self.assertIn("applied", out)
+            self.assertIn("applied", output)
             with open(path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "one\n")
 
     def test_incomplete_dev_null_header_is_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            out = self._run(tmp, "--- /dev/null\n")
-        self.assertIn("missing its +++ counterpart", out)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = self._run(temp_dir, "--- /dev/null\n")
+        self.assertIn("missing its +++ counterpart", output)
 
     def test_new_header_without_old_header_is_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            out = self._run(tmp, "+++ b/data.txt\n@@ -0,0 +1 @@\n+one\n")
-            self.assertFalse(os.path.exists(os.path.join(tmp, "data.txt")))
-        self.assertIn("missing its --- counterpart", out)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = self._run(temp_dir, "+++ b/data.txt\n@@ -0,0 +1 @@\n+one\n")
+            self.assertFalse(os.path.exists(os.path.join(temp_dir, "data.txt")))
+        self.assertIn("missing its --- counterpart", output)
 
     def test_rename_patch_does_not_modify_an_unrelated_existing_destination(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             for filename in ("old.txt", "new.txt"):
-                with open(os.path.join(tmp, filename), "w", encoding="utf-8") as file_handle:
+                with open(os.path.join(temp_dir, filename), "w", encoding="utf-8") as file_handle:
                     file_handle.write("same\n")
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- a/old.txt\n+++ b/new.txt\n@@ -1 +1 @@\n-same\n+changed\n"
             ))
             for filename in ("old.txt", "new.txt"):
-                with open(os.path.join(tmp, filename), encoding="utf-8") as file_handle:
+                with open(os.path.join(temp_dir, filename), encoding="utf-8") as file_handle:
                     self.assertEqual(file_handle.read(), "same\n")
-        self.assertIn("renaming files is not supported", out)
+        self.assertIn("renaming files is not supported", output)
 
     def test_patch_byte_limit_is_reported_before_parsing(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+        with tempfile.TemporaryDirectory() as temp_dir, mock.patch.object(
             apply_patch_module, "_MAX_PATCH_BYTES", 16,
         ):
-            out = self._run(tmp, "x" * 17)
+            output = self._run(temp_dir, "x" * 17)
 
-        self.assertIn("patch exceeds the 16-byte limit", out)
-        self.assertIn("split it into smaller patches", out)
+        self.assertIn("patch exceeds the 16-byte limit", output)
+        self.assertIn("split it into smaller patches", output)
 
     def test_patch_line_limit_is_reported_before_splitlines(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+        with tempfile.TemporaryDirectory() as temp_dir, mock.patch.object(
             apply_patch_module, "_MAX_PATCH_LINES", 2,
         ):
-            out = self._run(tmp, "one\ntwo\nthree")
+            output = self._run(temp_dir, "one\ntwo\nthree")
 
-        self.assertIn("patch exceeds the 2-line limit", out)
+        self.assertIn("patch exceeds the 2-line limit", output)
 
     def test_target_byte_limit_leaves_file_unchanged(self) -> None:
         patch = (
             "--- a/data.txt\n+++ b/data.txt\n"
             "@@ -1 +1 @@\n-old value\n+new value\n"
         )
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "data.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "data.txt")
             with open(path, "w", encoding="utf-8") as file_handle:
                 file_handle.write("old value\n")
 
             with mock.patch.object(
                 apply_patch_module, "_MAX_FILE_BYTES", 8,
             ):
-                out = self._run(tmp, patch)
+                output = self._run(temp_dir, patch)
 
             with open(path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "old value\n")
 
-        self.assertIn("file exceeds the 8-byte limit", out)
+        self.assertIn("file exceeds the 8-byte limit", output)
 
     def test_target_byte_limit_counts_restored_crlf_bytes(self) -> None:
         patch = (
             "--- a/data.txt\n+++ b/data.txt\n"
             "@@ -1 +1 @@\n-old\n+é\n"
         )
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "data.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "data.txt")
             with open(path, "wb") as file_handle:
                 file_handle.write(b"old\r\n")
 
             with mock.patch.object(
                 apply_patch_module, "_MAX_FILE_BYTES", 3,
             ):
-                out = self._run(tmp, patch)
+                output = self._run(temp_dir, patch)
 
             with open(path, "rb") as file_handle:
                 self.assertEqual(file_handle.read(), b"old\r\n")
 
-        self.assertIn("file exceeds the 3-byte limit", out)
+        self.assertIn("file exceeds the 3-byte limit", output)
 
     def test_target_line_limit_leaves_file_unchanged(self) -> None:
         patch = (
             "--- a/data.txt\n+++ b/data.txt\n"
             "@@ -1,3 +1,3 @@\n one\n-two\n+changed\n three\n"
         )
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "data.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "data.txt")
             with open(path, "w", encoding="utf-8") as file_handle:
                 file_handle.write("one\ntwo\nthree\n")
 
             with mock.patch.object(
                 apply_patch_module, "_MAX_FILE_LINES", 2,
             ):
-                out = self._run(tmp, patch)
+                output = self._run(temp_dir, patch)
 
             with open(path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "one\ntwo\nthree\n")
 
-        self.assertIn("file exceeds the 2-line limit", out)
+        self.assertIn("file exceeds the 2-line limit", output)
 
     def test_read_stays_bounded_if_file_grows_after_stat(self) -> None:
         reader = mock.mock_open(read_data=b"x" * 9)

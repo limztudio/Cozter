@@ -5,8 +5,8 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
-from Cozter.backends_agent import meta as meta_mod
-from Cozter.backends_agent import zai as zai_mod
+from Cozter.backends_agent import meta as meta_module
+from Cozter.backends_agent import zai as zai_module
 from Cozter.backends_agent.meta import MetaModelApiBackend
 from Cozter.backends_agent.zai import ZaiBackend
 
@@ -14,17 +14,17 @@ from Cozter.backends_agent.zai import ZaiBackend
 class AccountCatalogIdentityTests(unittest.TestCase):
     def test_warm_catalog_cannot_cross_endpoint_or_account_changes(self) -> None:
         for module, backend_type, name in (
-            (meta_mod, MetaModelApiBackend, "meta"),
-            (zai_mod, ZaiBackend, "zai"),
+            (meta_module, MetaModelApiBackend, "meta"),
+            (zai_module, ZaiBackend, "zai"),
         ):
             with (
                 self.subTest(backend=name),
                 mock.patch.object(
-                    module.cfg, f"get_{name}_base_url",
+                    module.config_module, f"get_{name}_base_url",
                     return_value="https://first.invalid/v1",
                 ) as base_url,
                 mock.patch.object(
-                    module.cfg, f"get_{name}_api_key", return_value="secret-account-a",
+                    module.config_module, f"get_{name}_api_key", return_value="secret-account-a",
                 ) as api_key,
                 mock.patch.object(
                     module, "fetch_model_ids",
@@ -56,7 +56,7 @@ class MetaReasoningCapabilityTests(unittest.TestCase):
         backend = MetaModelApiBackend()
         for model in ("muse-wonder-1.0", " MUSE-WONDER-1.0 "):
             with self.subTest(model=model):
-                self.assertIn("muse-wonder-1.0", meta_mod._FALLBACK_MODELS)
+                self.assertIn("muse-wonder-1.0", meta_module._FALLBACK_MODELS)
                 self.assertEqual(backend.context_window_tokens(model), 1_048_576)
                 self.assertEqual(
                     backend._effort_fields(99, model), {"reasoning_effort": "xhigh"},
@@ -69,7 +69,7 @@ class MetaReasoningCapabilityTests(unittest.TestCase):
             "muse-wonder-1.0-contributor", "muse-spark-1.1-contributor",
         ):
             with self.subTest(model=unsupported):
-                self.assertNotIn(unsupported, meta_mod._FALLBACK_MODELS)
+                self.assertNotIn(unsupported, meta_module._FALLBACK_MODELS)
                 self.assertIsNone(backend.context_window_tokens(unsupported))
                 self.assertNotIn("max", backend.effort_levels_for_model(unsupported))
 
@@ -106,7 +106,7 @@ class MetaReasoningCapabilityTests(unittest.TestCase):
 
     def test_reasoning_override_keeps_provider_default_at_zero(self) -> None:
         backend = MetaModelApiBackend()
-        for model in (*meta_mod._FALLBACK_MODELS, "muse-spark-1.3-contributor"):
+        for model in (*meta_module._FALLBACK_MODELS, "muse-spark-1.3-contributor"):
             with self.subTest(model=model):
                 self.assertEqual(backend._effort_fields(0, model), {})
                 self.assertEqual(
@@ -135,13 +135,13 @@ class ZaiModelDiscoveryCapabilityTests(unittest.TestCase):
 
     def test_video_generation_model_is_not_selectable_for_chat(self) -> None:
         with (
-            mock.patch.object(zai_mod.cfg, "get_zai_api_key", return_value="key"),
+            mock.patch.object(zai_module.config_module, "get_zai_api_key", return_value="key"),
             mock.patch.object(
-                zai_mod.cfg, "get_zai_base_url",
+                zai_module.config_module, "get_zai_base_url",
                 return_value="https://api.z.ai/api/paas/v4",
             ),
             mock.patch.object(
-                zai_mod, "fetch_model_ids",
+                zai_module, "fetch_model_ids",
                 return_value=(
                     "cogvideox-3", "glm-5.3", "COGVIDEOX-3",
                     "glm-5.3-flashx", "private-video-chat",

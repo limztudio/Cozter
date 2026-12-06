@@ -19,12 +19,12 @@ _SETTINGS = ("codex", "chosen", "full", 100)
 
 class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
 
     @asynccontextmanager
     async def scope(self, job="job", conversation="conversation", *, settings=_SETTINGS,
-                  worker="main", ws=None, native_worker=None):
-        async with execution_state.execution_scope(ws or self.ws, job, "request") as execution:
+                  worker="main", workspace_path=None, native_worker=None):
+        async with execution_state.execution_scope(workspace_path or self.workspace_path, job, "request") as execution:
             if conversation is not None:
                 execution_state.bind_conversation(conversation)
             with execution_state.worker_scope(worker):
@@ -66,7 +66,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(execution.remember_native_request(state, body))
             self.assertEqual(execution.native_request_deliveries(), [(state, _SID, frozenset(bodies))])
             await execution.flush()
-            for path in Path(self.ws, ".cozter").rglob("state.json"):
+            for path in Path(self.workspace_path, ".cozter").rglob("state.json"):
                 text = path.read_text(encoding="utf-8")
                 self.assertNotIn("unique request marker", text)
                 self.assertNotIn("exact body", text)
@@ -91,7 +91,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(execution.native_request_deliveries(), [])
 
     async def test_native_request_registry_is_per_job_and_per_record_for_parallel_workers(self) -> None:
-        async with execution_state.execution_scope(self.ws, "one", "request") as execution:
+        async with execution_state.execution_scope(self.workspace_path, "one", "request") as execution:
             execution_state.bind_conversation("conversation")
 
             async def worker(index):
@@ -128,7 +128,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
                              native_prompt_ledger={"session_id": _SID})
             self.assertTrue(execution.remember_native_request(state, "accepted before deletion"))
             directory = state.path.parents[1]
-            execution_state.discard_native_conversation(self.ws, "conversation")
+            execution_state.discard_native_conversation(self.workspace_path, "conversation")
             self.assertEqual(execution.native_request_deliveries(), [])
             self.assertFalse(execution.remember_native_request(state, "late request"))
             self.assertFalse(directory.exists())
@@ -146,7 +146,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(execution.native_response_is_known(state, response))
             self.assertFalse(execution.native_response_is_known(state, response.rstrip()))
             await execution.flush()
-            for path in Path(self.ws, ".cozter").rglob("state.json"):
+            for path in Path(self.workspace_path, ".cozter").rglob("state.json"):
                 self.assertNotIn("UNIQUE-NATIVE-RESPONSE-MARKER", path.read_text(encoding="utf-8"))
 
             async with self.scope("other-job", conversation="other-conversation") as (other, _):
@@ -169,7 +169,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
         async with self.scope("reloaded-job") as (reloaded, current):
             self.assertEqual(current.path, state.path)
             self.assertFalse(reloaded.native_response_is_known(current, response))
-            execution_state.discard_native_conversation(self.ws, "conversation")
+            execution_state.discard_native_conversation(self.workspace_path, "conversation")
             self.assertFalse(execution.native_response_is_known(state, response))
             self.assertFalse(execution.remember_native_response(state, response))
 
@@ -236,7 +236,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(state.get("native_session_id"), _OTHER_SID)
 
     async def test_cached_generation_refreshes_after_another_execution_updates_the_lane(self) -> None:
-        async with execution_state.execution_scope(self.ws, "older", "request"):
+        async with execution_state.execution_scope(self.workspace_path, "older", "request"):
             execution_state.bind_conversation("conversation")
             with execution_state.worker_scope("flexible:old"):
                 async with execution_state.backend_scope(
@@ -397,13 +397,13 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             home.mkdir(parents=True)
             (home / "events.jsonl").write_text("native transcript", encoding="utf-8")
             native_path = state.path
-        await execution_state.discard_execution(self.ws, "completed")
+        await execution_state.discard_execution(self.workspace_path, "completed")
         self.assertTrue(native_path.is_file())
         self.assertTrue(home.is_dir())
         async with self.scope("following") as (_, state):
             self.assertEqual(state.path, native_path)
             self.assertEqual(state.get("native_session_id"), _SID)
-        execution_state.discard_native_conversation(self.ws, "conversation")
+        execution_state.discard_native_conversation(self.workspace_path, "conversation")
         self.assertFalse(native_path.exists())
         self.assertFalse(home.exists())
 
@@ -412,7 +412,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             await state.save(native_session_id=_SID)
             native_path = state.path
             job_path = Path(workspace.workspace_state_path(
-                self.ws, "executions", execution.directory_id,
+                self.workspace_path, "executions", execution.directory_id,
             ))
         self.assertFalse(job_path.exists())
         self.assertTrue(native_path.exists())
@@ -461,7 +461,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             async with self.scope("variant", **options) as (_, state):
                 self.assertIsNone(state.get("native_session_id"))
         with tempfile.TemporaryDirectory() as other:
-            async with self.scope("variant", ws=other) as (_, state):
+            async with self.scope("variant", workspace_path=other) as (_, state):
                 self.assertIsNone(state.get("native_session_id"))
         async with self.scope("same-conversation") as (_, state):
             self.assertEqual(state.get("native_session_id"), _SID)
@@ -493,7 +493,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(execution.native_response_is_known(worker, "Helper response"))
 
     async def test_non_native_and_unbound_scopes_keep_job_evidence_separate(self) -> None:
-        async with execution_state.execution_scope(self.ws, "job", "request"):
+        async with execution_state.execution_scope(self.workspace_path, "job", "request"):
             async with execution_state.backend_scope(*_SETTINGS) as job:
                 await job.save(history=["private HTTP evidence"], completed_workers=["done"])
             execution_state.bind_conversation("conversation")
@@ -509,7 +509,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(state.get("native_session_id"))
 
     async def test_existing_unfinished_native_job_stays_in_its_original_home(self) -> None:
-        async with execution_state.execution_scope(self.ws, "old-job", "request"):
+        async with execution_state.execution_scope(self.workspace_path, "old-job", "request"):
             async with execution_state.backend_scope(*_SETTINGS) as state:
                 await state.save(native_session_id=_SID)
                 original = state.path
@@ -569,27 +569,27 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             await job.save(done=True)
             plan_path = job.path
             self.assertEqual(execution.conversation.execution_id, "second")
-        execution_state.discard_native_conversation(self.ws, "first")
+        execution_state.discard_native_conversation(self.workspace_path, "first")
         self.assertFalse(first.exists())
         self.assertTrue(second.is_file())
         self.assertTrue(plan_path.is_file())
 
     async def test_public_session_delete_removes_its_native_conversation(self) -> None:
-        session_id = session.create_session(self.ws)["id"]
+        session_id = session.create_session(self.workspace_path)["id"]
         async with self.scope(conversation=session_id) as (_, state):
             await state.save(native_session_id=_SID)
             native_path = state.path
         self.assertTrue(native_path.is_file())
 
-        self.assertTrue(session.delete_session(self.ws, session_id))
+        self.assertTrue(session.delete_session(self.workspace_path, session_id))
 
-        self.assertIsNone(session.load_session(self.ws, session_id))
+        self.assertIsNone(session.load_session(self.workspace_path, session_id))
         self.assertFalse(native_path.exists())
 
     async def test_public_session_delete_reports_success_when_native_cleanup_fails(self) -> None:
         for error in (OSError("native file busy"), ValueError("unsafe native path")):
             with self.subTest(error=type(error).__name__):
-                session_id = session.create_session(self.ws)["id"]
+                session_id = session.create_session(self.workspace_path)["id"]
                 async with self.scope(job=session_id, conversation=session_id) as (_, state):
                     await state.save(native_session_id=_SID)
                     native_path = state.path
@@ -597,40 +597,40 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
                     mock.patch.object(execution_state, "discard_native_conversation", side_effect=error),
                     self.assertLogs(session.logger, level="WARNING") as logs,
                 ):
-                    self.assertTrue(session.delete_session(self.ws, session_id))
-                self.assertIsNone(session.load_session(self.ws, session_id))
+                    self.assertTrue(session.delete_session(self.workspace_path, session_id))
+                self.assertIsNone(session.load_session(self.workspace_path, session_id))
                 self.assertTrue(native_path.is_file())
                 self.assertTrue(any("Failed to clean native state" in line for line in logs.output))
                 # A retry can remove the orphan despite the session file
                 # already being absent; its boolean still describes unlink.
-                self.assertFalse(session.delete_session(self.ws, session_id))
+                self.assertFalse(session.delete_session(self.workspace_path, session_id))
                 self.assertFalse(native_path.exists())
 
     async def test_public_session_delete_attempts_native_cleanup_when_file_is_absent(self) -> None:
-        session_id = session.create_session(self.ws)["id"]
+        session_id = session.create_session(self.workspace_path)["id"]
         async with self.scope(conversation=session_id) as (_, state):
             await state.save(native_session_id=_SID)
             native_path = state.path
         Path(workspace.workspace_state_path(
-            self.ws, "sessions", f"{session_id}.json",
+            self.workspace_path, "sessions", f"{session_id}.json",
         )).unlink()
         with mock.patch.object(
             execution_state, "discard_native_conversation",
             wraps=execution_state.discard_native_conversation,
         ) as cleanup:
-            self.assertFalse(session.delete_session(self.ws, session_id))
-        cleanup.assert_called_once_with(self.ws, session_id)
+            self.assertFalse(session.delete_session(self.workspace_path, session_id))
+        cleanup.assert_called_once_with(self.workspace_path, session_id)
         self.assertFalse(native_path.exists())
 
     async def test_public_session_delete_prevents_late_state_and_head_writes(self) -> None:
-        session_id = session.create_session(self.ws)["id"]
+        session_id = session.create_session(self.workspace_path)["id"]
         async with self.scope(conversation=session_id) as (_, state):
             directory = state.path.parents[1]
             state.set(native_session_id=_SID, native_prompt_ledger={"pending": "hash"})
-            self.assertTrue(session.delete_session(self.ws, session_id))
+            self.assertTrue(session.delete_session(self.workspace_path, session_id))
             await state.flush()
             self.assertFalse(directory.exists())
-        self.assertIsNone(session.load_session(self.ws, session_id))
+        self.assertIsNone(session.load_session(self.workspace_path, session_id))
         self.assertFalse(directory.exists())
 
     async def test_cleanup_waits_for_inflight_atomic_write_then_removes_its_result(self) -> None:
@@ -651,7 +651,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
                 state.set(native_session_id=_SID)
                 self.assertTrue(await asyncio.to_thread(entered.wait, 2))
                 cleanup = asyncio.create_task(asyncio.to_thread(
-                    execution_state.discard_native_conversation, self.ws, "conversation",
+                    execution_state.discard_native_conversation, self.workspace_path, "conversation",
                 ))
                 try:
                     await asyncio.sleep(0)
@@ -715,7 +715,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_namespaces_bindings_and_cleanup_paths_are_validated(self) -> None:
         with self.assertRaisesRegex(ValueError, "namespace"):
-            execution_state.Execution(self.ws, "id", "", namespace="../outside")
+            execution_state.Execution(self.workspace_path, "id", "", namespace="../outside")
         async with self.scope() as (execution, state):
             for bad in ("", " ", " conversation", None, True):
                 with self.subTest(value=bad), self.assertRaises(ValueError):
@@ -729,11 +729,11 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             marker.write_text("preserved", encoding="utf-8")
 
             def unsafe(_workspace, *parts):
-                return str(Path(self.ws, ".cozter", parts[0])) if len(parts) == 1 else outside
+                return str(Path(self.workspace_path, ".cozter", parts[0])) if len(parts) == 1 else outside
 
             with mock.patch.object(workspace, "workspace_state_path", side_effect=unsafe):
                 with self.assertRaisesRegex(ValueError, "unsafe backend continuation cleanup"):
-                    execution_state.discard_native_conversation(self.ws, "unsafe")
+                    execution_state.discard_native_conversation(self.workspace_path, "unsafe")
             self.assertTrue(marker.is_file())
 
 

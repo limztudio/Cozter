@@ -87,7 +87,7 @@ class FlexibleNativeInjectionContinuationTests(unittest.IsolatedAsyncioTestCase)
                 with (
                     mock.patch.dict(os.environ, {"COPILOT_HOME": workspace}),
                     mock.patch.object(agent.backends_agent, "get_backend", side_effect=get_backend),
-                    mock.patch.object(agent.workspace_mod, "get_flexible_run_config", return_value={
+                    mock.patch.object(agent.workspace_module, "get_flexible_run_config", return_value={
                         tier: (backend.name, model) for tier in ("low", "mid", "high")
                     }),
                     mock.patch.object(agent, "run_internal_backend", new=mock.AsyncMock(side_effect=[

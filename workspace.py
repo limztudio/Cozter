@@ -192,7 +192,7 @@ def iter_current_workspaces(
     (Telegram) or via channels (Slack).
     """
     pairs: list[tuple[str, str]] = []
-    for uid, state in _load_all().items():
+    for user_key, state in _load_all().items():
         if not isinstance(state, dict):
             continue
         current = state.get("current")
@@ -200,7 +200,7 @@ def iter_current_workspaces(
             continue
         canonical = _valid_workspace_path(current.get(str(bot_id)))
         if canonical is not None:
-            pairs.append((uid, canonical))
+            pairs.append((user_key, canonical))
     return pairs
 
 
@@ -210,8 +210,8 @@ def select_workspace(
     """Set path as current workspace for a bot and push it to recent."""
     path = canonicalize_workspace_path(path)
     all_state = _load_all()
-    uid = str(user_id)
-    user_state = all_state.get(uid, {"current": {}, "recent": []})
+    user_key = str(user_id)
+    user_state = all_state.get(user_key, {"current": {}, "recent": []})
     if not isinstance(user_state, dict):
         user_state = {"current": {}, "recent": []}
     if not isinstance(user_state.get("current"), dict):
@@ -224,7 +224,7 @@ def select_workspace(
     # Normalize equivalent path spellings before deduplicating recent workspaces.
     user_state["recent"] = _merge_recent(path, recent)
 
-    all_state[uid] = user_state
+    all_state[user_key] = user_state
     _save_all(all_state)
 
 

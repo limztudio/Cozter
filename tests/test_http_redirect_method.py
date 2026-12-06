@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from Cozter.agent_tools.plugins import http_request
-from Cozter.tests.test_agent_plugins import FakeResponse, FakeSession
+from Cozter.tests.test_agent_plugins import FakeHttpResponse, FakeHttpSession
 
 
 class HttpRedirectMethodTests(unittest.TestCase):
@@ -18,12 +18,12 @@ class HttpRedirectMethodTests(unittest.TestCase):
             (308, "PUT", "PUT"),
         ):
             with self.subTest(status=status, method=method):
-                session = FakeSession([
-                    FakeResponse(
+                session = FakeHttpSession([
+                    FakeHttpResponse(
                         status=status, url="https://api.example.com/start",
                         headers={"Location": "https://api.example.com/final"},
                     ),
-                    FakeResponse(
+                    FakeHttpResponse(
                         status=200, url="https://api.example.com/final",
                         headers={"Content-Type": "text/plain"}, body=b"final response",
                     ),
@@ -39,10 +39,10 @@ class HttpRedirectMethodTests(unittest.TestCase):
                 self.assertIn("final response", result)
 
     def test_binary_redirect_result_also_reports_the_final_method(self) -> None:
-        session = FakeSession([
-            FakeResponse(status=303, url="https://api.example.com/start",
+        session = FakeHttpSession([
+            FakeHttpResponse(status=303, url="https://api.example.com/start",
                           headers={"Location": "/image"}),
-            FakeResponse(status=200, url="https://api.example.com/image",
+            FakeHttpResponse(status=200, url="https://api.example.com/image",
                           headers={"Content-Type": "image/png"}, body=b"binary"),
         ])
 

@@ -54,11 +54,11 @@ class BashLaunchOwnershipTests(unittest.IsolatedAsyncioTestCase):
         original_spawn = asyncio.create_subprocess_exec
 
         async def delayed_spawn(*args, **kwargs):
-            proc = await original_spawn(*args, **kwargs)
-            spawned.append(proc)
+            process = await original_spawn(*args, **kwargs)
+            spawned.append(process)
             created.set()
             await handover.wait()
-            return proc
+            return process
 
         executable = getattr(sys, "_base_executable", None) or sys.executable
         with (
@@ -88,10 +88,10 @@ class BashLaunchOwnershipTests(unittest.IsolatedAsyncioTestCase):
                 if not task.done():
                     task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
-                for proc in spawned:
-                    if proc.returncode is None:
-                        await utils.kill_and_wait(proc)
-                    utils.close_subprocess_pipe(proc, 1)
+                for process in spawned:
+                    if process.returncode is None:
+                        await utils.kill_and_wait(process)
+                    utils.close_subprocess_pipe(process, 1)
 
 
 if __name__ == "__main__":

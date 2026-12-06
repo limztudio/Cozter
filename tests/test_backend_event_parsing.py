@@ -501,8 +501,8 @@ class NonDictEventTests(unittest.TestCase):
         self.assertEqual(truncate_status_text("hello world", limit=0), "")
         for junk in ("5", None, 1.9, 4.5):
             with self.subTest(junk=junk):
-                out = truncate_status_text("hello world", limit=junk)  # type: ignore[arg-type]
-                self.assertIsInstance(out, str)
+                output = truncate_status_text("hello world", limit=junk)  # type: ignore[arg-type]
+                self.assertIsInstance(output, str)
         self.assertEqual(
             truncate_status_text("hello world", limit=4.0),  # type: ignore[arg-type]
             "hel…",
@@ -516,8 +516,8 @@ class CodexUsageDeltaTests(unittest.IsolatedAsyncioTestCase):
         from unittest import mock
 
         backend = CodexBackend()
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(workspace, "CONFIG_DIR", tmp):
-            async with execution_state.execution_scope(tmp, "usage-job", "Work"):
+        with tempfile.TemporaryDirectory() as temp_dir, mock.patch.object(workspace, "CONFIG_DIR", temp_dir):
+            async with execution_state.execution_scope(temp_dir, "usage-job", "Work"):
                 execution_state.bind_conversation("conv-1")
                 async with execution_state.backend_scope("codex", "gpt-6-luna", "full", 0, native=True) as record:
                     initial_result = AgentResult()

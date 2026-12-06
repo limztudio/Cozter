@@ -259,13 +259,13 @@ class GitInfoTool(AgentTool):
         fsmonitor daemon spawn, and no locale-dependent path quoting.
         """
         is_diff = len(argv) > 3 and argv[3] == "diff"
-        env = {
+        environment = {
             **os.environ, "GIT_OPTIONAL_LOCKS": "0",
             "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "0",
         }
         argv = add_common_git_flags(argv)
         capture = {"stdout_window": stdout_window} if stdout_window is not None else {}
-        stdout, stderr, returncode = await _git_once(argv, workspace, env, **capture)
+        stdout, stderr, returncode = await _git_once(argv, workspace, environment, **capture)
         if returncode != 0 and is_diff and "HEAD" in argv:
             head_failure = any(
                 marker in stderr.casefold()
@@ -274,9 +274,10 @@ class GitInfoTool(AgentTool):
             if head_failure:
                 # Zero-commit repo has no HEAD; diff against the index instead.
                 rebuilt = [
-                    "--cached" if arg == "HEAD" else arg for arg in argv
+                    "--cached" if argument == "HEAD" else argument
+                    for argument in argv
                 ]
-                stdout, stderr, returncode = await _git_once(rebuilt, workspace, env, **capture)
+                stdout, stderr, returncode = await _git_once(rebuilt, workspace, environment, **capture)
         if returncode != 0:
             raise _GitFailedError(first_stderr_line(stderr))
         return stdout, stderr

@@ -19,8 +19,8 @@ _BODY = "FULL-SKILL-BODY-MUST-BE-LOADED-PROGRESSIVELY"
 
 class SkillPromptIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
-        self.skill_path = Path(self.ws, ".cozter", "skills", "proof-workflow.md")
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
+        self.skill_path = Path(self.workspace_path, ".cozter", "skills", "proof-workflow.md")
         self.skill_path.parent.mkdir(parents=True)
         self._write_skill("SKILL-CATALOG-DESCRIPTION")
         self.native = SimpleNamespace(
@@ -44,29 +44,29 @@ class SkillPromptIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def _flexible(self, context="historical context\ncurrent request"):
         return await agent._run_flexible(
-            context, "current request", self.ws, approval="full", effort=0,
+            context, "current request", self.workspace_path, approval="full", effort=0,
             collaborative=False, summary_backend_name="codex", summary_model="offline-summary",
             on_event=None, inject_queue=None, injected=[],
         )
 
     async def test_public_run_binds_one_workspace_catalog_after_acquiring_run_lock(self) -> None:
         async def turn(*_args, **_kwargs):
-            self.assertTrue(workspace.get_run_lock(self.ws).locked())
-            catalog = skills.current_catalog(self.ws)
+            self.assertTrue(workspace.get_run_lock(self.workspace_path).locked())
+            catalog = skills.current_catalog(self.workspace_path)
             self.assertTrue(catalog.entries)
             self.assertIn("SKILL-CATALOG-DESCRIPTION", skills.catalog_prompt(catalog, cli=True))
             self.assertIsNotNone(execution_state.current_execution())
             return AgentResult(text="offline result")
 
         with mock.patch.object(agent, "_run_turn", side_effect=turn):
-            result = await agent.run("current request", self.ws, 7, execution_id="offline-job")
+            result = await agent.run("current request", self.workspace_path, 7, execution_id="offline-job")
 
         self.assertEqual(result.text, "offline result")
 
     async def test_native_catalog_is_separate_and_only_changed_metadata_is_resent(self) -> None:
-        async with skills.scope(self.ws) as catalog:
+        async with skills.scope(self.workspace_path) as catalog:
             index = skills.catalog_prompt(catalog, cli=True)
-        execution = execution_state.Execution(self.ws, "offline-native-prompt", "request")
+        execution = execution_state.Execution(self.workspace_path, "offline-native-prompt", "request")
         record = await execution.record({"backend": "codex", "worker": "main"})
         try:
             first = self._native_prompt(index)
@@ -82,7 +82,7 @@ class SkillPromptIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 SHELL_INPUT_RULE + "\n\n" + skills.refresh_instructions(cli=True) + "\n\nNew message:\nnext request",
             )
             self._write_skill("UPDATED-SKILL-CATALOG-DESCRIPTION")
-            async with skills.scope(self.ws) as updated_catalog:
+            async with skills.scope(self.workspace_path) as updated_catalog:
                 updated = self._native_prompt(skills.catalog_prompt(updated_catalog, cli=True), "new request")
             rendered = updated.render(record)
             self.assertIn("[Updated skills catalog; replaces the previous version]", rendered)
@@ -98,7 +98,7 @@ class SkillPromptIntegrationTests(unittest.IsolatedAsyncioTestCase):
             name="llama", supports_typed_plugins=True, supports_plugin_prelude=False,
             supports_detached_tasks=False,
         )
-        async with skills.scope(self.ws) as catalog:
+        async with skills.scope(self.workspace_path) as catalog:
             prompt = agent._build_backend_prompt(
                 backend, "current request", collaborative=False,
                 skills_catalog=skills.catalog_prompt(catalog),
@@ -112,7 +112,7 @@ class SkillPromptIntegrationTests(unittest.IsolatedAsyncioTestCase):
         internal_calls = []
         worker_calls = []
 
-        async def internal(_backend, _ws, prompt, _model, *, label, **_kwargs):
+        async def internal(_backend, _workspace_path, prompt, _model, *, label, **_kwargs):
             internal_calls.append((label, prompt, agent_tools.skill_planning_active()))
             if label == "Flexible planner":
                 return "1. [low] use proof-workflow to inspect logs\n2. [high] complete repairs"
@@ -120,17 +120,17 @@ class SkillPromptIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 return "verified result"
             return "[DONE]"
 
-        async def drive(backend, _ws, prompt, _model, _approval, **kwargs):
+        async def drive(backend, _workspace_path, prompt, _model, _approval, **kwargs):
             worker_calls.append((backend.name, prompt, kwargs["native_context"], agent_tools.skill_planning_active()))
             return AgentResult(text="worker proof", events=[ChatEvent("text", "worker proof")]), False
 
         context = "OLD-HISTORY-MARKER " * 5_000 + "current request"
-        async with skills.scope(self.ws), execution_state.execution_scope(self.ws, "planner-job", "current request"):
+        async with skills.scope(self.workspace_path), execution_state.execution_scope(self.workspace_path, "planner-job", "current request"):
             with (mock.patch.object(agent, "run_internal_backend", side_effect=internal),
                   mock.patch.object(agent, "_drive_backend", side_effect=drive)):
                 result, restarting = await self._flexible(context)
                 await agent._judge_draft(
-                    "current request", "verified result", self.ws,
+                    "current request", "verified result", self.workspace_path,
                     summary_backend_name="codex", summary_model="offline-summary",
                     inject_queue=None, injected=[],
                 )
@@ -167,14 +167,14 @@ class SkillPromptIntegrationTests(unittest.IsolatedAsyncioTestCase):
         worker_calls = []
         interrupt = True
 
-        async def internal(_backend, _ws, _prompt, _model, *, label, **_kwargs):
+        async def internal(_backend, _workspace_path, _prompt, _model, *, label, **_kwargs):
             nonlocal planner_calls
             if label == "Flexible planner":
                 planner_calls += 1
                 return "1. [low] inspect completed scope\n2. [high] finish remaining scope"
             return "verified merged result"
 
-        async def drive(_backend, _ws, prompt, _model, _approval, **kwargs):
+        async def drive(_backend, _workspace_path, prompt, _model, _approval, **kwargs):
             nonlocal interrupt
             worker_calls.append((prompt, kwargs["native_context"].sections["skills catalog"]))
             if len(worker_calls) == 2 and interrupt:
@@ -185,10 +185,10 @@ class SkillPromptIntegrationTests(unittest.IsolatedAsyncioTestCase):
         with (mock.patch.object(agent, "run_internal_backend", side_effect=internal),
               mock.patch.object(agent, "_drive_backend", side_effect=drive)):
             with self.assertRaises(asyncio.CancelledError):
-                async with skills.scope(self.ws), execution_state.execution_scope(self.ws, "same-job", "current request"):
+                async with skills.scope(self.workspace_path), execution_state.execution_scope(self.workspace_path, "same-job", "current request"):
                     await self._flexible()
             self._write_skill("UPDATED-PENDING-WORKER-SKILL-DESCRIPTION")
-            async with skills.scope(self.ws), execution_state.execution_scope(self.ws, "same-job", "current request"):
+            async with skills.scope(self.workspace_path), execution_state.execution_scope(self.workspace_path, "same-job", "current request"):
                 result, restarting = await self._flexible()
 
         self.assertFalse(restarting)
@@ -203,12 +203,12 @@ class SkillPromptIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_later_flexible_worker_refreshes_skills_changed_by_earlier_worker(self) -> None:
         worker_catalogs = []
 
-        async def internal(_backend, _ws, _prompt, _model, *, label, **_kwargs):
+        async def internal(_backend, _workspace_path, _prompt, _model, *, label, **_kwargs):
             if label == "Flexible planner":
                 return "1. [low] inspect first scope\n2. [high] finish remaining scope"
             return "verified result"
 
-        async def drive(_backend, _ws, _prompt, _model, _approval, **kwargs):
+        async def drive(_backend, _workspace_path, _prompt, _model, _approval, **kwargs):
             context = kwargs["native_context"]
             worker_catalogs.append(context.sections["skills catalog"])
             self.assertIn(skills.refresh_instructions(cli=True), context.render(None))
@@ -218,7 +218,7 @@ class SkillPromptIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         with (mock.patch.object(agent, "run_internal_backend", side_effect=internal),
               mock.patch.object(agent, "_drive_backend", side_effect=drive)):
-            async with skills.scope(self.ws), execution_state.execution_scope(self.ws, "live-skills", "current request"):
+            async with skills.scope(self.workspace_path), execution_state.execution_scope(self.workspace_path, "live-skills", "current request"):
                 _, restarting = await self._flexible()
         self.assertFalse(restarting)
         self.assertEqual(len(worker_catalogs), 2)
@@ -228,16 +228,16 @@ class SkillPromptIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_unrelated_internal_roles_remain_stateless_without_skill_prompt_injection(self) -> None:
         launches = []
 
-        async def launch(_ws, prompt, _model, **kwargs):
+        async def launch(_workspace_path, prompt, _model, **kwargs):
             launches.append((prompt, kwargs, agent_tools.skill_planning_active(), execution_state.current_run()))
             return SimpleNamespace()
 
         backend = SimpleNamespace(launch=launch, executable="offline")
-        async with skills.scope(self.ws):
+        async with skills.scope(self.workspace_path):
             with mock.patch.object(utils, "drain_llm_subprocess", new=mock.AsyncMock(return_value="offline result")):
                 for label in ("Session router", "Session title", "Continue judge", "Flexible merge", "Compaction", "Colony"):
                     result = await utils.run_internal_backend(
-                        backend, self.ws, f"{label}: existing input", "offline", label=label,
+                        backend, self.workspace_path, f"{label}: existing input", "offline", label=label,
                         log=agent.logger, missing_executable_message="offline missing",
                     )
                     self.assertEqual(result, "offline result")
@@ -250,29 +250,21 @@ class SkillPromptIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(native_record)
 
 
-class NativeSkillRefreshTests(unittest.IsolatedAsyncioTestCase):
-    _started = staticmethod(native_turns.NativeSessionTurnsTests._started)
-    _answer = staticmethod(native_turns.NativeSessionTurnsTests._answer)
-    _missing = staticmethod(native_turns.NativeSessionTurnsTests._missing)
-    _conversation = native_turns.NativeSessionTurnsTests._conversation
-    _turn = native_turns.NativeSessionTurnsTests._turn
-    _drive = native_turns.NativeSessionTurnsTests._drive
-    _create_process = native_turns.NativeSessionTurnsTests._create_process
-
+class NativeSkillRefreshTests(native_turns.NativeSessionTurnsMixin, unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        await native_turns.NativeSessionTurnsTests.asyncSetUp(self)
+        await super().asyncSetUp()
         self.enterContext(mock.patch.object(skills, "_native_roots", return_value=[]))
-        self.skill_path = Path(self.ws, ".cozter", "skills", "checks.md")
+        self.skill_path = Path(self.workspace_path, ".cozter", "skills", "checks.md")
         self.skill_path.parent.mkdir(parents=True)
         self.skill_path.write_text("# Checks\nCurrent check workflow.", encoding="utf-8")
 
     async def test_all_native_backends_reread_instruction_survives_exact_session_resume(self):
         for _module, backend, _model in native_turns.CASES:
             with self.subTest(backend=backend.name):
-                sid = self._conversation()
-                await self._turn(backend.name, "FIRST-SKILL-REQUEST", sid=sid)
+                session_id = self._conversation()
+                await self._turn(backend.name, "FIRST-SKILL-REQUEST", session_id=session_id)
                 first = self.attempts[-1]
-                await self._turn(backend.name, "NEXT-SKILL-REQUEST", sid=sid)
+                await self._turn(backend.name, "NEXT-SKILL-REQUEST", session_id=session_id)
                 second = self.attempts[-1]
                 self.assertEqual(second["previous_id"], first["native_id"])
                 self.assertIn(skills.refresh_instructions(cli=True), first["prompt"])
@@ -282,7 +274,7 @@ class NativeSkillRefreshTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("HISTORICAL-REQUEST-MARKER", second["prompt"])
 
     async def test_injected_user_request_refreshes_skills_without_replacing_native_session(self):
-        sid = self._conversation()
+        session_id = self._conversation()
 
         async def drive(*args, **kwargs):
             result, restarting = await self._drive(*args, **kwargs)
@@ -294,18 +286,18 @@ class NativeSkillRefreshTests(unittest.IsolatedAsyncioTestCase):
             return result, restarting
 
         with mock.patch.object(agent, "_drive_backend_impl", side_effect=drive):
-            await self._turn("codex", "INJECT-SKILL-REQUEST", sid=sid)
+            await self._turn("codex", "INJECT-SKILL-REQUEST", session_id=session_id)
         self.assertEqual(len(self.attempts), 2)
         self.assertEqual(self.attempts[1]["previous_id"], self.attempts[0]["native_id"])
         self.assertIn("NEW-INJECTED-SKILL", self.attempts[1]["prompt"])
         self.assertIn("[Updated skills catalog; replaces the previous version]", self.attempts[1]["prompt"])
         self.assertIn(skills.refresh_instructions(cli=True), self.attempts[1]["prompt"])
-        self.assertIn("UPDATED-WORKFLOW-BODY", json.loads(skills.read_skill(self.ws, "Checks"))["content"])
+        self.assertIn("UPDATED-WORKFLOW-BODY", json.loads(skills.read_skill(self.workspace_path, "Checks"))["content"])
 
     async def test_native_only_skill_refresh_instruction_is_present_with_empty_shared_catalog(self):
         self.skill_path.unlink()
-        sid = self._conversation()
-        await self._turn("claude_code", "NATIVE-ONLY-SKILL-REQUEST", sid=sid)
+        session_id = self._conversation()
+        await self._turn("claude_code", "NATIVE-ONLY-SKILL-REQUEST", session_id=session_id)
         self.assertNotIn("[Available workspace and shared native skills]", self.attempts[-1]["prompt"])
         self.assertIn("native CLI SKILL.md", self.attempts[-1]["prompt"])
         self.assertIn(skills.refresh_instructions(cli=True), self.attempts[-1]["prompt"])

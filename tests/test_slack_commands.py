@@ -21,8 +21,8 @@ class _CapturingSlackBot(SlackBot):
         self.replies.append(text)
         return None
 
-    async def _ai_chat(self, ctx) -> None:
-        self.chat_texts.append(ctx.text)
+    async def _ai_chat(self, context) -> None:
+        self.chat_texts.append(context.text)
 
 
 class SlackMessageCommandTests(unittest.TestCase):

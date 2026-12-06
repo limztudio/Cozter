@@ -417,18 +417,18 @@ class SlackBot(BotPlatform):
     def _make_command_handler(self, name: str):
         async def handler(ack, command, **_kwargs) -> None:
             await ack()
-            uid = str(command.get("user_id") or "")
+            user_id = str(command.get("user_id") or "")
             channel = str(command.get("channel_id") or "")
-            if not self.authorized(uid, channel):
+            if not self.authorized(user_id, channel):
                 logger.warning(
                     "Unauthorized Slack command /%s in channel=%s from user=%s",
-                    name, channel, uid,
+                    name, channel, user_id,
                 )
                 return
             args = (command.get("text") or "").strip()
-            ctx = self.make_context(uid, channel, command=name, args=args)
+            context = self.make_context(user_id, channel, command=name, args=args)
             try:
-                await self.dispatch_command(ctx)
+                await self.dispatch_command(context)
             except Exception:
                 logger.exception("Slack command /%s failed", name)
         return handler
@@ -438,16 +438,16 @@ class SlackBot(BotPlatform):
     ) -> None:
         if event.get("subtype") not in self._ALLOWED_SUBTYPES:
             return
-        uid = str(event.get("user") or "")
+        user_id = str(event.get("user") or "")
         channel = str(event.get("channel") or "")
         if (
             event.get("bot_id")
-            or uid == self._bot_user_id
-            or not uid
+            or user_id == self._bot_user_id
+            or not user_id
             or not channel
         ):
             return
-        if not self.authorized(uid, channel):
+        if not self.authorized(user_id, channel):
             return
 
         text = (event.get("text") or "").strip()
@@ -458,15 +458,15 @@ class SlackBot(BotPlatform):
         if not from_app_mention and marker and marker in text:
             return
         files = event.get("files") or []
-        ctx = self.make_context(uid, channel, text=text)
+        context = self.make_context(user_id, channel, text=text)
 
         if files:
-            if not await self._dispatch_known_command_text(ctx):
+            if not await self._dispatch_known_command_text(context):
                 await self._handle_files(event, files, text)
             return
 
         if text:
-            await self.dispatch_text(ctx)
+            await self.dispatch_text(context)
 
     async def _on_app_mention(self, event, **_kwargs) -> None:
         """Handle a direct Slack mention as ordinary input.
@@ -489,15 +489,15 @@ class SlackBot(BotPlatform):
     async def _handle_files(
         self, event: dict, files: list[dict], caption: str,
     ) -> None:
-        uid = str(event["user"])
+        user_id = str(event["user"])
         channel = str(event["channel"])
-        ctx_for_reply = self.make_context(uid, channel, text=caption)
-        upload_dir = await self._attachment_upload_dir(ctx_for_reply)
+        reply_context = self.make_context(user_id, channel, text=caption)
+        upload_dir = await self._attachment_upload_dir(reply_context)
         if upload_dir is None:
             return
 
         async def reply_too_large(filename: str) -> None:
-            await ctx_for_reply.reply_text(
+            await reply_context.reply_text(
                 f"Not downloading {filename}: "
                 f"{upload_limit_message(self.max_upload_bytes)}",
             )
@@ -526,14 +526,14 @@ class SlackBot(BotPlatform):
             except UploadTooLargeError:
                 await reply_too_large(filename)
                 continue
-            except Exception as exc:
-                await ctx_for_reply.reply_text(
-                    f"Failed to download {filename}: {exc}"
+            except Exception as error:
+                await reply_context.reply_text(
+                    f"Failed to download {filename}: {error}"
                 )
                 continue
 
             await self.dispatch_file(self.make_context(
-                uid, channel,
+                user_id, channel,
                 attachment=AttachmentInfo(local_path, filename, kind, caption),
             ))
 

@@ -8,7 +8,16 @@ import unittest
 from Cozter import utils
 
 
-class JpegDimensionParsingTests(unittest.TestCase):
+class _DimensionProbeMixin:
+    def _probe(self, content: bytes) -> tuple[int, int, str] | None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "image.jpg")
+            with open(path, "wb") as stream:
+                stream.write(content)
+            return utils.probe_image_dimensions(path)
+
+
+class JpegDimensionParsingTests(_DimensionProbeMixin, unittest.TestCase):
     @staticmethod
     def _jpeg_header(
         marker: int = 0xC0, *, fill: bytes = b"", width: int = 47, height: int = 31,
@@ -16,13 +25,6 @@ class JpegDimensionParsingTests(unittest.TestCase):
         # One-component SOF: length, precision, height, width, components.
         frame = struct.pack(">HBHHB", 11, 8, height, width, 1) + b"\x01\x11\x00"
         return b"\xff\xd8" + fill + bytes((0xFF, marker)) + frame + b"\xff\xd9"
-
-    def _probe(self, content: bytes) -> tuple[int, int, str] | None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, "image.jpg")
-            with open(path, "wb") as stream:
-                stream.write(content)
-            return utils.probe_image_dimensions(path)
 
     def test_jpeg_marker_fill_bytes_preserve_frame_dimensions(self) -> None:
         for fill in (b"", b"\xff", b"\xff\xff"):
@@ -62,9 +64,7 @@ class JpegDimensionParsingTests(unittest.TestCase):
                 self.assertIsNone(self._probe(header))
 
 
-class WebpBmpDimensionParsingTests(unittest.TestCase):
-    _probe = JpegDimensionParsingTests._probe
-
+class WebpBmpDimensionParsingTests(_DimensionProbeMixin, unittest.TestCase):
     @staticmethod
     def _webp(chunk: bytes, payload: bytes) -> bytes:
         body = b"WEBP" + chunk + struct.pack("<I", len(payload)) + payload

@@ -26,7 +26,7 @@ class FlexibleOwnerErrorReopenTests(unittest.IsolatedAsyncioTestCase):
                 self.internal_labels = []
                 attempts = 0
 
-                async def drive(_backend, _ws, prompt, model, approval, *, effort,
+                async def drive(_backend, _workspace_path, prompt, model, approval, *, effort,
                                 on_native_activity=None, **_kwargs):
                     nonlocal attempts
                     attempts += 1
@@ -43,8 +43,8 @@ class FlexibleOwnerErrorReopenTests(unittest.IsolatedAsyncioTestCase):
 
                 first, _ = await self.invoke(drive)
                 self.assertEqual(first.error, self.old_error)
-                async with execution_state.execution_scope(self.ws, "low-default", self.request) as execution:
-                    execution_state.bind_conversation(self.sid)
+                async with execution_state.execution_scope(self.workspace_path, "low-default", self.request) as execution:
+                    execution_state.bind_conversation(self.session_id)
                     saved = await execution_state.record("flexible_plan")
                     transcript = await execution.record({"untouched_http_evidence": new_error})
                     await transcript.save(http_messages=[{"role": "tool", "content": "already completed write"}])
@@ -73,11 +73,11 @@ class FlexibleOwnerErrorReopenTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.calls[0]["key"], self.calls[1]["key"])
                 self.assertEqual(self.internal_labels, ["Flexible planner"])
                 self.assertIn(self.old_error, self.record.get("owner_error_audit"))
-                async with execution_state.execution_scope(self.ws, "low-default", self.request):
+                async with execution_state.execution_scope(self.workspace_path, "low-default", self.request):
                     await (await execution_state.record("flexible_plan")).save(active=False)
 
     async def test_error_audit_stays_bounded_while_last_failure_and_evidence_survive(self):
-        async with execution_state.execution_scope(self.ws, "bounded-reopen", self.request):
+        async with execution_state.execution_scope(self.workspace_path, "bounded-reopen", self.request):
             saved = await execution_state.record("flexible_plan")
             await saved.save(owner_mode=True, queue=[{"tier": "low", "instruction": self.request}],
                              owner_obligations={}, owner_error_audit=["old " + str(index) for index in range(20)],
@@ -96,7 +96,7 @@ class FlexibleOwnerErrorReopenTests(unittest.IsolatedAsyncioTestCase):
             "instruction": instruction, "repeats": 0, "resolved": True,
         } for generation in range(48)]
 
-        async def drive(_backend, _ws, prompt, model, approval, *, effort,
+        async def drive(_backend, _workspace_path, prompt, model, approval, *, effort,
                         on_native_activity=None, **_kwargs):
             await self.accept_native(prompt, model, approval, effort, on_native_activity)
             if len(self.calls) == 1:
@@ -108,8 +108,8 @@ class FlexibleOwnerErrorReopenTests(unittest.IsolatedAsyncioTestCase):
                                usage={"input_tokens": 2}), False
 
         initial, _ = await self.invoke(drive)
-        async with execution_state.execution_scope(self.ws, "low-default", self.request) as execution:
-            execution_state.bind_conversation(self.sid)
+        async with execution_state.execution_scope(self.workspace_path, "low-default", self.request) as execution:
+            execution_state.bind_conversation(self.session_id)
             saved = await execution_state.record("flexible_plan")
             original_queue = saved.get("queue")
             original_request = saved.get("owner_request")
@@ -152,7 +152,7 @@ class FlexibleOwnerErrorReopenTests(unittest.IsolatedAsyncioTestCase):
         capacity_error = "Flexible owner obligation capacity reached; unfinished scope is retained."
         page_count = 0
 
-        async def drive(_backend, _ws, prompt, model, approval, *, effort,
+        async def drive(_backend, _workspace_path, prompt, model, approval, *, effort,
                         on_native_activity=None, **_kwargs):
             nonlocal page_count
             await self.accept_native(prompt, model, approval, effort, on_native_activity)
@@ -173,7 +173,7 @@ class FlexibleOwnerErrorReopenTests(unittest.IsolatedAsyncioTestCase):
 
         initial, _ = await self.invoke(drive)
         self.assertEqual(initial.continuation_reason, "prerequisite")
-        async with execution_state.execution_scope(self.ws, "low-default", self.request):
+        async with execution_state.execution_scope(self.workspace_path, "low-default", self.request):
             saved = await execution_state.record("flexible_plan")
             rows = []
             for instruction in instructions[:48]:
@@ -212,15 +212,15 @@ class FlexibleOwnerErrorReopenTests(unittest.IsolatedAsyncioTestCase):
             return AgentResult(text="Done"), False
 
         await self.invoke(drive)
-        async with execution_state.execution_scope(self.ws, "low-default", self.request):
+        async with execution_state.execution_scope(self.workspace_path, "low-default", self.request):
             saved = await execution_state.record("flexible_plan")
             rows = []
-            for idx in range(150):
-                inst = f"Resolved obligation {idx}"
-                scope = json_digest(flexible.instruction_identity(inst))
+            for index in range(150):
+                instance = f"Resolved obligation {index}"
+                scope = json_digest(flexible.instruction_identity(instance))
                 rows.append({
                     "id": json_digest([scope, 0]), "scope": scope, "generation": 0,
-                    "instruction": inst, "repeats": 0, "resolved": True,
+                    "instruction": instance, "repeats": 0, "resolved": True,
                 })
             unresolved_inst = "Still unresolved obligation"
             unresolved_scope = json_digest(flexible.instruction_identity(unresolved_inst))

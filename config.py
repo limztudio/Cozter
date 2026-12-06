@@ -144,12 +144,12 @@ def _create_default_config() -> None:
     _restrict_config_permissions(config_dir, 0o700)
 
     # os.open's mode guarantees no group/other read bits.
-    fd = os.open(
+    file_descriptor = os.open(
         CONFIG_PATH,
         os.O_WRONLY | os.O_CREAT | os.O_EXCL,
         0o600,
     )
-    with os.fdopen(fd, "w", encoding="utf-8") as file_handle:
+    with os.fdopen(file_descriptor, "w", encoding="utf-8") as file_handle:
         json.dump(_DEFAULT_CONFIG, file_handle, indent=2)
     _restrict_config_permissions(CONFIG_PATH, 0o600)
 
@@ -519,10 +519,10 @@ def load_config() -> dict:
         raw_user_ids = [raw_user_ids]
     if isinstance(raw_user_ids, list):
         normalized_ids: list[str] = []
-        for uid in raw_user_ids:
-            if not isinstance(uid, (str, int)) or isinstance(uid, bool):
+        for raw_id in raw_user_ids:
+            if not isinstance(raw_id, (str, int)) or isinstance(raw_id, bool):
                 continue
-            text = str(uid).strip()
+            text = str(raw_id).strip()
             if text:
                 normalized_ids.append(text)
         config_data["user_ids"] = normalized_ids

@@ -12,13 +12,13 @@ from Cozter.agent_tools.builtin import read_file
 from Cozter.agent_tools.builtin.read_files import ReadFilesTool
 
 
-def legacy_skip_lines(file, count):
+def legacy_skip_lines(file_handle, count):
     remaining = read_file._READ_FILE_MAX_SKIP_CHARS
     for _ in range(count):
         while True:
             if remaining <= 0:
                 raise read_file._OffsetScanLimitExceededError
-            chunk = file.readline(min(read_file._READ_FILE_SKIP_CHUNK_CHARS, remaining))
+            chunk = file_handle.readline(min(read_file._READ_FILE_SKIP_CHUNK_CHARS, remaining))
             if not chunk:
                 return False
             remaining -= len(chunk)

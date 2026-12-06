@@ -13,18 +13,18 @@ from Cozter.backends_bot.base import BotPlatform
 class ThinkingDisplayTests(unittest.TestCase):
     def test_keeps_only_last_five_tool_lines(self) -> None:
         lines = [f"» step {step}" for step in range(8)]
-        out = BotPlatform._compose_thinking_display(lines, "")
-        self.assertIn("» step 7", out)
-        self.assertNotIn("» step 0", out)
-        self.assertIn("… [3 older update(s) omitted — preview only]", out)
+        output = BotPlatform._compose_thinking_display(lines, "")
+        self.assertIn("» step 7", output)
+        self.assertNotIn("» step 0", output)
+        self.assertIn("… [3 older update(s) omitted — preview only]", output)
 
     def test_truncates_long_text_keeping_tail(self) -> None:
         long_text = "HEAD" + "b" * 1000 + "TAIL"
-        out = BotPlatform._compose_thinking_display([], long_text)
-        self.assertIn("TAIL", out)
-        self.assertNotIn("HEAD", out)
-        self.assertIn("… [preview]", out)
-        self.assertLessEqual(len(out), 720)
+        output = BotPlatform._compose_thinking_display([], long_text)
+        self.assertIn("TAIL", output)
+        self.assertNotIn("HEAD", output)
+        self.assertIn("… [preview]", output)
+        self.assertLessEqual(len(output), 720)
 
     def test_short_id_clip_has_visible_marker(self) -> None:
         from Cozter.backends_bot.signal import _short_id

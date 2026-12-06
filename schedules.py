@@ -16,7 +16,7 @@ import uuid
 from datetime import datetime, time as dt_time
 from typing import TypeAlias
 
-from . import workspace as workspace_mod
+from . import workspace as workspace_module
 from .utils import (
     JsonCacheEntry,
     load_cached_json_object,
@@ -43,7 +43,7 @@ _DAY_NAMES = dict(zip(
 
 
 def _path(workspace: str) -> str:
-    return workspace_mod.workspace_state_path(workspace, SCHEDULES_FILE)
+    return workspace_module.workspace_state_path(workspace, SCHEDULES_FILE)
 
 
 _SCHEDULES_CACHE: dict[str, JsonCacheEntry] = {}
@@ -294,18 +294,18 @@ def parse_iso(value: object) -> datetime | None:
     return parsed
 
 
-def most_recent_slot(sched: dict, now: datetime) -> datetime | None:
+def most_recent_slot(schedule: dict, now: datetime) -> datetime | None:
     """Return the latest weekly, monthly, or yearly occurrence <= *now*.
 
     Dates absent from a month or year are skipped. Looking back across
     calendar boundaries preserves catch-up after a missed real occurrence.
     """
-    parsed = parse_time(sched.get("time", ""))
+    parsed = parse_time(schedule.get("time", ""))
     if parsed is None:
         return None
     hour, minute = map(int, parsed.split(":"))
     target = dt_time(hour, minute)
-    days = normalize_days(sched.get("days", []))
+    days = normalize_days(schedule.get("days", []))
     if not days:
         return None
     latest: datetime | None = None

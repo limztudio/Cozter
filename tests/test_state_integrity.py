@@ -115,8 +115,8 @@ class JsonCacheSnapshotRaceTests(unittest.TestCase):
 class StateValidationAndRecoveryTests(unittest.TestCase):
     def test_invalid_numeric_or_nested_json_state_falls_back(self) -> None:
         for raw in INVALID_JSON_VALUES:
-            with self.subTest(raw_length=len(raw)), tempfile.TemporaryDirectory() as ws:
-                path = os.path.join(ws, "state.json")
+            with self.subTest(raw_length=len(raw)), tempfile.TemporaryDirectory() as workspace_path:
+                path = os.path.join(workspace_path, "state.json")
                 with open(path, "w", encoding="utf-8") as file_handle:
                     file_handle.write(raw)
                 with self.assertLogs(utils.logger, level="WARNING"):
@@ -124,17 +124,17 @@ class StateValidationAndRecoveryTests(unittest.TestCase):
 
     def test_invalid_numeric_or_nested_session_json_is_ignored(self) -> None:
         for raw in INVALID_JSON_VALUES:
-            with self.subTest(raw_length=len(raw)), tempfile.TemporaryDirectory() as ws:
-                data = session.create_session(ws)
-                path = session._session_path(ws, data["id"])
+            with self.subTest(raw_length=len(raw)), tempfile.TemporaryDirectory() as workspace_path:
+                data = session.create_session(workspace_path)
+                path = session._session_path(workspace_path, data["id"])
                 with open(path, "w", encoding="utf-8") as file_handle:
                     file_handle.write(raw)
                 with self.assertLogs(session.logger, level="WARNING"):
-                    self.assertIsNone(session.load_session(ws, data["id"]))
+                    self.assertIsNone(session.load_session(workspace_path, data["id"]))
 
-    def test_deeply_nested_config_reports_validation_error(self) -> None:
-        with tempfile.TemporaryDirectory() as ws:
-            path = os.path.join(ws, "config.json")
+    def test_invalid_json_config_reports_validation_error(self) -> None:
+        with tempfile.TemporaryDirectory() as workspace_path:
+            path = os.path.join(workspace_path, "config.json")
             with open(path, "w", encoding="utf-8") as file_handle:
                 file_handle.write(INVALID_JSON_VALUES[2])
             output = io.StringIO()
@@ -148,13 +148,13 @@ class StateValidationAndRecoveryTests(unittest.TestCase):
             self.assertIn("corrupted or unreadable", output.getvalue())
 
     def test_newest_listing_skips_corrupt_files_without_parsing_older_valid_files(self) -> None:
-        with tempfile.TemporaryDirectory() as ws:
-            older = session.create_session(ws, name="Older valid")
-            newest = session.create_session(ws, name="Newest valid")
-            session_dir = session._sessions_dir(ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            older = session.create_session(workspace_path, name="Older valid")
+            newest = session.create_session(workspace_path, name="Newest valid")
+            session_dir = session._sessions_dir(workspace_path)
             paths = [
-                session._session_path(ws, older["id"]),
-                session._session_path(ws, newest["id"]),
+                session._session_path(workspace_path, older["id"]),
+                session._session_path(workspace_path, newest["id"]),
                 os.path.join(session_dir, "broken.json"),
                 os.path.join(session_dir, "mismatched.json"),
             ]
@@ -168,27 +168,27 @@ class StateValidationAndRecoveryTests(unittest.TestCase):
                 mock.patch.object(session, "_load_session_path", wraps=session._load_session_path) as load,
                 self.assertLogs(session.logger, level="WARNING"),
             ):
-                found, total = session.list_newest_sessions_with_data(ws, 1)
+                found, total = session.list_newest_sessions_with_data(workspace_path, 1)
             self.assertEqual(total, 4)
             self.assertEqual([entry["id"] for entry in found], [newest["id"]])
             self.assertEqual(load.call_count, 3)
             self.assertNotIn(paths[0], [call.args[0] for call in load.call_args_list])
 
     def test_state_path_rejects_windows_stream_and_drive_components(self) -> None:
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             for component in ("settings.json:stream", "C:relative"):
                 with self.subTest(component=component), self.assertRaises(ValueError):
-                    workspace.workspace_state_path(ws, component)
+                    workspace.workspace_state_path(workspace_path, component)
 
     def test_escaping_state_link_cannot_create_its_missing_target(self) -> None:
-        with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as outside:
+        with tempfile.TemporaryDirectory() as workspace_path, tempfile.TemporaryDirectory() as outside:
             target = os.path.join(outside, "must-not-be-created")
             try:
-                os.symlink(target, os.path.join(ws, ".cozter"), target_is_directory=True)
+                os.symlink(target, os.path.join(workspace_path, ".cozter"), target_is_directory=True)
             except OSError as exc:
                 self.skipTest(f"directory symlinks unavailable: {exc}")
             with self.assertRaises(ValueError):
-                workspace.ensure_cozter_dir(ws)
+                workspace.ensure_cozter_dir(workspace_path)
             self.assertFalse(os.path.exists(target))
 
 
@@ -206,74 +206,74 @@ class JsonEventValidationTests(unittest.IsolatedAsyncioTestCase):
 class ColonyConsolidationConcurrencyTests(unittest.IsolatedAsyncioTestCase):
     async def test_stale_consolidation_preserves_concurrent_memory_and_session_changes(self) -> None:
         for change in ("local", "shared", "created", "deleted"):
-            with self.subTest(change=change), tempfile.TemporaryDirectory() as ws:
-                data = await asyncio.to_thread(session.create_session, ws)
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as workspace_path:
+                data = await asyncio.to_thread(session.create_session, workspace_path)
                 data["long_term"] = ["Original local fact."]
-                await asyncio.to_thread(session.save_session, ws, data["id"], data)
-                await asyncio.to_thread(colony.set_items, ws, ["Original shared fact."])
+                await asyncio.to_thread(session.save_session, workspace_path, data["id"], data)
+                await asyncio.to_thread(colony.set_items, workspace_path, ["Original shared fact."])
                 output = f"[COLONY]\n- Stale shared fact.\n[/COLONY][SESSION:{data['id']}][/SESSION]"
 
                 async def stale_result(*_args, **_kwargs):
                     if change == "local":
-                        latest = session.load_session(ws, data["id"])
+                        latest = session.load_session(workspace_path, data["id"])
                         latest["long_term"] = ["New local fact."]
-                        await asyncio.to_thread(session.save_session, ws, data["id"], latest)
+                        await asyncio.to_thread(session.save_session, workspace_path, data["id"], latest)
                     elif change == "shared":
-                        await asyncio.to_thread(colony.set_items, ws, ["New shared fact."])
+                        await asyncio.to_thread(colony.set_items, workspace_path, ["New shared fact."])
                     elif change == "created":
-                        await asyncio.to_thread(session.create_session, ws, name="New session")
+                        await asyncio.to_thread(session.create_session, workspace_path, name="New session")
                     else:
-                        await asyncio.to_thread(session.delete_session, ws, data["id"])
+                        await asyncio.to_thread(session.delete_session, workspace_path, data["id"])
                     return output
 
                 with (
                     mock.patch.object(colony, "run_internal_backend", side_effect=stale_result),
                     self.assertLogs(colony.logger, level="WARNING"),
                 ):
-                    self.assertFalse(await colony.consolidate(ws, backend_name="codex"))
+                    self.assertFalse(await colony.consolidate(workspace_path, backend_name="codex"))
                 expected_shared = "New shared fact." if change == "shared" else "Original shared fact."
-                self.assertEqual(colony.get_items(ws), [expected_shared])
-                latest = session.load_session(ws, data["id"])
+                self.assertEqual(colony.get_items(workspace_path), [expected_shared])
+                latest = session.load_session(workspace_path, data["id"])
                 if change == "deleted":
                     self.assertIsNone(latest)
                 else:
                     expected_local = "New local fact." if change == "local" else "Original local fact."
                     self.assertEqual(latest["long_term"], [expected_local])
-                    self.assertEqual(len(session.list_sessions(ws)), 2 if change == "created" else 1)
+                    self.assertEqual(len(session.list_sessions(workspace_path)), 2 if change == "created" else 1)
 
     async def test_consolidation_accepts_appended_messages_and_preserves_rename(self) -> None:
-        with tempfile.TemporaryDirectory() as ws:
-            data = await asyncio.to_thread(session.create_session, ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            data = await asyncio.to_thread(session.create_session, workspace_path)
             data["long_term"] = ["Original local fact."]
-            await asyncio.to_thread(session.save_session, ws, data["id"], data)
+            await asyncio.to_thread(session.save_session, workspace_path, data["id"], data)
             message = {"role": "user", "content": "A new conversation message."}
 
             async def result(*_args, **_kwargs):
-                await asyncio.to_thread(session.append_messages, ws, data["id"], [message])
-                await asyncio.to_thread(session.set_session_name, ws, data["id"], "User Renamed Session")
+                await asyncio.to_thread(session.append_messages, workspace_path, data["id"], [message])
+                await asyncio.to_thread(session.set_session_name, workspace_path, data["id"], "User Renamed Session")
                 return f"[COLONY]\n- Shared fact.\n[/COLONY][SESSION:{data['id']}]\n- Remaining local fact.\n[/SESSION]"
 
             with mock.patch.object(colony, "run_internal_backend", side_effect=result):
-                self.assertTrue(await colony.consolidate(ws, backend_name="codex"))
-            latest = session.load_session(ws, data["id"])
+                self.assertTrue(await colony.consolidate(workspace_path, backend_name="codex"))
+            latest = session.load_session(workspace_path, data["id"])
             self.assertEqual(latest["messages"], [message])
             self.assertEqual(latest["name"], "User Renamed Session")
             self.assertEqual(latest["long_term"], ["Remaining local fact."])
-            self.assertEqual(colony.get_items(ws), ["Shared fact."])
+            self.assertEqual(colony.get_items(workspace_path), ["Shared fact."])
 
     async def test_empty_workspace_cleanup_rechecks_sessions_after_waiting_for_lock(self) -> None:
-        with tempfile.TemporaryDirectory() as ws:
-            await asyncio.to_thread(colony.set_items, ws, ["Shared fact."])
-            writer_lock = workspace.get_lock(ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            await asyncio.to_thread(colony.set_items, workspace_path, ["Shared fact."])
+            writer_lock = workspace.get_lock(workspace_path)
             await writer_lock.acquire()
-            consolidation = asyncio.create_task(colony.consolidate(ws, backend_name="codex"))
+            consolidation = asyncio.create_task(colony.consolidate(workspace_path, backend_name="codex"))
             try:
                 await asyncio.sleep(0)
                 self.assertFalse(consolidation.done())
-                await asyncio.to_thread(session.create_session, ws)
+                await asyncio.to_thread(session.create_session, workspace_path)
                 writer_lock.release()
                 self.assertFalse(await consolidation)
-                self.assertEqual(colony.get_items(ws), ["Shared fact."])
+                self.assertEqual(colony.get_items(workspace_path), ["Shared fact."])
             finally:
                 if writer_lock.locked():
                     writer_lock.release()

@@ -16,25 +16,25 @@ class AntigravityNativeProgressTests(unittest.IsolatedAsyncioTestCase):
         backend = AntigravityCliBackend()
         for streamed in (False, True):
             with self.subTest(streamed=streamed):
-                proc = HttpAgentProcess("Offline Antigravity terminal response")
+                process = HttpAgentProcess("Offline Antigravity terminal response")
 
                 async def produce():
-                    proc.emit({"event": "init", "conversation_id": "internal-id", "init": {}})
+                    process.emit({"event": "init", "conversation_id": "internal-id", "init": {}})
                     if streamed:
                         for fragment in ("[OWNER]\ntier: high\n", "reason: Incomplete earlier draft"):
-                            proc.emit({"event": "step_update", "step_update": {
+                            process.emit({"event": "step_update", "step_update": {
                                 "step_type": "agent_response", "state": "ACTIVE", "text_delta": fragment,
                             }})
-                    proc.emit({"event": "result", "result": {"status": "SUCCESS", "response": final}})
+                    process.emit({"event": "result", "result": {"status": "SUCCESS", "response": final}})
 
-                proc.start(produce())
-                text = await utils.drain_llm_subprocess(proc, backend, "Offline Antigravity internal call")
+                process.start(produce())
+                text = await utils.drain_llm_subprocess(process, backend, "Offline Antigravity internal call")
                 self.assertEqual(text, final)
                 self.assertEqual(flexible.parse_plan(text, "Original scope").subtasks[0].tier, "low")
-                self.assertEqual(proc.returncode, 0)
+                self.assertEqual(process.returncode, 0)
 
     def test_response_fragments_count_fresh_output_without_echo_checkpoint_or_terminal_double_count(self):
-        proc = SimpleNamespace(pid=-1)
+        process = SimpleNamespace(pid=-1)
         with (mock.patch.object(supervision, "note_output") as note,
               mock.patch.object(supervision, "attach_process") as attach):
             for event in (
@@ -43,29 +43,29 @@ class AntigravityNativeProgressTests(unittest.IsolatedAsyncioTestCase):
                 {"event": "step_update", "step_update": {"step_type": "checkpoint", "state": "DONE"}},
                 {"event": "result", "result": {"status": "SUCCESS", "response": "Authoritative final response"}},
             ):
-                agent._note_native_progress(proc, event)
+                agent._note_native_progress(process, event)
             note.assert_not_called()
             for text in ("same", "same", " end"):
-                agent._note_native_progress(proc, {"event": "step_update", "step_update": {
+                agent._note_native_progress(process, {"event": "step_update", "step_update": {
                     "step_type": "agent_response", "state": "ACTIVE", "text_delta": text,
                 }})
             self.assertEqual(note.call_args_list, [mock.call("same"), mock.call("same"), mock.call(" end")])
             attach.assert_not_called()
 
     def test_step_identity_keeps_identical_tool_results_distinct_and_commandline_attributed(self):
-        proc = SimpleNamespace(pid=-1)
+        process = SimpleNamespace(pid=-1)
         with (mock.patch.object(supervision, "note_output") as note,
               mock.patch.object(supervision, "attach_process") as attach):
             for step_index in (3, 5):
                 step = {"conversation_id": "native-id", "step_index": step_index,
                         "step_type": "tool", "tool_name": "run_command", "state": "ACTIVE",
                         "tool_info": {"name": "run_command", "parameters": {"CommandLine": "cmake --build build"}}}
-                agent._note_native_progress(proc, {"event": "step_update", "step_update": step})
-                attach.assert_called_with(proc, command="cmake --build build")
+                agent._note_native_progress(process, {"event": "step_update", "step_update": step})
+                attach.assert_called_with(process, command="cmake --build build")
                 step = {**step, "state": "DONE", "tool_info": {**step["tool_info"], "output": "Verified"}}
-                agent._note_native_progress(proc, {"event": "step_update", "step_update": step})
+                agent._note_native_progress(process, {"event": "step_update", "step_update": step})
                 count = note.call_count
-                agent._note_native_progress(proc, {"event": "step_update", "step_update": step})
+                agent._note_native_progress(process, {"event": "step_update", "step_update": step})
                 self.assertEqual(note.call_count, count)
             self.assertEqual(note.call_args_list, [mock.call("Verified"), mock.call("tool completed"),
                                                    mock.call("Verified"), mock.call("tool completed")])

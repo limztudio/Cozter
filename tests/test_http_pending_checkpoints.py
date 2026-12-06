@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from Cozter import execution_state
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.tests.helpers import OfflineHttpBackend
 from Cozter.tests.test_http_execution_continuation import make_tool_call
 
@@ -85,9 +85,9 @@ class HttpPendingCheckpointTests(unittest.IsolatedAsyncioTestCase):
                         return name + " evidence"
 
                     with (
-                        mock.patch.object(oa, "current_run", return_value=observed),
-                        mock.patch.object(oa, "_stream_completion", side_effect=stream),
-                        mock.patch.object(oa.tools, "execute_tool", side_effect=execute),
+                        mock.patch.object(openai_agent, "current_run", return_value=observed),
+                        mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+                        mock.patch.object(openai_agent.tools, "execute_tool", side_effect=execute),
                         mock.patch.object(execution_state, "_write_snapshot", side_effect=capture),
                     ):
                         await self.run_backend(workspace, prompt="synthetic request " + "x" * 20_000)
@@ -121,10 +121,10 @@ class HttpPendingCheckpointTests(unittest.IsolatedAsyncioTestCase):
                         sibling_settled.set()
 
                 with (
-                    mock.patch.object(oa, "current_run", return_value=observed),
-                    mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
+                    mock.patch.object(openai_agent, "current_run", return_value=observed),
+                    mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock,
                                       return_value=("", "", calls)),
-                    mock.patch.object(oa.tools, "execute_tool", side_effect=execute),
+                    mock.patch.object(openai_agent.tools, "execute_tool", side_effect=execute),
                 ):
                     owner = asyncio.create_task(self.run_backend(workspace))
                     await asyncio.wait_for(waiting.wait(), 2)
@@ -144,9 +144,9 @@ class HttpPendingCheckpointTests(unittest.IsolatedAsyncioTestCase):
             async with execution_state.execution_scope(workspace, "read-job", "synthetic request"):
                 record = await execution_state.record("offline-checkpoint")
                 with (
-                    mock.patch.object(oa, "current_run", return_value=record),
-                    mock.patch.object(oa, "_stream_completion", side_effect=resume),
-                    mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute_tool,
+                    mock.patch.object(openai_agent, "current_run", return_value=record),
+                    mock.patch.object(openai_agent, "_stream_completion", side_effect=resume),
+                    mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute_tool,
                 ):
                     await self.run_backend(workspace)
                 execute_tool.assert_not_awaited()
@@ -184,10 +184,10 @@ class HttpPendingCheckpointTests(unittest.IsolatedAsyncioTestCase):
                     return "mutation completed"
 
                 with (
-                    mock.patch.object(oa, "current_run", return_value=observed),
-                    mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
+                    mock.patch.object(openai_agent, "current_run", return_value=observed),
+                    mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock,
                                       return_value=("", "", calls)),
-                    mock.patch.object(oa.tools, "execute_tool", side_effect=execute),
+                    mock.patch.object(openai_agent.tools, "execute_tool", side_effect=execute),
                     mock.patch.object(execution_state, "_write_snapshot", side_effect=block_pending),
                 ):
                     owner = asyncio.create_task(self.run_backend(workspace))
@@ -217,9 +217,9 @@ class HttpPendingCheckpointTests(unittest.IsolatedAsyncioTestCase):
             async with execution_state.execution_scope(workspace, "write-job", "synthetic request"):
                 record = await execution_state.record("offline-checkpoint")
                 with (
-                    mock.patch.object(oa, "current_run", return_value=record),
-                    mock.patch.object(oa, "_stream_completion", side_effect=resume),
-                    mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute_tool,
+                    mock.patch.object(openai_agent, "current_run", return_value=record),
+                    mock.patch.object(openai_agent, "_stream_completion", side_effect=resume),
+                    mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute_tool,
                 ):
                     await self.run_backend(workspace)
                 execute_tool.assert_not_awaited()

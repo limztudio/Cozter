@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter import execution_state, skills
 from Cozter.tests.helpers import (
     EventCaptureProcess, OfflineHttpBackend, OfflineRecord,
@@ -29,13 +29,13 @@ def make_tool_call(call_id, name="read_file", path="file.txt"):
 
 class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
     async def _run(self, backend=None, prompt="do the work", **kwargs):
-        proc = EventCaptureProcess()
+        process = EventCaptureProcess()
         await (backend or OfflineHttpBackend())._run_agent(
-            proc, kwargs.get("workspace", "/workspace"), prompt, kwargs.get("model", "model-a"),
+            process, kwargs.get("workspace", "/workspace"), prompt, kwargs.get("model", "model-a"),
             kwargs.get("approval", "full"), kwargs.get("compaction", False),
             kwargs.get("effort", 50),
         )
-        return proc
+        return process
 
     async def test_completed_write_survives_cancel_without_reexecution(self):
         record = OfflineRecord()
@@ -59,9 +59,9 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
 
         with (
-            mock.patch.object(oa, "current_run", return_value=record),
-            mock.patch.object(oa, "_stream_completion", side_effect=first_stream),
-            mock.patch.object(oa.tools, "execute_tool", side_effect=execute),
+            mock.patch.object(openai_agent, "current_run", return_value=record),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=first_stream),
+            mock.patch.object(openai_agent.tools, "execute_tool", side_effect=execute),
         ):
             task = asyncio.create_task(self._run())
             await asyncio.wait_for(entered_second.wait(), 2)
@@ -76,9 +76,9 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
             return "verified the saved work", "", []
 
         with (
-            mock.patch.object(oa, "current_run", return_value=record),
-            mock.patch.object(oa, "_stream_completion", side_effect=resume_stream),
-            mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as tool,
+            mock.patch.object(openai_agent, "current_run", return_value=record),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=resume_stream),
+            mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as tool,
         ):
             await self._run(prompt="Continue; also inspect the new requirement.")
         tool.assert_not_awaited()
@@ -102,9 +102,9 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
             raise asyncio.CancelledError
 
         with (
-            mock.patch.object(oa, "current_run", return_value=record),
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
-            mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock,
+            mock.patch.object(openai_agent, "current_run", return_value=record),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+            mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock,
                               return_value="saved read evidence"),
         ):
             with self.assertRaises(asyncio.CancelledError):
@@ -118,8 +118,8 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
             return "done", "", []
 
         with (
-            mock.patch.object(oa, "current_run", return_value=record),
-            mock.patch.object(oa, "_stream_completion", side_effect=resume),
+            mock.patch.object(openai_agent, "current_run", return_value=record),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=resume),
         ):
             await self._run()
         self.assertEqual([message["content"] for message in captured if message["role"] == "tool"],
@@ -145,8 +145,8 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
                 return "wrote output.txt"
 
             with (
-                mock.patch.object(oa, "_stream_completion", side_effect=first_stream),
-                mock.patch.object(oa.tools, "execute_tool", side_effect=write_once),
+                mock.patch.object(openai_agent, "_stream_completion", side_effect=first_stream),
+                mock.patch.object(openai_agent.tools, "execute_tool", side_effect=write_once),
             ):
                 with self.assertRaises(asyncio.CancelledError):
                     async with execution_state.execution_scope(temp, "queued-job", "request"):
@@ -162,8 +162,8 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
                 return "saved output verified", "", []
 
             with (
-                mock.patch.object(oa, "_stream_completion", side_effect=resume_stream),
-                mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as tool,
+                mock.patch.object(openai_agent, "_stream_completion", side_effect=resume_stream),
+                mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as tool,
             ):
                 async with execution_state.execution_scope(temp, "queued-job", "request plus accepted guidance"):
                     async with execution_state.backend_scope(OfflineHttpBackend.name, "model-a", "full", 50):
@@ -184,9 +184,9 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
             raise asyncio.CancelledError
 
         with (
-            mock.patch.object(oa, "current_run", return_value=record),
-            mock.patch.object(oa, "_stream_completion", side_effect=first),
-            mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock,
+            mock.patch.object(openai_agent, "current_run", return_value=record),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=first),
+            mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock,
                               return_value="evidence"),
             mock.patch("Cozter.skills.catalog_prompt", return_value=""),
         ):
@@ -199,18 +199,18 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
             return "done", "", []
 
         with (
-            mock.patch.object(oa, "current_run", return_value=record),
-            mock.patch.object(oa, "_system_prompt", return_value="fresh policy"),
-            mock.patch.object(oa, "_stream_completion", side_effect=resumed),
+            mock.patch.object(openai_agent, "current_run", return_value=record),
+            mock.patch.object(openai_agent, "_system_prompt", return_value="fresh policy"),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=resumed),
             mock.patch("Cozter.skills.catalog_prompt", return_value=""),
         ):
-            proc = await self._run(_ReasoningBackend())
+            process = await self._run(_ReasoningBackend())
         self.assertEqual(captured[0]["role"], "system")
         self.assertTrue(captured[0]["content"].startswith("fresh policy\n\n"))
         self.assertIn(skills.refresh_instructions(), captured[0]["content"])
         self.assertIn("No skills are currently discoverable", captured[0]["content"])
         self.assertTrue(any(message.get("reasoning_content") == "opaque provider state" for message in captured))
-        self.assertNotIn("opaque provider state", str(proc.events))
+        self.assertNotIn("opaque provider state", str(process.events))
 
     async def test_model_or_permission_change_does_not_reuse_transcript(self):
         for changed in ({"model": "model-b"}, {"approval": "confirm"}):
@@ -223,8 +223,8 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
                     return "completed private phase", "", []
 
                 with (
-                    mock.patch.object(oa, "current_run", return_value=record),
-                    mock.patch.object(oa, "_stream_completion", side_effect=stream),
+                    mock.patch.object(openai_agent, "current_run", return_value=record),
+                    mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
                 ):
                     await self._run()
                     await self._run(**changed)
@@ -234,8 +234,8 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
     async def test_compaction_never_reads_or_writes_execution_record(self):
         record = OfflineRecord()
         with (
-            mock.patch.object(oa, "current_run", return_value=record) as current,
-            mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
+            mock.patch.object(openai_agent, "current_run", return_value=record) as current,
+            mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock,
                               return_value=("compacted", "", [])) as stream,
         ):
             await self._run(compaction=True)
@@ -271,12 +271,12 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
                 active -= 1
 
         with (
-            mock.patch.object(oa, "current_run", return_value=None),
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
-            mock.patch.object(oa.tools, "execute_tool", side_effect=execute),
+            mock.patch.object(openai_agent, "current_run", return_value=None),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+            mock.patch.object(openai_agent.tools, "execute_tool", side_effect=execute),
         ):
             await self._run()
-        self.assertEqual(peak, oa._PARALLEL_READ_TOOLS)
+        self.assertEqual(peak, openai_agent._PARALLEL_READ_TOOLS)
         self.assertEqual([message["tool_call_id"] for message in requests[1]["messages"] if message["role"] == "tool"],
                          [call["id"] for call in calls])
 
@@ -296,9 +296,9 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
             return "read evidence"
 
         with (
-            mock.patch.object(oa, "current_run", return_value=record),
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
-            mock.patch.object(oa.tools, "execute_tool", side_effect=read),
+            mock.patch.object(openai_agent, "current_run", return_value=record),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+            mock.patch.object(openai_agent.tools, "execute_tool", side_effect=read),
         ):
             await self._run()
         # Initial request, durable call intent, complete ordered results, and
@@ -321,11 +321,11 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
                 sibling_stopped.set()
 
         with (
-            mock.patch.object(oa, "current_run", return_value=None),
-            mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
+            mock.patch.object(openai_agent, "current_run", return_value=None),
+            mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock,
                               return_value=("", "", [make_tool_call("one", path="fails"),
                                                        make_tool_call("two", path="waits")])),
-            mock.patch.object(oa.tools, "execute_tool", side_effect=execute),
+            mock.patch.object(openai_agent.tools, "execute_tool", side_effect=execute),
         ):
             with self.assertRaisesRegex(OSError, "checkpoint storage failed"):
                 await self._run()

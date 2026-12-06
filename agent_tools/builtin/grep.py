@@ -127,19 +127,19 @@ class GrepTool(AgentTool):
     ) -> list[str]:
         results: list[str] = []
         skipped = 0
-        for fpath, rel, _root_rel in iter_workspace_files(
+        for file_path, relative_path, _root_relative in iter_workspace_files(
             workspace_path, search_root, file_glob,
             sort_entries=sort_entries,
             source_files=source_files,
         ):
             try:
-                metadata = os.stat(fpath)
+                metadata = os.stat(file_path)
                 if (
                     not stat.S_ISREG(metadata.st_mode)
                     or metadata.st_size > _GREP_MAX_FILE_BYTES
                 ):
                     continue
-                with open(fpath, "rb") as file_handle:
+                with open(file_path, "rb") as file_handle:
                     # A file may grow after stat(); bound the read.
                     raw = file_handle.read(_GREP_MAX_FILE_BYTES + 1)
             except OSError:
@@ -160,7 +160,7 @@ class GrepTool(AgentTool):
                             line[:_GREP_MAX_LINE_CHARS - len("… [line clipped]")]
                             + "… [line clipped]"
                         )
-                    results.append(f"{rel}:{lineno}: {display_line}")
+                    results.append(f"{relative_path}:{lineno}: {display_line}")
                     if len(results) >= max_results:
                         return results
         return results
@@ -170,7 +170,7 @@ class GrepTool(AgentTool):
 
 
 def _scan_worker(
-    result_conn: Any,
+    result_connection: Any,
     workspace_path: str,
     search_root: str,
     file_glob: str,
@@ -183,7 +183,7 @@ def _scan_worker(
     """Run one scan in a child process and return its result."""
     try:
         with tool_permission_scope(approval):
-            result_conn.send((True, GrepTool._scan(
+            result_connection.send((True, GrepTool._scan(
                 workspace_path, search_root, file_glob, regex, max_results,
                 offset, sort_entries=True,
                 source_files=source_files,
@@ -191,23 +191,23 @@ def _scan_worker(
     except BaseException as exc:
         # Report scan failures, not false empties.
         try:
-            result_conn.send((False, f"{type(exc).__name__}: {exc}"))
+            result_connection.send((False, f"{type(exc).__name__}: {exc}"))
         except Exception:
             pass
     finally:
-        result_conn.close()
+        result_connection.close()
 
 
-def _stop_scan_worker(proc: Any) -> None:
+def _stop_scan_worker(process: Any) -> None:
     """Join a completed worker or forcibly stop a cancelled one."""
-    proc.join(_GREP_WORKER_JOIN_SECONDS)
-    if not proc.is_alive():
+    process.join(_GREP_WORKER_JOIN_SECONDS)
+    if not process.is_alive():
         return
-    proc.terminate()
-    proc.join(_GREP_WORKER_JOIN_SECONDS)
-    if proc.is_alive():
-        proc.kill()
-        proc.join(_GREP_WORKER_JOIN_SECONDS)
+    process.terminate()
+    process.join(_GREP_WORKER_JOIN_SECONDS)
+    if process.is_alive():
+        process.kill()
+        process.join(_GREP_WORKER_JOIN_SECONDS)
 
 
 def _start_scan_worker(
@@ -219,13 +219,13 @@ def _start_scan_worker(
     offset: int = 0,
     source_files: list[str] | None = None,
 ) -> tuple[Any, Any]:
-    """Spawn the grep worker; return ``(proc, receive_conn)``."""
+    """Spawn the grep worker; return ``(process, receive_connection)``."""
     context = multiprocessing.get_context("spawn")
-    receive_conn, send_conn = context.Pipe(duplex=False)
-    proc = context.Process(
+    receive_connection, send_connection = context.Pipe(duplex=False)
+    process = context.Process(
         target=_scan_worker,
         args=(
-            send_conn, workspace_path, search_root, file_glob, regex,
+            send_connection, workspace_path, search_root, file_glob, regex,
             max_results, get_tool_permission(),
             offset,
             source_files,
@@ -233,19 +233,19 @@ def _start_scan_worker(
         daemon=True,
     )
     try:
-        proc.start()
+        process.start()
     except Exception:
-        receive_conn.close()
-        send_conn.close()
+        receive_connection.close()
+        send_connection.close()
         raise
-    send_conn.close()
-    return proc, receive_conn
+    send_connection.close()
+    return process, receive_connection
 
 
-def _read_scan_payload(receive_conn: Any) -> list[str]:
+def _read_scan_payload(receive_connection: Any) -> list[str]:
     """Read and validate one worker result after ``poll()`` said ready."""
-    ok, payload = receive_conn.recv()
-    if not ok:
+    succeeded, payload = receive_connection.recv()
+    if not succeeded:
         raise RuntimeError(str(payload))
     if (
         not isinstance(payload, list)
@@ -270,22 +270,22 @@ async def _scan_in_subprocess_async(
     ``poll()`` waits in 0.1s slices on a helper thread so /stop cancels
     promptly and the ``finally`` below still reaps the worker.
     """
-    proc, receive_conn = _start_scan_worker(
+    process, receive_connection = _start_scan_worker(
         workspace_path, search_root, file_glob, regex, max_results + 1, offset,
         source_files,
     )
     poll_task: asyncio.Task[bool] | None = None
     try:
-        supervision.attach_process(proc, details)
+        supervision.attach_process(process, details)
         while True:
             poll_task = asyncio.create_task(
-                asyncio.to_thread(receive_conn.poll, 0.1),
+                asyncio.to_thread(receive_connection.poll, 0.1),
             )
             ready = await poll_task
             poll_task = None
             if ready:
-                return _read_scan_payload(receive_conn)
-            if not proc.is_alive():
+                return _read_scan_payload(receive_connection)
+            if not process.is_alive():
                 raise RuntimeError("grep worker exited without a result")
     finally:
         interrupted: asyncio.CancelledError | None = None
@@ -302,9 +302,9 @@ async def _scan_in_subprocess_async(
             await settle_unshielded(poll_task)
             if not poll_task.cancelled():
                 poll_task.exception()
-        receive_conn.close()
+        receive_connection.close()
         # Reap off-loop so no worker outlives a dead turn.
-        reap = asyncio.create_task(asyncio.to_thread(_stop_scan_worker, proc))
+        reap = asyncio.create_task(asyncio.to_thread(_stop_scan_worker, process))
         await settle_unshielded(reap)
         reap.result()
         if interrupted is not None:

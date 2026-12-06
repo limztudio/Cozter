@@ -60,14 +60,14 @@ class GlobTool(AgentTool):
         )
         offset = coerce_int_arg(args.get("offset", 0), default=0, minimum=0)
 
-        abs_ws = os.path.realpath(workspace_path)
+        resolved_workspace = os.path.realpath(workspace_path)
         try:
             root = resolve_inside_workspace(
-                abs_ws, args.get("path") or ".",
+                resolved_workspace, args.get("path") or ".",
             )
-            source_files = await git_discovery_files(abs_ws, root, pattern)
+            source_files = await git_discovery_files(resolved_workspace, root, pattern)
             matches = await asyncio.to_thread(
-                self._find_matches, abs_ws, pattern, max_results + 1, root,
+                self._find_matches, resolved_workspace, pattern, max_results + 1, root,
                 offset, sort_entries=True, source_files=source_files,
             )
         except Exception as exc:
@@ -100,14 +100,14 @@ class GlobTool(AgentTool):
             os.path.join(search_root or workspace_path, drive + prefix or "."),
         )
         matches: list[str] = []
-        for index, (_path, rel, _root_rel) in enumerate(iter_workspace_files(
+        for index, (_path, relative_path, _root_relative) in enumerate(iter_workspace_files(
             workspace_path, root, search_pattern, discovery_pattern=pattern,
             sort_entries=sort_entries,
             source_files=source_files,
         )):
             if index < offset:
                 continue
-            matches.append(rel)
+            matches.append(relative_path)
             if len(matches) >= max_results:
                 break
         return matches

@@ -24,10 +24,10 @@ def _write_session(directory: Path, session_id: str, *, created: str = "2026-10-
 
 class StreamedMemorySearchTests(unittest.IsolatedAsyncioTestCase):
     async def test_complete_small_results_keep_legacy_format_and_unicode_excerpts(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir, ".cozter", "sessions")
             _write_session(directory, "aaaaaaaa1111", name="Unicode", summary="Straße", messages=["STRASSE remembered"])
-            result = await memory.MemoryTool().run(tmp, {"action": "search", "query": "strasse"})
+            result = await memory.MemoryTool().run(temp_dir, {"action": "search", "query": "strasse"})
             self.assertEqual(result, (
                 "Found 2 match(es) for 'strasse':\n"
                 "- [Unicode · 2026-10-15] Summary: Straße\n"
@@ -35,13 +35,13 @@ class StreamedMemorySearchTests(unittest.IsolatedAsyncioTestCase):
             ))
 
     async def test_created_order_filename_ties_section_order_and_colony_position(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir, ".cozter", "sessions")
             for session_id in ("zzzzzzzz1111", "bbbbbbbb1111", "aaaaaaaa1111"):
                 _write_session(directory, session_id, name=session_id[0], summary="needle summary", long_term=["needle memory"], messages=["needle message"])
             _write_session(directory, "newer1111111", created="2027-01-01", name="newer", summary="needle latest")
-            Path(tmp, ".cozter", "colony.json").write_text(json.dumps({"items": ["needle colony"]}), encoding="utf-8")
-            result = await memory.MemoryTool().run(tmp, {"action": "search", "query": "needle", "limit": 20})
+            Path(temp_dir, ".cozter", "colony.json").write_text(json.dumps({"items": ["needle colony"]}), encoding="utf-8")
+            result = await memory.MemoryTool().run(temp_dir, {"action": "search", "query": "needle", "limit": 20})
             self.assertIn("Found 11 match(es)", result)
             rows = [line for line in result.splitlines() if line.startswith("- ")]
             self.assertEqual(len(rows), 11)
@@ -54,17 +54,17 @@ class StreamedMemorySearchTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(rows[-1].startswith("- [Colony]"))
 
     async def test_search_pages_recover_all_matches_after_character_trimming(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir, ".cozter", "sessions")
             for index in range(4):
                 _write_session(directory, f"{index:08x}aaaa", name="Session " + "n" * 80, messages=[
                     f"needle item-{index * 15 + number:03d} " + "x" * 220 for number in range(15)
                 ])
-            Path(tmp, ".cozter", "colony.json").write_text(json.dumps({"items": ["needle item-060"]}), encoding="utf-8")
+            Path(temp_dir, ".cozter", "colony.json").write_text(json.dumps({"items": ["needle item-060"]}), encoding="utf-8")
             offset = 0
             seen: list[int] = []
             for _ in range(20):
-                result = await memory.MemoryTool().run(tmp, {"action": "search", "query": "needle", "offset": offset, "limit": 20})
+                result = await memory.MemoryTool().run(temp_dir, {"action": "search", "query": "needle", "offset": offset, "limit": 20})
                 self.assertLessEqual(len(result), memory._OUTPUT_BUDGET)
                 self.assertIn("Found 61 match(es)", result)
                 indices = [int(value) for value in re.findall(r"item-(\d+)", result)]
@@ -80,18 +80,18 @@ class StreamedMemorySearchTests(unittest.IsolatedAsyncioTestCase):
             else:
                 self.fail("Search did not reach the final matching colony item")
             self.assertEqual(seen, list(range(61)))
-            past = await memory.MemoryTool().run(tmp, {"action": "search", "query": "needle", "offset": 61})
+            past = await memory.MemoryTool().run(temp_dir, {"action": "search", "query": "needle", "offset": 61})
             self.assertIn("No more memory matches", past)
             self.assertNotIn("offset=", past)
 
     async def test_search_peak_memory_is_bounded_by_individual_transcripts(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir, ".cozter", "sessions")
             for index in range(40):
                 _write_session(directory, f"{index:08x}aaaa", messages=[f"needle {index} " + "x" * (128 * 1024)])
             tracemalloc.start()
             try:
-                result = await memory.MemoryTool().run(tmp, {"action": "search", "query": "needle", "limit": 1})
+                result = await memory.MemoryTool().run(temp_dir, {"action": "search", "query": "needle", "limit": 1})
                 _, peak = tracemalloc.get_traced_memory()
             finally:
                 tracemalloc.stop()
@@ -101,10 +101,10 @@ class StreamedMemorySearchTests(unittest.IsolatedAsyncioTestCase):
             self.assertLess(peak, 2 * 1024 * 1024)
 
     async def test_final_search_page_has_no_artificial_remainder_warning(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir, ".cozter", "sessions")
             _write_session(directory, "aaaaaaaa1111", messages=[f"needle item-{number:03d}" for number in range(21)])
-            result = await memory.MemoryTool().run(tmp, {
+            result = await memory.MemoryTool().run(temp_dir, {
                 "action": "search", "query": "needle", "offset": 20, "limit": 20,
             })
             self.assertIn("showing 1 match(es) after offset 20", result)
@@ -114,8 +114,8 @@ class StreamedMemorySearchTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("remainder", result)
 
     async def test_selected_file_changed_after_counting_requires_fresh_page(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir, ".cozter", "sessions")
             _write_session(directory, "aaaaaaaa1111", summary="needle original")
             original = memory._load_session_metadata
 
@@ -125,13 +125,13 @@ class StreamedMemorySearchTests(unittest.IsolatedAsyncioTestCase):
                 return metadata
 
             with mock.patch.object(memory, "_load_session_metadata", side_effect=change_after_counting):
-                result = await memory.MemoryTool().run(tmp, {"action": "search", "query": "needle"})
+                result = await memory.MemoryTool().run(temp_dir, {"action": "search", "query": "needle"})
             self.assertTrue(result.startswith("Error: memory changed"), result)
             self.assertNotIn("Found 1 match", result)
 
     async def test_unchanged_transcript_with_distinct_creation_and_modification_times_is_readable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir, ".cozter", "sessions")
             _write_session(directory, "aaaaaaaa1111", name="Timestamp fixture", summary="needle original")
             path = directory / "aaaaaaaa1111.json"
             # Keep modification and creation times distinct. Simulate the
@@ -153,15 +153,15 @@ class StreamedMemorySearchTests(unittest.IsolatedAsyncioTestCase):
                 )
 
             with mock.patch.object(memory.os, "fstat", side_effect=handle_stat):
-                searched = await memory.MemoryTool().run(tmp, {"action": "search", "query": "needle"})
+                searched = await memory.MemoryTool().run(temp_dir, {"action": "search", "query": "needle"})
                 self.assertIn("Found 1 match(es)", searched)
                 self.assertIn("needle original", searched)
-                read = await memory.MemoryTool().run(tmp, {"action": "read", "session": "Timestamp fixture"})
+                read = await memory.MemoryTool().run(temp_dir, {"action": "read", "session": "Timestamp fixture"})
                 self.assertIn("Session: Timestamp fixture", read)
 
     async def test_same_size_atomic_replacement_with_preserved_mtime_requires_fresh_page(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir, ".cozter", "sessions")
             _write_session(directory, "aaaaaaaa1111", summary="needle old")
             path = directory / "aaaaaaaa1111.json"
             original = memory._load_session_metadata
@@ -176,21 +176,21 @@ class StreamedMemorySearchTests(unittest.IsolatedAsyncioTestCase):
                 return metadata
 
             with mock.patch.object(memory, "_load_session_metadata", side_effect=replace_after_counting):
-                result = await memory.MemoryTool().run(tmp, {"action": "search", "query": "needle"})
+                result = await memory.MemoryTool().run(temp_dir, {"action": "search", "query": "needle"})
             self.assertTrue(result.startswith("Error: memory changed"), result)
             self.assertNotIn("Found 1 match", result)
 
 
 class StreamedMemoryListTests(unittest.IsolatedAsyncioTestCase):
     async def test_list_pages_recover_older_sessions_after_budget_trimming(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir, ".cozter", "sessions")
             for index in reversed(range(65)):
                 _write_session(directory, f"{index:08x}aaaa", name=f"Session-{index:03d} " + "n" * 90)
             offset = 0
             seen: list[int] = []
             for _ in range(10):
-                result = await memory.MemoryTool().run(tmp, {"action": "list", "offset": offset})
+                result = await memory.MemoryTool().run(temp_dir, {"action": "list", "offset": offset})
                 self.assertLessEqual(len(result), memory._OUTPUT_BUDGET)
                 indices = [int(value) for value in re.findall(r"^- Session-(\d+)", result, re.MULTILINE)]
                 self.assertTrue(indices, result)
@@ -204,7 +204,7 @@ class StreamedMemoryListTests(unittest.IsolatedAsyncioTestCase):
             else:
                 self.fail("List did not reach all older sessions")
             self.assertEqual(seen, list(range(65)))
-            past = await memory.MemoryTool().run(tmp, {"action": "list", "offset": 65})
+            past = await memory.MemoryTool().run(temp_dir, {"action": "list", "offset": 65})
             self.assertIn("No older sessions", past)
             self.assertNotIn("offset=", past)
 
@@ -218,23 +218,23 @@ class StreamedMemoryListTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(result.startswith("Error:"), result)
 
     async def test_single_oversized_result_does_not_advertise_stalled_cursor(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir, ".cozter", "sessions")
             _write_session(directory, "aaaaaaaa1111", name="x" * 4_000, summary="needle")
             for action in ("list", "search"):
-                result = await memory.MemoryTool().run(tmp, {"action": action, "query": "needle"})
+                result = await memory.MemoryTool().run(temp_dir, {"action": action, "query": "needle"})
                 self.assertTrue(result.startswith("Error:"), result[:100])
                 self.assertNotIn("offset=", result)
                 self.assertLessEqual(len(result), memory._OUTPUT_BUDGET)
 
     async def test_named_read_fallback_avoids_aggregate_transcript_retention(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir, ".cozter", "sessions")
             for index in range(40):
                 _write_session(directory, f"{index:08x}aaaa", name=f"Name {index}", messages=["x" * (128 * 1024)])
             tracemalloc.start()
             try:
-                result = await memory.MemoryTool().run(tmp, {"action": "read", "session": "Name 39"})
+                result = await memory.MemoryTool().run(temp_dir, {"action": "read", "session": "Name 39"})
                 _, peak = tracemalloc.get_traced_memory()
             finally:
                 tracemalloc.stop()

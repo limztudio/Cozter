@@ -26,7 +26,7 @@ class _StatusProbe(OfflineBot):
         self.first_edit = asyncio.Event()
         self.second_edit = asyncio.Event()
 
-    async def _current_workspace_for_turn(self, _uid: str, _chat: str) -> str:
+    async def _current_workspace_for_turn(self, _user_id: str, _chat: str) -> str:
         return self.path
 
     async def send_text(self, chat: str, text: str, *, rich: bool = False):
@@ -259,8 +259,8 @@ class ShellSelectionTests(unittest.TestCase):
         self.assertEqual(self._select("nt", {"bash": bash, "pwsh": "pwsh.exe"}), [bash, "-c"])
 
     def test_cmd_fallback_disables_autorun(self) -> None:
-        cmd = r"C:\Windows\System32\cmd.exe"
-        self.assertEqual(self._select("nt", {"cmd.exe": cmd}), [cmd, "/d", "/c"])
+        command = r"C:\Windows\System32\cmd.exe"
+        self.assertEqual(self._select("nt", {"cmd.exe": command}), [command, "/d", "/c"])
 
     def test_posix_shell_selection_is_preserved(self) -> None:
         self.assertEqual(self._select("posix", {"bash": "/bin/bash"}), ["/bin/bash", "-c"])

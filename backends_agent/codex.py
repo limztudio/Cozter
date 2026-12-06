@@ -125,34 +125,34 @@ def _incremental_turn_usage(record: Any, usage: dict) -> dict:
     raw_usage = dict(usage)
     if record is None:
         return raw_usage
-    current_sid = native_session_id(record.get("native_session_id"))
-    if current_sid is None:
+    current_session_id = native_session_id(record.get("native_session_id"))
+    if current_session_id is None:
         return raw_usage
-    prev = record.get("codex_cumulative_usage")
-    if (isinstance(prev, dict) and prev.get("session_id") == current_sid
-            and prev.get("per_turn")):
+    previous = record.get("codex_cumulative_usage")
+    if (isinstance(previous, dict) and previous.get("session_id") == current_session_id
+            and previous.get("per_turn")):
         return raw_usage
-    prev_usage = prev.get("usage") if isinstance(prev, dict) else None
+    previous_usage = previous.get("usage") if isinstance(previous, dict) else None
     delta = raw_usage
     if (record.get("native_resume_attempted")
-            and isinstance(prev, dict) and prev.get("session_id") == current_sid
-            and isinstance(prev_usage, dict)):
+            and isinstance(previous, dict) and previous.get("session_id") == current_session_id
+            and isinstance(previous_usage, dict)):
         comparable = [
             key for key, value in raw_usage.items()
-            if type(value) is int and key in prev_usage and type(prev_usage[key]) is int
+            if type(value) is int and key in previous_usage and type(previous_usage[key]) is int
         ]
-        if comparable and all(raw_usage[key] >= prev_usage[key] for key in comparable):
+        if comparable and all(raw_usage[key] >= previous_usage[key] for key in comparable):
             delta = {}
             for key, value in raw_usage.items():
                 if type(value) is int:
-                    base = prev_usage.get(key, 0)
+                    base = previous_usage.get(key, 0)
                     delta[key] = value - base if type(base) is int else value
                 else:
                     delta[key] = value
         elif comparable:
-            record.set(codex_cumulative_usage={"session_id": current_sid, "per_turn": True})
+            record.set(codex_cumulative_usage={"session_id": current_session_id, "per_turn": True})
             return raw_usage
-    record.set(codex_cumulative_usage={"session_id": current_sid, "usage": raw_usage})
+    record.set(codex_cumulative_usage={"session_id": current_session_id, "usage": raw_usage})
     return delta
 
 
@@ -278,7 +278,7 @@ class CodexBackend(Backend):
 
         prefix = executable_command(self.executable)
         try:
-            proc = subprocess.run(
+            process = subprocess.run(
                 [*prefix, "debug", "models"],
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
@@ -294,7 +294,7 @@ class CodexBackend(Backend):
                 _FALLBACK_MODEL_EFFORT_LEVELS,
                 _FALLBACK_MODEL_CONTEXT_WINDOWS,
             )
-        if proc.returncode != 0:
+        if process.returncode != 0:
             # Stale config can block the probe: retry with override.
             try:
                 recovered = subprocess.run(
@@ -324,7 +324,7 @@ class CodexBackend(Backend):
                     "codex debug models recovered with a temporary "
                     "reasoning-effort override",
                 )
-                proc = recovered
+                process = recovered
             else:
                 logger.debug(
                     "codex debug models exited %d (%s); using fallback",
@@ -337,7 +337,7 @@ class CodexBackend(Backend):
                 )
 
         models, efforts, context_windows = _parse_debug_models_metadata(
-            proc.stdout,
+            process.stdout,
         )
         if not models:
             logger.debug(
@@ -374,11 +374,11 @@ class CodexBackend(Backend):
 
         record = None if compaction else execution_state.current_run()
         native_id = native_session_id(record.get("native_session_id")) if record else None
-        cmd = [*prefix, "exec", "--json", "-C", workspace_path]
+        command = [*prefix, "exec", "--json", "-C", workspace_path]
         if record is None:
-            cmd.insert(len(prefix) + 1, "--ephemeral")
+            command.insert(len(prefix) + 1, "--ephemeral")
         self.append_launch_options(
-            cmd,
+            command,
             model,
             effort,
             approval,
@@ -388,18 +388,18 @@ class CodexBackend(Backend):
         )
         if native_id is not None:
             # Workspace/sandbox are exec options and must precede this subcommand.
-            cmd += ["resume", native_id]
+            command += ["resume", native_id]
         if record is not None:
             await record.save(native_session_id=native_id, native_resume_supported=True,
                               native_resume_attempted=native_id is not None,
                               native_tools_started=False, native_resume_unavailable=False)
-        cmd.append("-")
+        command.append("-")
 
         if self.supports_vision and not compaction:
             for image_path in attachment_image_paths(prompt, workspace_path):
-                cmd += ["--image", image_path]
+                command += ["--image", image_path]
 
-        return await create_prompt_subprocess(cmd, prompt)
+        return await create_prompt_subprocess(command, prompt)
 
     def parse_event(self, event: dict, result: AgentResult) -> None:
         from .. import execution_state
@@ -427,17 +427,17 @@ class CodexBackend(Backend):
                     append_text_result(result, text)
 
             elif item_type == "command_execution":
-                cmd = item.get("command", "?")
+                command = item.get("command", "?")
                 exit_code = item.get("exit_code", "?")
                 output = item.get("aggregated_output", "")
-                summary = f"$ {cmd} (exit {exit_code})"
+                summary = f"$ {command} (exit {exit_code})"
                 if output:
                     summary += f"\n{truncate_status_text(output)}"
                 result.events.append(ChatEvent(kind="tool", content=summary))
                 if (type(exit_code) is int and exit_code == 0
                         and item.get("status", "completed") == "completed"
-                        and isinstance(cmd, str) and cmd.strip() and "command" in item):
-                    record_completed_work(result, "command", cmd.strip())
+                        and isinstance(command, str) and command.strip() and "command" in item):
+                    record_completed_work(result, "command", command.strip())
 
             elif item_type == "file_change":
                 changes = item.get("changes")
@@ -473,19 +473,19 @@ class CodexBackend(Backend):
         elif event_type == "turn.failed":
             error_payload = event.get("error")
             if isinstance(error_payload, dict):
-                err = error_payload.get("message") or "Unknown error"
+                error_message = error_payload.get("message") or "Unknown error"
             elif isinstance(error_payload, str):
-                err = error_payload
+                error_message = error_payload
             else:
-                err = "Unknown error"
-            record_missing_native_session(err)
-            record_backend_error(result, err)
+                error_message = "Unknown error"
+            record_missing_native_session(error_message)
+            record_backend_error(result, error_message)
 
         elif event_type == "error":
-            msg = event.get("message", "Unknown error")
-            record_missing_native_session(msg)
-            logger.warning("Codex stream error: %s", msg)
-            record_backend_error(result, msg)
+            error_message = event.get("message", "Unknown error")
+            record_missing_native_session(error_message)
+            logger.warning("Codex stream error: %s", error_message)
+            record_backend_error(result, error_message)
 
     def extract_agent_text(self, event: dict) -> str | None:
         if not isinstance(event, dict):

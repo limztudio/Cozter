@@ -14,8 +14,8 @@ class LauncherExitTests(unittest.TestCase):
     def test_cli_crash_returns_a_nonzero_exit_status(self):
         main = load_main_module()
 
-        def crash(coro):
-            coro.close()
+        def crash(coroutine):
+            coroutine.close()
             raise RuntimeError("fixture startup problem")
 
         with (
@@ -71,7 +71,7 @@ class FollowupCoverageTests(unittest.IsolatedAsyncioTestCase):
 
         # Skill prep writes .cozter/ into the workspace, so keep it out of cwd.
         with (
-            tempfile.TemporaryDirectory() as ws,
+            tempfile.TemporaryDirectory() as workspace_path,
             mock.patch.object(agent, "run_internal_backend", side_effect=internal),
             mock.patch.object(agent, "_drive_backend", side_effect=drive),
             mock.patch.object(workspace, "get_flexible_run_config", return_value={
@@ -79,7 +79,7 @@ class FollowupCoverageTests(unittest.IsolatedAsyncioTestCase):
             }),
         ):
             result, restarting = await agent._run_flexible(
-                "context", "request", ws, approval="auto", effort=0,
+                "context", "request", workspace_path, approval="auto", effort=0,
                 collaborative=False, summary_backend_name="codex",
                 summary_model="fixture-model", on_event=None,
                 inject_queue=None, injected=[],

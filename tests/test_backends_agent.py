@@ -14,10 +14,10 @@ from unittest import mock
 
 from Cozter import config
 from Cozter.backends_agent import base as backend_base
-from Cozter.backends_agent import claude_code as claude_code_mod
-from Cozter.backends_agent import codex as codex_mod
-from Cozter.backends_agent import copilot as copilot_mod
-from Cozter.backends_agent import grok as grok_mod
+from Cozter.backends_agent import claude_code as claude_code_module
+from Cozter.backends_agent import codex as codex_module
+from Cozter.backends_agent import copilot as copilot_module
+from Cozter.backends_agent import grok as grok_module
 from Cozter.backends_agent.base import (
     CLI_MODEL_DISCOVERY_TIMEOUT_SEC,
     AgentResult,
@@ -38,18 +38,18 @@ from Cozter.backends_agent.codex import CodexBackend
 from Cozter.backends_agent.copilot import CopilotBackend
 from Cozter.backends_agent.grok import GrokBackend
 from Cozter.backends_agent.llama import LlamaBackend
-from Cozter.backends_agent import _openai_agent as openai_agent_mod
+from Cozter.backends_agent import _openai_agent as openai_agent_module
 from Cozter.backends_agent._openai_agent import extract_model_ids
-from Cozter.backends_agent import zai as zai_mod
-from Cozter.backends_agent import meta as meta_mod
+from Cozter.backends_agent import zai as zai_module
+from Cozter.backends_agent import meta as meta_module
 from Cozter.backends_agent.meta import MetaModelApiBackend
 from Cozter.backends_agent.zai import ZaiBackend
 
 
 def _vision_photo_fixture(workspace_path: str) -> tuple[str, str, str]:
     """Save a tiny PNG and return its paths and attachment prompt."""
-    rel = os.path.join(".cozter", "uploads", "photo.png")
-    local_path = os.path.join(workspace_path, rel)
+    relative_path = os.path.join(".cozter", "uploads", "photo.png")
+    local_path = os.path.join(workspace_path, relative_path)
     os.makedirs(os.path.dirname(local_path))
     with open(local_path, "wb") as handle:
         handle.write(bytes.fromhex(
@@ -58,7 +58,7 @@ def _vision_photo_fixture(workspace_path: str) -> tuple[str, str, str]:
             "789c626001000000ffff0300000600055c01db0000"
             "000049454e44ae426082"
         ))
-    return rel, local_path, f"see\n[Photo attachment saved to: {rel}]"
+    return relative_path, local_path, f"see\n[Photo attachment saved to: {relative_path}]"
 
 
 def _launch_grok_command(
@@ -70,17 +70,17 @@ def _launch_grok_command(
     prompt: str = "summarize",
 ) -> tuple[str, ...]:
     async def run() -> tuple[str, ...]:
-        proc = mock.Mock()
-        proc.pid = 123
+        process = mock.Mock()
+        process.pid = 123
         backend = GrokBackend()
         with (
             mock.patch.object(
-                grok_mod, "executable_command", return_value=["grok"],
+                grok_module, "executable_command", return_value=["grok"],
             ),
             mock.patch.object(
-                grok_mod,
+                grok_module,
                 "create_captured_subprocess",
-                new=mock.AsyncMock(return_value=proc),
+                new=mock.AsyncMock(return_value=process),
             ) as create_process,
         ):
             await backend.launch(
@@ -88,7 +88,7 @@ def _launch_grok_command(
                 compaction=compaction, effort=effort,
             )
         command = tuple(create_process.await_args.args[0])
-        await backend.cleanup_process(proc)
+        await backend.cleanup_process(process)
         return command
 
     return asyncio.run(run())
@@ -197,11 +197,11 @@ class BackendSharedHelperTests(unittest.TestCase):
     def test_summarize_cli_tool_handles_invalid_and_long_values(self) -> None:
         self.assertEqual(summarize_cli_tool("", None), "tool")
         self.assertEqual(summarize_cli_tool("Read", {"path": 3}), "Read")
-        long_cmd = "x" * 300
+        long_command = "x" * 300
         marker = "… [clipped]"
         keep = 200 - len(marker)
         self.assertEqual(
-            summarize_cli_tool("Bash", {"command": long_cmd}),
+            summarize_cli_tool("Bash", {"command": long_command}),
             "$ " + "x" * keep + marker,
         )
         self.assertEqual(
@@ -264,15 +264,15 @@ class BackendPermissionCommandTests(unittest.TestCase):
         self, approval: str, *, compaction: bool = False,
     ) -> tuple[str, ...]:
         async def run() -> tuple[str, ...]:
-            proc = mock.Mock()
+            process = mock.Mock()
             with (
                 mock.patch.object(
-                    codex_mod, "executable_command", return_value=["codex"],
+                    codex_module, "executable_command", return_value=["codex"],
                 ),
                 mock.patch.object(
-                    codex_mod,
+                    codex_module,
                     "create_prompt_subprocess",
-                    new=mock.AsyncMock(return_value=proc),
+                    new=mock.AsyncMock(return_value=process),
                 ) as create_process,
             ):
                 await CodexBackend().launch(
@@ -292,17 +292,17 @@ class BackendPermissionCommandTests(unittest.TestCase):
         effort: int = 0,
     ) -> tuple[str, ...]:
         async def run() -> tuple[str, ...]:
-            proc = mock.Mock()
+            process = mock.Mock()
             with (
                 mock.patch.object(
-                    claude_code_mod,
+                    claude_code_module,
                     "executable_command",
                     return_value=["claude"],
                 ),
                 mock.patch.object(
-                    claude_code_mod,
+                    claude_code_module,
                     "create_prompt_subprocess",
-                    new=mock.AsyncMock(return_value=proc),
+                    new=mock.AsyncMock(return_value=process),
                 ) as create_process,
             ):
                 await ClaudeCodeBackend().launch(
@@ -320,24 +320,24 @@ class BackendPermissionCommandTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as temp_dir:
                 isolated_home = os.path.join(temp_dir, "copilot-home")
                 os.mkdir(isolated_home)
-                proc = mock.MagicMock()
-                proc.pid = 123
+                process = mock.MagicMock()
+                process.pid = 123
                 backend = CopilotBackend()
                 with (
                     mock.patch.object(
-                        copilot_mod,
+                        copilot_module,
                         "executable_command",
                         return_value=["copilot"],
                     ),
                     mock.patch.object(
-                        copilot_mod,
+                        copilot_module,
                         "_create_isolated_copilot_home",
                         return_value=isolated_home,
                     ),
                     mock.patch.object(
-                        copilot_mod,
+                        copilot_module,
                         "create_prompt_subprocess",
-                        new=mock.AsyncMock(return_value=proc),
+                        new=mock.AsyncMock(return_value=process),
                     ) as create_process,
                 ):
                     await backend.launch(
@@ -345,7 +345,7 @@ class BackendPermissionCommandTests(unittest.TestCase):
                         compaction=compaction,
                     )
                 command = tuple(create_process.await_args.args[0])
-                await backend.cleanup_process(proc)
+                await backend.cleanup_process(process)
                 return command
 
         return asyncio.run(run())
@@ -354,28 +354,28 @@ class BackendPermissionCommandTests(unittest.TestCase):
         mappings = (
             (
                 "codex",
-                codex_mod.CodexBackend(),
+                codex_module.CodexBackend(),
                 ["--dangerously-bypass-approvals-and-sandbox"],
                 ["--sandbox", "workspace-write"],
                 ["--sandbox", "read-only"],
             ),
             (
                 "claude",
-                claude_code_mod.ClaudeCodeBackend(),
+                claude_code_module.ClaudeCodeBackend(),
                 ["--dangerously-skip-permissions"],
                 ["--permission-mode", "acceptEdits"],
                 ["--permission-mode", "plan"],
             ),
             (
                 "copilot",
-                copilot_mod.CopilotBackend(),
+                copilot_module.CopilotBackend(),
                 ["--yolo"],
                 ["--allow-all-tools"],
                 ["--available-tools", ""],
             ),
             (
                 "grok",
-                grok_mod.GrokBackend(),
+                grok_module.GrokBackend(),
                 ["--always-approve"],
                 ["--always-approve", "--sandbox", "workspace"],
                 [
@@ -516,10 +516,10 @@ Available models:
 warning: ignored after the catalog
 """
         self.assertEqual(
-            grok_mod._parse_models_output(output),
+            grok_module._parse_models_output(output),
             ("grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"),
         )
-        self.assertEqual(grok_mod._parse_models_output("login failed"), ())
+        self.assertEqual(grok_module._parse_models_output("login failed"), ())
 
     def test_grok_effort_uses_its_safe_four_level_fallback(self) -> None:
         backend = GrokBackend()
@@ -576,19 +576,19 @@ warning: ignored after the catalog
         self.assertIsNone(backend.context_window_tokens("company-grok"))
 
     def test_grok_prompt_is_delivered_by_file_and_cleaned_up(self) -> None:
-        proc = mock.Mock()
-        proc.pid = 321
+        process = mock.Mock()
+        process.pid = 321
         backend = GrokBackend()
 
         async def run() -> None:
             with (
                 mock.patch.object(
-                    grok_mod, "executable_command", return_value=["grok"],
+                    grok_module, "executable_command", return_value=["grok"],
                 ),
                 mock.patch.object(
-                    grok_mod,
+                    grok_module,
                     "create_captured_subprocess",
-                    new=mock.AsyncMock(return_value=proc),
+                    new=mock.AsyncMock(return_value=process),
                 ) as create_process,
             ):
                 await backend.launch(
@@ -601,23 +601,23 @@ warning: ignored after the catalog
                 self.assertTrue(os.path.isfile(path))
                 with open(path, encoding="utf-8") as handle:
                     self.assertEqual(handle.read(), "hello-prompt")
-            await backend.cleanup_process(proc)
+            await backend.cleanup_process(process)
             self.assertFalse(os.path.exists(path))
 
         asyncio.run(run())
 
     def test_grok_launch_failure_removes_the_prompt_file(self) -> None:
         before = set(glob.glob(os.path.join(
-            tempfile.gettempdir(), f"{grok_mod._PROMPT_FILE_PREFIX}*",
+            tempfile.gettempdir(), f"{grok_module._PROMPT_FILE_PREFIX}*",
         )))
 
         async def run() -> None:
             with (
                 mock.patch.object(
-                    grok_mod, "executable_command", return_value=["grok"],
+                    grok_module, "executable_command", return_value=["grok"],
                 ),
                 mock.patch.object(
-                    grok_mod,
+                    grok_module,
                     "create_captured_subprocess",
                     new=mock.AsyncMock(side_effect=OSError("boom")),
                 ),self.assertRaises(OSError)
@@ -628,7 +628,7 @@ warning: ignored after the catalog
 
         asyncio.run(run())
         after = set(glob.glob(os.path.join(
-            tempfile.gettempdir(), f"{grok_mod._PROMPT_FILE_PREFIX}*",
+            tempfile.gettempdir(), f"{grok_module._PROMPT_FILE_PREFIX}*",
         )))
         self.assertEqual(after, before)
 
@@ -641,8 +641,8 @@ warning: ignored after the catalog
         )))
 
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as ws:
-                async with execution_state.execution_scope(ws, "sweep-job", "sweep"):
+            with tempfile.TemporaryDirectory() as workspace_path:
+                async with execution_state.execution_scope(workspace_path, "sweep-job", "sweep"):
                     record = await execution_state.record("sweep-launch")
                     backend = CopilotBackend()
                     with (
@@ -650,22 +650,22 @@ warning: ignored after the catalog
                             execution_state, "current_run", return_value=record,
                         ),
                         mock.patch.object(
-                            copilot_mod,
+                            copilot_module,
                             "executable_command",
                             return_value=["copilot"],
                         ),
                         mock.patch.object(
-                            copilot_mod, "_native_copilot_home", return_value=None,
+                            copilot_module, "_native_copilot_home", return_value=None,
                         ),
                         mock.patch.object(
-                            copilot_mod,
+                            copilot_module,
                             "create_prompt_subprocess",
                             new=mock.AsyncMock(side_effect=OSError("boom")),
                         ),
                         self.assertRaises(OSError),
                     ):
                         await backend.launch(
-                            ws, "hello-prompt", "auto", "auto",
+                            workspace_path, "hello-prompt", "auto", "auto",
                         )
 
         asyncio.run(run())
@@ -685,16 +685,16 @@ warning: ignored after the catalog
             second.pid = 100
             launched: list[str] = []
 
-            async def fake_create(cmd, **_kwargs):
-                launched.append(cmd[cmd.index("--prompt-file") + 1])
+            async def fake_create(command, **_kwargs):
+                launched.append(command[command.index("--prompt-file") + 1])
                 return first if len(launched) == 1 else second
 
             with (
                 mock.patch.object(
-                    grok_mod, "executable_command", return_value=["grok"],
+                    grok_module, "executable_command", return_value=["grok"],
                 ),
                 mock.patch.object(
-                    grok_mod,
+                    grok_module,
                     "create_captured_subprocess",
                     new=mock.AsyncMock(side_effect=fake_create),
                 ),
@@ -720,9 +720,9 @@ warning: ignored after the catalog
             vision_image_url_parts,
         )
         import json as _json
-        with tempfile.TemporaryDirectory() as ws:
-            _, local_path, prompt = _vision_photo_fixture(ws)
-            paths = attachment_image_paths(prompt, ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            _, local_path, prompt = _vision_photo_fixture(workspace_path)
+            paths = attachment_image_paths(prompt, workspace_path)
             self.assertEqual(paths, [os.path.realpath(local_path)])
             parts = vision_image_url_parts(paths)
             self.assertEqual(len(parts), 1)
@@ -742,32 +742,32 @@ warning: ignored after the catalog
                 self.assertEqual(base64.b64decode(payload[1]["data"]), handle.read())
             self.assertEqual(
                 attachment_image_paths(
-                    "x\n[Photo attachment saved to: ../../etc/passwd]", ws,
+                    "x\n[Photo attachment saved to: ../../etc/passwd]", workspace_path,
                 ),
                 [],
             )
-            self.assertEqual(attachment_image_paths("hello", ws), [])
+            self.assertEqual(attachment_image_paths("hello", workspace_path), [])
 
     def test_grok_vision_uses_private_json_prompt_file(self) -> None:
         async def run() -> None:
             backend = GrokBackend()
-            with tempfile.TemporaryDirectory() as ws:
-                _, _, prompt = _vision_photo_fixture(ws)
+            with tempfile.TemporaryDirectory() as workspace_path:
+                _, _, prompt = _vision_photo_fixture(workspace_path)
                 with (
                     mock.patch.object(
-                        grok_mod, "executable_command",
+                        grok_module, "executable_command",
                         return_value=["grok"],
                     ),
                     mock.patch.object(
-                        grok_mod,
+                        grok_module,
                         "create_captured_subprocess",
                         new=mock.AsyncMock(
                             return_value=mock.Mock(),
                         ),
                     ) as create_process,
                 ):
-                    proc = await backend.launch(
-                        ws, prompt, "grok-4.6", "auto",
+                    process = await backend.launch(
+                        workspace_path, prompt, "grok-4.6", "auto",
                     )
                     command = tuple(create_process.await_args.args[0])
                     self.assertNotIn("--prompt-json", command)
@@ -779,7 +779,7 @@ warning: ignored after the catalog
                     self.assertEqual(blocks[0], {"type": "text", "text": prompt})
                     self.assertEqual(blocks[1]["type"], "image")
                     self.assertEqual(blocks[1]["mimeType"], "image/png")
-                await backend.cleanup_process(proc)
+                await backend.cleanup_process(process)
                 self.assertFalse(os.path.exists(path))
         asyncio.run(run())
 
@@ -792,36 +792,36 @@ warning: ignored after the catalog
                 backend = GrokBackend()
                 prompt = "[Photo attachment saved to: photo.png]"
                 with mock.patch.object(
-                    grok_mod, "create_captured_subprocess", new=mock.AsyncMock(),
+                    grok_module, "create_captured_subprocess", new=mock.AsyncMock(),
                 ) as create:
-                    proc = await backend.launch(workspace, prompt, None, "auto")
+                    process = await backend.launch(workspace, prompt, None, "auto")
                 command = create.await_args.args[0]
-                self.assertTrue(all(len(arg.encode()) < 128_000 for arg in command))
+                self.assertTrue(all(len(argument.encode()) < 128_000 for argument in command))
                 path = command[command.index("--prompt-file") + 1]
                 self.assertGreater(os.path.getsize(path), 128_000)
-                await backend.cleanup_process(proc)
+                await backend.cleanup_process(process)
                 self.assertFalse(os.path.exists(path))
 
         asyncio.run(run())
 
     def test_codex_launch_attaches_vision_images(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as ws:
-                _rel, local_path, prompt = _vision_photo_fixture(ws)
+            with tempfile.TemporaryDirectory() as workspace_path:
+                _rel, local_path, prompt = _vision_photo_fixture(workspace_path)
                 with (
                     mock.patch.object(
-                        codex_mod, "executable_command",
+                        codex_module, "executable_command",
                         return_value=["codex"],
                     ),
                     mock.patch.object(
-                        codex_mod,
+                        codex_module,
                         "create_prompt_subprocess",
                         new=mock.AsyncMock(
                             return_value=mock.Mock(),
                         ),
                     ) as create_process,
                 ):
-                    await CodexBackend().launch(ws, prompt, None, "auto")
+                    await CodexBackend().launch(workspace_path, prompt, None, "auto")
                     command = tuple(create_process.await_args.args[0])
                     self.assertIn("--image", command)
                     self.assertIn(
@@ -831,22 +831,22 @@ warning: ignored after the catalog
 
     def test_claude_launch_adds_vision_hint(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as ws:
-                _rel, _local_path, prompt = _vision_photo_fixture(ws)
+            with tempfile.TemporaryDirectory() as workspace_path:
+                _rel, _local_path, prompt = _vision_photo_fixture(workspace_path)
                 with (
                     mock.patch.object(
-                        claude_code_mod, "executable_command",
+                        claude_code_module, "executable_command",
                         return_value=["claude"],
                     ),
                     mock.patch.object(
-                        claude_code_mod,
+                        claude_code_module,
                         "create_prompt_subprocess",
                         new=mock.AsyncMock(
                             return_value=mock.Mock(),
                         ),
                     ) as create_process,
                 ):
-                    await ClaudeCodeBackend().launch(ws, prompt, None, "auto")
+                    await ClaudeCodeBackend().launch(workspace_path, prompt, None, "auto")
                     sent = create_process.await_args.args[1]
                     self.assertIn("[Vision:", sent)
         asyncio.run(run())
@@ -856,8 +856,8 @@ warning: ignored after the catalog
     ) -> None:
         backend = CodexBackend()
         backend._cached_model_catalog = (
-            codex_mod._FALLBACK_MODELS,
-            codex_mod._FALLBACK_MODEL_EFFORT_LEVELS,
+            codex_module._FALLBACK_MODELS,
+            codex_module._FALLBACK_MODEL_EFFORT_LEVELS,
         )
         self.assertEqual(
             backend.effort_levels,
@@ -894,7 +894,7 @@ warning: ignored after the catalog
             {"company-private": ("ultra",)},
         )
         backend._model_context_windows = {
-            **codex_mod._FALLBACK_MODEL_CONTEXT_WINDOWS,
+            **codex_module._FALLBACK_MODEL_CONTEXT_WINDOWS,
             "company-private": 1_000_000,
         }
         backend._catalog_expires_at = time.monotonic() + 60
@@ -911,7 +911,7 @@ warning: ignored after the catalog
             backend._catalog_expires_at = 0
             self.assertEqual(
                 backend.model_effort_levels,
-                codex_mod._FALLBACK_MODEL_EFFORT_LEVELS,
+                codex_module._FALLBACK_MODEL_EFFORT_LEVELS,
             )
             self.assertIsNone(backend.context_window_tokens("company-private"))
             self.assertEqual(
@@ -949,7 +949,7 @@ warning: ignored after the catalog
             ],
         }
 
-        models, efforts, windows = codex_mod._parse_debug_models_metadata(
+        models, efforts, windows = codex_module._parse_debug_models_metadata(
             json.dumps(payload).encode("utf-8"),
         )
 
@@ -962,7 +962,7 @@ warning: ignored after the catalog
 
     def test_codex_catalog_parser_rejects_invalid_output(self) -> None:
         self.assertEqual(
-            codex_mod._parse_debug_models_metadata(b"\xff\xfe\x00"),
+            codex_module._parse_debug_models_metadata(b"\xff\xfe\x00"),
             ((), {}, {}),
         )
 
@@ -979,12 +979,12 @@ warning: ignored after the catalog
             ["codex", "debug", "models"], 0, stdout=payload, stderr=b"",
         )
         with (
-            mock.patch.object(codex_mod.shutil, "which", return_value="codex"),
+            mock.patch.object(codex_module.shutil, "which", return_value="codex"),
             mock.patch.object(
-                codex_mod, "executable_command", return_value=["codex"],
+                codex_module, "executable_command", return_value=["codex"],
             ),
             mock.patch.object(
-                codex_mod.subprocess, "run", return_value=completed,
+                codex_module.subprocess, "run", return_value=completed,
             ) as run_mock,
         ):
             backend = CodexBackend()
@@ -1014,19 +1014,19 @@ warning: ignored after the catalog
             ["codex", "debug", "models"], 1, stdout=b"", stderr=b"bad",
         )
         with (
-            mock.patch.object(codex_mod.shutil, "which", return_value="codex"),
+            mock.patch.object(codex_module.shutil, "which", return_value="codex"),
             mock.patch.object(
-                codex_mod, "executable_command", return_value=["codex"],
+                codex_module, "executable_command", return_value=["codex"],
             ),
             mock.patch.object(
-                codex_mod.subprocess, "run", side_effect=[failed, failed],
+                codex_module.subprocess, "run", side_effect=[failed, failed],
             ) as run_mock,
         ):
             backend = CodexBackend()
-            self.assertEqual(backend.available_models, codex_mod._FALLBACK_MODELS)
+            self.assertEqual(backend.available_models, codex_module._FALLBACK_MODELS)
             self.assertEqual(
                 backend.model_effort_levels,
-                codex_mod._FALLBACK_MODEL_EFFORT_LEVELS,
+                codex_module._FALLBACK_MODEL_EFFORT_LEVELS,
             )
 
         self.assertEqual(run_mock.call_count, 2)
@@ -1051,12 +1051,12 @@ warning: ignored after the catalog
             stderr=b"",
         )
         with (
-            mock.patch.object(codex_mod.shutil, "which", return_value="codex"),
+            mock.patch.object(codex_module.shutil, "which", return_value="codex"),
             mock.patch.object(
-                codex_mod, "executable_command", return_value=["codex"],
+                codex_module, "executable_command", return_value=["codex"],
             ),
             mock.patch.object(
-                codex_mod.subprocess,
+                codex_module.subprocess,
                 "run",
                 side_effect=[failed, recovered],
             ) as run_mock,
@@ -1081,7 +1081,7 @@ warning: ignored after the catalog
             self.skipTest("codex CLI is not installed")
 
         try:
-            proc = subprocess.run(
+            process = subprocess.run(
                 [codex, "debug", "models"],
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
@@ -1090,14 +1090,14 @@ warning: ignored after the catalog
         except subprocess.TimeoutExpired:
             self.skipTest("codex debug models timed out")
 
-        if proc.returncode != 0:
+        if process.returncode != 0:
             self.skipTest(
                 "codex debug models failed: "
-                f"{codex_mod._stderr_preview(proc.stderr)}",
+                f"{codex_module._stderr_preview(process.stderr)}",
             )
 
         visible_models, catalog_efforts, _catalog_windows = (
-            codex_mod._parse_debug_models_metadata(proc.stdout)
+            codex_module._parse_debug_models_metadata(process.stdout)
         )
         if not visible_models:
             self.skipTest("codex debug models returned no visible models")
@@ -1116,30 +1116,30 @@ warning: ignored after the catalog
                 ("config.json", '{"lastLoggedInUser":"account"}'),
                 ("settings.json", '{"model":"auto"}'),
             ):
-                with open(os.path.join(source_home, name), "w", encoding="utf-8") as file:
-                    file.write(content)
+                with open(os.path.join(source_home, name), "w", encoding="utf-8") as file_handle:
+                    file_handle.write(content)
             history_dir = os.path.join(source_home, "session-state")
             os.mkdir(history_dir)
             with open(
                 os.path.join(history_dir, "history.jsonl"),
                 "w",
                 encoding="utf-8",
-            ) as file:
-                file.write("old conversation")
+            ) as file_handle:
+                file_handle.write("old conversation")
 
             with (
                 mock.patch.dict(
-                    copilot_mod.os.environ,
+                    copilot_module.os.environ,
                     {"COPILOT_HOME": source_home},
                     clear=False,
                 ),
                 mock.patch.object(
-                    copilot_mod.tempfile,
+                    copilot_module.tempfile,
                     "mkdtemp",
                     return_value=isolated_home,
                 ),
             ):
-                created_home = copilot_mod._create_isolated_copilot_home()
+                created_home = copilot_module._create_isolated_copilot_home()
 
             self.assertEqual(created_home, isolated_home)
             for name in ("config.json", "settings.json"):
@@ -1150,7 +1150,7 @@ warning: ignored after the catalog
         class FakeStdout:
             def __init__(self) -> None:
                 self._lines = [
-                    "x" * (copilot_mod._MAX_ACP_LINE_CHARS + 1) + "\n",
+                    "x" * (copilot_module._MAX_ACP_LINE_CHARS + 1) + "\n",
                     '{"id": 1}\n',
                 ]
 
@@ -1158,7 +1158,7 @@ warning: ignored after the catalog
                 return self._lines.pop(0)[:size] if self._lines else ""
 
         messages: queue.Queue[str | None] = queue.Queue()
-        copilot_mod._read_acp_stdout(FakeStdout(), messages)
+        copilot_module._read_acp_stdout(FakeStdout(), messages)
         self.assertIsNone(messages.get_nowait())
         self.assertTrue(messages.empty())
 
@@ -1166,15 +1166,15 @@ warning: ignored after the catalog
         stream = mock.Mock()
         stream.readline.side_effect = ["x" * 11, "must not be read"]
         messages: queue.Queue[str | None] = queue.Queue()
-        with mock.patch.object(copilot_mod, "_MAX_ACP_LINE_CHARS", 10):
-            copilot_mod._read_acp_stdout(stream, messages)
+        with mock.patch.object(copilot_module, "_MAX_ACP_LINE_CHARS", 10):
+            copilot_module._read_acp_stdout(stream, messages)
         stream.readline.assert_called_once_with(11)
         self.assertIsNone(messages.get_nowait())
 
     def test_copilot_acp_reader_never_blocks_on_full_queue(self) -> None:
         messages: queue.Queue[str | None] = queue.Queue(maxsize=2)
         stream = io.StringIO("first\nsecond\nthird\n")
-        copilot_mod._read_acp_stdout(stream, messages)
+        copilot_module._read_acp_stdout(stream, messages)
         self.assertEqual(messages.qsize(), 2)
         self.assertEqual(messages.get_nowait(), "first\n")
         self.assertEqual(messages.get_nowait(), "second\n")
@@ -1205,13 +1205,13 @@ warning: ignored after the catalog
             ],
         }
         self.assertEqual(
-            copilot_mod._parse_acp_model_options(payload),
+            copilot_module._parse_acp_model_options(payload),
             ("auto", "company-allowed"),
         )
 
     def test_copilot_acp_metadata_catalog_beats_config_fallback(self) -> None:
         self.assertEqual(
-            copilot_mod._parse_acp_model_options({
+            copilot_module._parse_acp_model_options({
                 "models": {
                     "availableModels": [
                         {"modelId": "company-allowed"},
@@ -1231,7 +1231,7 @@ warning: ignored after the catalog
         self,
     ) -> None:
         self.assertEqual(
-            copilot_mod._parse_acp_model_options({
+            copilot_module._parse_acp_model_options({
                 "availableModels": [
                     {"modelId": " company-allowed "},
                     {"modelId": "company-allowed"},
@@ -1244,7 +1244,7 @@ warning: ignored after the catalog
     def test_copilot_acp_parser_flattens_grouped_model_selector(self) -> None:
         """Current ACP permits provider-grouped options without a category."""
         self.assertEqual(
-            copilot_mod._parse_acp_model_options({
+            copilot_module._parse_acp_model_options({
                 "configOptions": [{
                     "id": "models",
                     "name": "Models",
@@ -1279,14 +1279,14 @@ warning: ignored after the catalog
     def test_copilot_acp_catalog_bounds_model_ids_and_count(self) -> None:
         values = [
             {"value": "valid-model"},
-            {"value": "x" * (copilot_mod._MAX_ACP_MODEL_ID_CHARS + 1)},
+            {"value": "x" * (copilot_module._MAX_ACP_MODEL_ID_CHARS + 1)},
         ]
         values.extend(
             {"value": f"model-{index}"}
-            for index in range(copilot_mod._MAX_ACP_MODEL_OPTIONS + 1)
+            for index in range(copilot_module._MAX_ACP_MODEL_OPTIONS + 1)
         )
 
-        models = copilot_mod._parse_acp_model_options({
+        models = copilot_module._parse_acp_model_options({
             "configOptions": [{
                 "id": "model",
                 "category": "model",
@@ -1295,7 +1295,7 @@ warning: ignored after the catalog
             }],
         })
 
-        self.assertEqual(len(models), copilot_mod._MAX_ACP_MODEL_OPTIONS + 1)
+        self.assertEqual(len(models), copilot_module._MAX_ACP_MODEL_OPTIONS + 1)
         self.assertEqual(models[0], "auto")
         self.assertEqual(models[1], "valid-model")
         self.assertEqual(models[-1], "model-4094")
@@ -1304,21 +1304,21 @@ warning: ignored after the catalog
     def test_copilot_acp_catalog_bounds_invalid_option_inspection(self) -> None:
         """A catalog full of rejected entries cannot scan without bound."""
         values = [
-            {"value": "x" * (copilot_mod._MAX_ACP_MODEL_ID_CHARS + 1)},
+            {"value": "x" * (copilot_module._MAX_ACP_MODEL_ID_CHARS + 1)},
             {"value": "duplicate"},
             {"value": "duplicate"},
-            {"value": "y" * (copilot_mod._MAX_ACP_MODEL_ID_CHARS + 1)},
+            {"value": "y" * (copilot_module._MAX_ACP_MODEL_ID_CHARS + 1)},
             {"value": "must-not-be-reached"},
         ]
-        with mock.patch.object(copilot_mod, "_MAX_ACP_OPTION_NODES", 4):
+        with mock.patch.object(copilot_module, "_MAX_ACP_OPTION_NODES", 4):
             self.assertEqual(
-                copilot_mod._catalog_model_ids(values, key="value"),
+                copilot_module._catalog_model_ids(values, key="value"),
                 ("auto", "duplicate"),
             )
 
     def test_copilot_acp_parser_uses_model_label_without_category(self) -> None:
         self.assertEqual(
-            copilot_mod._parse_acp_model_options({
+            copilot_module._parse_acp_model_options({
                 "configOptions": [{
                     "id": "account-catalog",
                     "name": "Model",
@@ -1340,7 +1340,7 @@ warning: ignored after the catalog
                                 "options": [{"value": "blocked"}]}]},
         ):
             with self.subTest(payload=payload):
-                self.assertEqual(copilot_mod._parse_acp_model_options(payload), ())
+                self.assertEqual(copilot_module._parse_acp_model_options(payload), ())
 
     def test_copilot_discovery_uses_acp_not_generic_help_catalog(self) -> None:
         responses = "\n".join((
@@ -1360,10 +1360,10 @@ warning: ignored after the catalog
                 },
             }),
         )) + "\n"
-        proc = mock.MagicMock()
-        proc.stdin = mock.MagicMock()
-        proc.stdout = io.StringIO(responses)
-        proc.poll.return_value = None
+        process = mock.MagicMock()
+        process.stdin = mock.MagicMock()
+        process.stdout = io.StringIO(responses)
+        process.poll.return_value = None
 
         with tempfile.TemporaryDirectory() as temp_dir:
             isolated_home = os.path.join(temp_dir, "copilot-home")
@@ -1371,14 +1371,14 @@ warning: ignored after the catalog
             os.mkdir(isolated_home)
             os.mkdir(workspace_path)
             with (
-                mock.patch.object(copilot_mod.shutil, "which", return_value="copilot"),
-                mock.patch.object(copilot_mod, "executable_command", return_value=["copilot"]),
+                mock.patch.object(copilot_module.shutil, "which", return_value="copilot"),
+                mock.patch.object(copilot_module, "executable_command", return_value=["copilot"]),
                 mock.patch.object(
-                    copilot_mod,
+                    copilot_module,
                     "_create_isolated_copilot_home",
                     return_value=isolated_home,
                 ),
-                mock.patch.object(copilot_mod.subprocess, "Popen", return_value=proc) as popen,
+                mock.patch.object(copilot_module.subprocess, "Popen", return_value=process) as popen,
             ):
                 self.assertEqual(
                     CopilotBackend().available_models_for_workspace(workspace_path),
@@ -1396,7 +1396,7 @@ warning: ignored after the catalog
         self.assertNotIn("help", command)
         sent = [
             json.loads(call.args[0])
-            for call in proc.stdin.write.call_args_list
+            for call in process.stdin.write.call_args_list
         ]
         self.assertIn(
             {"jsonrpc": "2.0", "method": "initialized", "params": {}},
@@ -1408,7 +1408,7 @@ warning: ignored after the catalog
         self.assertEqual(
             session_requests[0]["params"]["cwd"], workspace_path,
         )
-        proc.terminate.assert_called_once()
+        process.terminate.assert_called_once()
 
     def test_copilot_retries_failures_and_caches_only_success(self) -> None:
         backend = CopilotBackend()
@@ -1507,7 +1507,7 @@ warning: ignored after the catalog
         )
 
     def test_copilot_workspace_catalog_caches_stay_bounded(self) -> None:
-        limit = copilot_mod._MAX_WORKSPACE_MODEL_CACHE_ENTRIES
+        limit = copilot_module._MAX_WORKSPACE_MODEL_CACHE_ENTRIES
         now = time.monotonic()
 
         backend = CopilotBackend()
@@ -1583,20 +1583,20 @@ warning: ignored after the catalog
         )
 
     def test_copilot_cmd_shim_cleanup_kills_its_process_tree(self) -> None:
-        proc = mock.MagicMock()
-        proc.pid = 12345
-        proc.stdin = None
-        proc.stdout = None
-        proc.stderr = None
-        proc.poll.return_value = 0
+        process = mock.MagicMock()
+        process.pid = 12345
+        process.stdin = None
+        process.stdout = None
+        process.stderr = None
+        process.poll.return_value = 0
 
         with (
-            mock.patch.object(copilot_mod.os, "name", "nt"),
+            mock.patch.object(copilot_module.os, "name", "nt"),
             mock.patch.object(
-                copilot_mod, "terminate_windows_process_tree", return_value=True,
+                copilot_module, "terminate_windows_process_tree", return_value=True,
             ) as taskkill,
         ):
-            copilot_mod._stop_acp_process(proc, kill_tree=True)
+            copilot_module._stop_acp_process(process, kill_tree=True)
 
         taskkill.assert_called_once_with(12345)
 
@@ -1606,12 +1606,12 @@ warning: ignored after the catalog
             os.mkdir(home)
             process = mock.Mock(stdout=None)
             with (
-                mock.patch.object(copilot_mod.os, "name", "nt"),
-                mock.patch.object(copilot_mod.shutil, "which", return_value="copilot.cmd"),
-                mock.patch.object(copilot_mod, "executable_command", return_value=["node.exe", "npm-loader.js"]),
-                mock.patch.object(copilot_mod, "_create_isolated_copilot_home", return_value=home),
-                mock.patch.object(copilot_mod.subprocess, "Popen", return_value=process),
-                mock.patch.object(copilot_mod, "_stop_acp_process") as stop,
+                mock.patch.object(copilot_module.os, "name", "nt"),
+                mock.patch.object(copilot_module.shutil, "which", return_value="copilot.cmd"),
+                mock.patch.object(copilot_module, "executable_command", return_value=["node.exe", "npm-loader.js"]),
+                mock.patch.object(copilot_module, "_create_isolated_copilot_home", return_value=home),
+                mock.patch.object(copilot_module.subprocess, "Popen", return_value=process),
+                mock.patch.object(copilot_module, "_stop_acp_process") as stop,
             ):
                 self.assertIsNone(CopilotBackend()._discover_models(root))
             stop.assert_called_once_with(
@@ -1658,32 +1658,32 @@ warning: ignored after the catalog
             real_popen = subprocess.Popen
 
             def launch_ready_fixture(*args, **kwargs):
-                proc = real_popen(*args, **kwargs)
+                process = real_popen(*args, **kwargs)
                 if args and args[0][:2] == [node, launcher]:
                     # Exercise timeout cleanup after the fixture owns a real
                     # native child. Node cold startup on a busy Windows host
                     # must not consume this separate 0.5-second ACP deadline.
                     ready_deadline = time.monotonic() + 5
-                    while not pids and proc.poll() is None and time.monotonic() < ready_deadline:
+                    while not pids and process.poll() is None and time.monotonic() < ready_deadline:
                         try:
                             with open(identities, encoding="utf-8") as handle:
                                 pids.update(json.load(handle))
                         except (OSError, ValueError):
                             time.sleep(0.01)
                     if not pids:
-                        copilot_mod._stop_acp_process(proc, kill_tree=True)
+                        copilot_module._stop_acp_process(process, kill_tree=True)
                         self.fail("Node catalog fixture did not create its native child")
                     for name, pid in pids.items():
                         handles[name] = api.OpenProcess(0x100000, False, pid)
-                return proc
+                return process
 
             try:
                 with (
-                    mock.patch.object(copilot_mod.shutil, "which", return_value=node),
-                    mock.patch.object(copilot_mod, "executable_command", return_value=[node, launcher]),
-                    mock.patch.object(copilot_mod, "_create_isolated_copilot_home", return_value=home),
-                    mock.patch.object(copilot_mod.subprocess, "Popen", side_effect=launch_ready_fixture),
-                    mock.patch.object(copilot_mod, "_MODEL_DISCOVERY_TIMEOUT_SEC", 0.5),
+                    mock.patch.object(copilot_module.shutil, "which", return_value=node),
+                    mock.patch.object(copilot_module, "executable_command", return_value=[node, launcher]),
+                    mock.patch.object(copilot_module, "_create_isolated_copilot_home", return_value=home),
+                    mock.patch.object(copilot_module.subprocess, "Popen", side_effect=launch_ready_fixture),
+                    mock.patch.object(copilot_module, "_MODEL_DISCOVERY_TIMEOUT_SEC", 0.5),
                 ):
                     self.assertIsNone(CopilotBackend()._discover_models(root))
                 self.assertTrue(handles["parent"] and handles["child"])
@@ -1720,25 +1720,25 @@ warning: ignored after the catalog
             with tempfile.TemporaryDirectory() as temp_dir:
                 isolated_home = os.path.join(temp_dir, "copilot-home")
                 os.mkdir(isolated_home)
-                proc = mock.MagicMock()
-                proc.pid = 123
+                process = mock.MagicMock()
+                process.pid = 123
                 backend = CopilotBackend()
                 with (
                     mock.patch.object(
-                        copilot_mod,
+                        copilot_module,
                         "executable_command",
                         return_value=["copilot"],
                     ),
                     mock.patch.object(
-                        copilot_mod,
+                        copilot_module,
                         "_create_isolated_copilot_home",
                         return_value=isolated_home,
                     ),
                     mock.patch.object(
-                        copilot_mod,
+                        copilot_module,
                         "create_prompt_subprocess",
                         new_callable=mock.AsyncMock,
-                        return_value=proc,
+                        return_value=process,
                     ) as create_process,
                 ):
                     await backend.launch(
@@ -1752,7 +1752,7 @@ warning: ignored after the catalog
                     create_process.await_args.kwargs["env"]["COPILOT_HOME"],
                     isolated_home,
                 )
-                await backend.cleanup_process(proc)
+                await backend.cleanup_process(process)
                 self.assertFalse(os.path.exists(isolated_home))
                 return tuple(create_process.await_args.args[0])
 
@@ -1777,7 +1777,7 @@ warning: ignored after the catalog
         self,
     ) -> None:
         backend = ClaudeCodeBackend()
-        for model in claude_code_mod._ONE_MILLION_CONTEXT_MODELS:
+        for model in claude_code_module._ONE_MILLION_CONTEXT_MODELS:
             with self.subTest(model=model):
                 self.assertEqual(
                     backend.context_window_tokens(model), 1_000_000,
@@ -1809,9 +1809,9 @@ class CopilotPromptStdinTests(unittest.IsolatedAsyncioTestCase):
             os.mkdir(home)
             backend = CopilotBackend()
             with (
-                mock.patch.object(copilot_mod, "executable_command", return_value=["copilot"]),
-                mock.patch.object(copilot_mod, "_create_isolated_copilot_home", return_value=home),
-                mock.patch.object(copilot_mod, "create_prompt_subprocess", new=mock.AsyncMock()) as create,
+                mock.patch.object(copilot_module, "executable_command", return_value=["copilot"]),
+                mock.patch.object(copilot_module, "_create_isolated_copilot_home", return_value=home),
+                mock.patch.object(copilot_module, "create_prompt_subprocess", new=mock.AsyncMock()) as create,
             ):
                 process = await backend.launch(workspace, prompt, "selected-model", "auto", effort=100)
             command, supplied_prompt = create.await_args.args
@@ -1864,8 +1864,8 @@ class CopilotPromptStdinTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(prefix, [original_which("node"), loader])
             backend = CopilotBackend()
             with (
-                mock.patch.object(copilot_mod, "executable_command", return_value=prefix),
-                mock.patch.object(copilot_mod, "_create_isolated_copilot_home", return_value=home),
+                mock.patch.object(copilot_module, "executable_command", return_value=prefix),
+                mock.patch.object(copilot_module, "_create_isolated_copilot_home", return_value=home),
             ):
                 process = await asyncio.wait_for(backend.launch(workspace, prompt, None, "deny"), timeout=5)
             try:
@@ -1890,8 +1890,8 @@ class CopilotPromptStdinTests(unittest.IsolatedAsyncioTestCase):
             home = os.path.join(workspace, "private-home")
             os.mkdir(home)
             with (
-                mock.patch.object(copilot_mod, "_create_isolated_copilot_home", return_value=home),
-                mock.patch.object(copilot_mod, "create_prompt_subprocess", side_effect=FileNotFoundError("fixture missing")),
+                mock.patch.object(copilot_module, "_create_isolated_copilot_home", return_value=home),
+                mock.patch.object(copilot_module, "create_prompt_subprocess", side_effect=FileNotFoundError("fixture missing")),
             ):
                 with self.assertRaises(FileNotFoundError):
                     await CopilotBackend().launch(workspace, "fixture prompt", None, "deny")
@@ -1900,18 +1900,18 @@ class CopilotPromptStdinTests(unittest.IsolatedAsyncioTestCase):
 
 class ClaudeControlCancellationTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancel_reaps_the_control_launcher(self) -> None:
-        original_create = claude_code_mod.create_captured_subprocess
+        original_create = claude_code_module.create_captured_subprocess
         launched = asyncio.Event()
         processes: list[asyncio.subprocess.Process] = []
 
         async def create(*args, **kwargs):
-            proc = await original_create(*args, **kwargs)
-            processes.append(proc)
+            process = await original_create(*args, **kwargs)
+            processes.append(process)
             launched.set()
-            return proc
+            return process
 
-        with mock.patch.object(claude_code_mod, "create_captured_subprocess", new=create):
-            task = asyncio.create_task(claude_code_mod._run_claude_command(
+        with mock.patch.object(claude_code_module, "create_captured_subprocess", new=create):
+            task = asyncio.create_task(claude_code_module._run_claude_command(
                 [sys.executable, "-c", "import time; time.sleep(60)"],
                 cwd=tempfile.gettempdir(),
             ))
@@ -1925,10 +1925,10 @@ class ClaudeControlCancellationTests(unittest.IsolatedAsyncioTestCase):
                 if not task.done():
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
-                for proc in processes:
-                    if proc.returncode is None:
-                        proc.kill()
-                    await proc.wait()
+                for process in processes:
+                    if process.returncode is None:
+                        process.kill()
+                    await process.wait()
 
 
 class BackendHealthCheckTests(unittest.TestCase):
@@ -1938,19 +1938,19 @@ class BackendHealthCheckTests(unittest.TestCase):
         return backend
 
     def test_missing_executable_reports_unhealthy(self) -> None:
-        ok, detail = self._dummy(
+        succeeded, detail = self._dummy(
             "cozter-nonexistent-binary-zzz",
         ).health_check()
-        self.assertFalse(ok)
+        self.assertFalse(succeeded)
         self.assertIn("not found", detail)
 
     def test_append_model_effort_args_supports_templates(self) -> None:
         backend = self._dummy("sh")
         backend.effort_levels = ("low", "high")
-        cmd = ["tool"]
+        command = ["tool"]
 
         backend.append_model_effort_args(
-            cmd,
+            command,
             None,
             1,
             model_flag="-m",
@@ -1958,7 +1958,7 @@ class BackendHealthCheckTests(unittest.TestCase):
             effort_template="model_reasoning_effort={effort}",
         )
 
-        self.assertEqual(cmd, ["tool", "-c", "model_reasoning_effort=low"])
+        self.assertEqual(command, ["tool", "-c", "model_reasoning_effort=low"])
 
     def test_llama_health_check_unreachable(self) -> None:
         def _dead_url() -> str:
@@ -1967,10 +1967,10 @@ class BackendHealthCheckTests(unittest.TestCase):
         original_get_server_url = config.get_llama_server_url
         config.get_llama_server_url = _dead_url
         try:
-            ok, detail = LlamaBackend().health_check()
+            succeeded, detail = LlamaBackend().health_check()
         finally:
             config.get_llama_server_url = original_get_server_url
-        self.assertFalse(ok)
+        self.assertFalse(succeeded)
         self.assertIn("unreachable", detail)
 
 
@@ -2019,47 +2019,47 @@ class ZaiBackendTests(unittest.TestCase):
     def test_coding_plan_fallback_includes_documented_1m_pins(self) -> None:
         self.assertEqual(
             tuple(
-                spec.name for spec in zai_mod._CODING_PLAN_FALLBACK_MODEL_SPECS
+                spec.name for spec in zai_module._CODING_PLAN_FALLBACK_MODEL_SPECS
             ),
             ("glm-5.4[1m]", "glm-5.3[1m]", "glm-5.3-flash[1m]"),
         )
         self.assertEqual(
-            zai_mod._CODING_PLAN_FALLBACK_MODELS,
+            zai_module._CODING_PLAN_FALLBACK_MODELS,
             (
                 "glm-5.4[1m]",
                 "glm-5.3[1m]",
                 "glm-5.3-flash[1m]",
-                *(model for model in zai_mod._FALLBACK_MODELS if model not in {"glm-5.3-flashx", "glm-5.3-flashx-legal"}),
+                *(model for model in zai_module._FALLBACK_MODELS if model not in {"glm-5.3-flashx", "glm-5.3-flashx-legal"}),
             ),
         )
-        self.assertIn("glm-5.3-flash", zai_mod._FALLBACK_MODELS)
-        self.assertNotIn("glm-5.4[1m]", zai_mod._FALLBACK_MODELS)
-        self.assertNotIn("glm-5.3[1m]", zai_mod._FALLBACK_MODELS)
-        self.assertNotIn("glm-5.3-flash[1m]", zai_mod._FALLBACK_MODELS)
+        self.assertIn("glm-5.3-flash", zai_module._FALLBACK_MODELS)
+        self.assertNotIn("glm-5.4[1m]", zai_module._FALLBACK_MODELS)
+        self.assertNotIn("glm-5.3[1m]", zai_module._FALLBACK_MODELS)
+        self.assertNotIn("glm-5.3-flash[1m]", zai_module._FALLBACK_MODELS)
         self.assertEqual(
-            zai_mod._coding_plan_fallback_models(
+            zai_module._coding_plan_fallback_models(
                 "https://api.z.ai/api/coding/paas/v4/",
             ),
-            zai_mod._CODING_PLAN_FALLBACK_MODELS,
+            zai_module._CODING_PLAN_FALLBACK_MODELS,
         )
         self.assertEqual(
-            zai_mod._coding_plan_fallback_models(
+            zai_module._coding_plan_fallback_models(
                 "https://api.z.ai/api/paas/v4",
             ),
-            zai_mod._FALLBACK_MODELS,
+            zai_module._FALLBACK_MODELS,
         )
 
         with (
-            mock.patch.object(zai_mod.cfg, "get_zai_api_key", return_value=""),
+            mock.patch.object(zai_module.config_module, "get_zai_api_key", return_value=""),
             mock.patch.object(
-                zai_mod.cfg,
+                zai_module.config_module,
                 "get_zai_base_url",
                 return_value="https://api.z.ai/api/coding/paas/v4",
             ),
         ):
             self.assertEqual(
                 ZaiBackend().available_models,
-                zai_mod._CODING_PLAN_FALLBACK_MODELS,
+                zai_module._CODING_PLAN_FALLBACK_MODELS,
             )
 
     def test_model_ids_tolerate_malformed_payloads(self) -> None:
@@ -2086,7 +2086,7 @@ class ZaiBackendTests(unittest.TestCase):
             extract_model_ids({
                 "data": [
                     {"id": "valid-model"},
-                    {"id": "x" * (openai_agent_mod._MAX_MODEL_ID_CHARS + 1)},
+                    {"id": "x" * (openai_agent_module._MAX_MODEL_ID_CHARS + 1)},
                 ],
             }),
             ("valid-model",),
@@ -2094,36 +2094,36 @@ class ZaiBackendTests(unittest.TestCase):
         capped = extract_model_ids({
             "data": [
                 {"id": f"model-{extra_index}"}
-                for extra_index in range(openai_agent_mod._MAX_MODEL_IDS + 1)
+                for extra_index in range(openai_agent_module._MAX_MODEL_IDS + 1)
             ],
         })
-        self.assertEqual(len(capped), openai_agent_mod._MAX_MODEL_IDS)
+        self.assertEqual(len(capped), openai_agent_module._MAX_MODEL_IDS)
         self.assertEqual(capped[0], "model-0")
-        self.assertEqual(capped[-1], f"model-{openai_agent_mod._MAX_MODEL_IDS - 1}")
+        self.assertEqual(capped[-1], f"model-{openai_agent_module._MAX_MODEL_IDS - 1}")
 
     def test_model_discovery_rejects_oversized_response(self) -> None:
         response = mock.MagicMock()
         response.read.return_value = b"x" * (
-            openai_agent_mod._MAX_MODEL_DISCOVERY_BYTES + 1
+            openai_agent_module._MAX_MODEL_DISCOVERY_BYTES + 1
         )
         response.__enter__.return_value = response
         with mock.patch.object(
-            openai_agent_mod.urllib.request, "urlopen", return_value=response,
+            openai_agent_module.urllib.request, "urlopen", return_value=response,
         ), self.assertRaisesRegex(ValueError, "model catalog response"):
-            openai_agent_mod.fetch_model_ids(
+            openai_agent_module.fetch_model_ids(
                 "https://models.example.test/v1/models", timeout=1,
             )
         response.read.assert_called_once_with(
-            openai_agent_mod._MAX_MODEL_DISCOVERY_BYTES + 1,
+            openai_agent_module._MAX_MODEL_DISCOVERY_BYTES + 1,
         )
 
     def test_model_discovery_refuses_non_http_scheme(self) -> None:
         with mock.patch.object(
-            openai_agent_mod.urllib.request, "urlopen",
+            openai_agent_module.urllib.request, "urlopen",
         ) as urlopen_mock, self.assertRaisesRegex(
             ValueError, "refusing to fetch model catalog",
         ):
-            openai_agent_mod.fetch_model_ids(
+            openai_agent_module.fetch_model_ids(
                 "file:///etc/passwd", timeout=1,
             )
         urlopen_mock.assert_not_called()
@@ -2136,9 +2136,9 @@ class ZaiBackendTests(unittest.TestCase):
         response.read.return_value = b'{"data": []}'
         response.__enter__.return_value = response
         with mock.patch.object(
-            openai_agent_mod.urllib.request, "urlopen", return_value=response,
+            openai_agent_module.urllib.request, "urlopen", return_value=response,
         ) as urlopen_mock:
-            openai_agent_mod.fetch_model_ids(
+            openai_agent_module.fetch_model_ids(
                 "https://models.example.test/v1/models",
                 timeout=1,
                 headers={"Authorization": "Bearer secret"},
@@ -2147,7 +2147,7 @@ class ZaiBackendTests(unittest.TestCase):
         request = urlopen_mock.call_args.args[0]
         self.assertEqual(request.get_header("Authorization"), "Bearer secret")
         redirected = (
-            openai_agent_mod.urllib.request.HTTPRedirectHandler()
+            openai_agent_module.urllib.request.HTTPRedirectHandler()
             .redirect_request(
                 request,
                 None,
@@ -2175,14 +2175,14 @@ class ZaiBackendTests(unittest.TestCase):
         }).encode("utf-8")
         response.__enter__.return_value = response
         with (
-            mock.patch.object(zai_mod.cfg, "get_zai_api_key", return_value="key"),
+            mock.patch.object(zai_module.config_module, "get_zai_api_key", return_value="key"),
             mock.patch.object(
-                zai_mod.cfg,
+                zai_module.config_module,
                 "get_zai_base_url",
                 return_value="https://models.example.test/v4/",
             ),
             mock.patch.object(
-                openai_agent_mod.urllib.request,
+                openai_agent_module.urllib.request,
                 "urlopen",
                 return_value=response,
             ) as urlopen_mock,
@@ -2208,42 +2208,42 @@ class ZaiBackendTests(unittest.TestCase):
         self.assertEqual(request.get_header("Authorization"), "Bearer key")
         self.assertEqual(
             urlopen_mock.call_args.kwargs["timeout"],
-            zai_mod._MODEL_DISCOVERY_TIMEOUT_SEC,
+            zai_module._MODEL_DISCOVERY_TIMEOUT_SEC,
         )
 
     def test_available_models_falls_back_without_key(self) -> None:
         with (
-            mock.patch.object(zai_mod.cfg, "get_zai_api_key", return_value=""),
+            mock.patch.object(zai_module.config_module, "get_zai_api_key", return_value=""),
             mock.patch.object(
-                zai_mod.cfg,
+                zai_module.config_module,
                 "get_zai_base_url",
                 return_value="https://api.z.ai/api/paas/v4",
             ),
             mock.patch.object(
-                openai_agent_mod.urllib.request, "urlopen",
+                openai_agent_module.urllib.request, "urlopen",
             ) as urlopen_mock,
         ):
-            self.assertEqual(ZaiBackend().available_models, zai_mod._FALLBACK_MODELS)
+            self.assertEqual(ZaiBackend().available_models, zai_module._FALLBACK_MODELS)
 
         urlopen_mock.assert_not_called()
 
     def test_non_chat_only_catalog_falls_back_to_agent_models(self) -> None:
         with (
             mock.patch.object(
-                zai_mod.cfg, "get_zai_api_key", return_value="key",
+                zai_module.config_module, "get_zai_api_key", return_value="key",
             ),
             mock.patch.object(
-                zai_mod.cfg,
+                zai_module.config_module,
                 "get_zai_base_url",
                 return_value="https://api.z.ai/api/paas/v4",
             ),
             mock.patch.object(
-                zai_mod, "fetch_model_ids",
+                zai_module, "fetch_model_ids",
                 return_value=("glm-ocr", "glm-image", "glm-asr-2512"),
             ),
         ):
             self.assertEqual(
-                ZaiBackend().available_models, zai_mod._FALLBACK_MODELS,
+                ZaiBackend().available_models, zai_module._FALLBACK_MODELS,
             )
 
     def test_glm_5_2_effort_uses_reasoning_request_shape(self) -> None:
@@ -2317,8 +2317,8 @@ class ZaiBackendTests(unittest.TestCase):
     ) -> None:
         backend = ZaiBackend()
         self.assertEqual(
-            zai_mod._PRESERVED_THINKING_MODELS,
-            (set(zai_mod._CODING_PLAN_FALLBACK_MODELS) | {"glm-5.3-flashx", "glm-5.3-flashx-legal"})
+            zai_module._PRESERVED_THINKING_MODELS,
+            (set(zai_module._CODING_PLAN_FALLBACK_MODELS) | {"glm-5.3-flashx", "glm-5.3-flashx-legal"})
             - {"glm-4-32b-0414-128k"},
         )
         for model in (
@@ -2367,7 +2367,7 @@ class ZaiBackendTests(unittest.TestCase):
             "glm-4.7-flashx",
             "glm-4.6",
         }
-        self.assertEqual(zai_mod._TOOL_STREAM_MODELS, expected_models)
+        self.assertEqual(zai_module._TOOL_STREAM_MODELS, expected_models)
         for model in (None, *expected_models):
             with self.subTest(model=model):
                 self.assertEqual(
@@ -2403,10 +2403,10 @@ class ZaiBackendTests(unittest.TestCase):
     def test_compulsory_thinking_models_never_disable_thinking(self) -> None:
         backend = ZaiBackend()
         self.assertEqual(
-            zai_mod._COMPULSORY_THINKING_MODELS,
+            zai_module._COMPULSORY_THINKING_MODELS,
             {"glm-4.7", "glm-4.5v"},
         )
-        for model in zai_mod._COMPULSORY_THINKING_MODELS:
+        for model in zai_module._COMPULSORY_THINKING_MODELS:
             with self.subTest(model=model):
                 self.assertEqual(
                     backend._effort_fields(1, model),
@@ -2464,30 +2464,30 @@ class MetaBackendTests(unittest.TestCase):
     def test_unconfigured_key_uses_fallback_without_probe(self) -> None:
         with (
             mock.patch.object(
-                meta_mod.cfg, "get_meta_api_key", return_value="",
+                meta_module.config_module, "get_meta_api_key", return_value="",
             ),
             mock.patch.object(
-                meta_mod, "fetch_model_ids",
+                meta_module, "fetch_model_ids",
             ) as fetch,
         ):
             self.assertEqual(
                 MetaModelApiBackend().available_models,
-                meta_mod._FALLBACK_MODELS,
+                meta_module._FALLBACK_MODELS,
             )
         fetch.assert_not_called()
 
     def test_authenticated_discovery_filters_non_chat_models(self) -> None:
         with (
             mock.patch.object(
-                meta_mod.cfg, "get_meta_api_key", return_value="key",
+                meta_module.config_module, "get_meta_api_key", return_value="key",
             ),
             mock.patch.object(
-                meta_mod.cfg,
+                meta_module.config_module,
                 "get_meta_base_url",
                 return_value="https://api.meta.ai/v1",
             ),
             mock.patch.object(
-                meta_mod,
+                meta_module,
                 "fetch_model_ids",
                 return_value=(
                     "muse-spark-1.3-contributor",
@@ -2519,43 +2519,43 @@ class MetaBackendTests(unittest.TestCase):
     def test_non_chat_only_catalog_falls_back_to_agent_models(self) -> None:
         with (
             mock.patch.object(
-                meta_mod.cfg, "get_meta_api_key", return_value="key",
+                meta_module.config_module, "get_meta_api_key", return_value="key",
             ),
             mock.patch.object(
-                meta_mod.cfg,
+                meta_module.config_module,
                 "get_meta_base_url",
                 return_value="https://api.meta.ai/v1",
             ),
             mock.patch.object(
-                meta_mod,
+                meta_module,
                 "fetch_model_ids",
                 return_value=("muse-image", "muse-voice-transcribe", "sam-3.1"),
             ),
         ):
             self.assertEqual(
                 MetaModelApiBackend().available_models,
-                meta_mod._FALLBACK_MODELS,
+                meta_module._FALLBACK_MODELS,
             )
 
     def test_discovery_failure_falls_back_to_curated_models(self) -> None:
         with (
             mock.patch.object(
-                meta_mod.cfg, "get_meta_api_key", return_value="key",
+                meta_module.config_module, "get_meta_api_key", return_value="key",
             ),
             mock.patch.object(
-                meta_mod.cfg,
+                meta_module.config_module,
                 "get_meta_base_url",
                 return_value="https://api.meta.ai/v1",
             ),
             mock.patch.object(
-                meta_mod,
+                meta_module,
                 "fetch_model_ids",
                 side_effect=OSError("boom"),
             ),
         ):
             self.assertEqual(
                 MetaModelApiBackend().available_models,
-                meta_mod._FALLBACK_MODELS,
+                meta_module._FALLBACK_MODELS,
             )
 
 

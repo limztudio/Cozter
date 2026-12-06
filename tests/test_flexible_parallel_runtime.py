@@ -11,11 +11,11 @@ from Cozter.backends_agent.base import AgentResult
 
 class FlexibleParallelRuntimeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.ws = self.tmp.name
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.workspace_path = self.temp_dir.name
         for tier in flexible.TIERS:
-            workspace.set_flexible_backend_name(self.ws, tier, "meta")
+            workspace.set_flexible_backend_name(self.workspace_path, tier, "meta")
         self.merge_prompt = ""
         self.plan = ("[PLAN]\n1. [low] [parallel-read] inspect A\n"
                      "2. [mid] [parallel-read] inspect B\n"
@@ -32,7 +32,7 @@ class FlexibleParallelRuntimeTests(unittest.IsolatedAsyncioTestCase):
               mock.patch.object(agent, "_drive_backend", drive),
               mock.patch.object(agent.config, "get_flexible_max_parallel_workers", return_value=limit)):
             return await agent._run_flexible(
-                "context", "request", self.ws, approval="full", effort=100,
+                "context", "request", self.workspace_path, approval="full", effort=100,
                 collaborative=False, summary_backend_name="meta", summary_model="summary",
                 on_event=None, inject_queue=queue, injected=injected if injected is not None else [],
             )
@@ -43,7 +43,7 @@ class FlexibleParallelRuntimeTests(unittest.IsolatedAsyncioTestCase):
         finished = set()
         calls = []
 
-        async def drive(_backend, _ws, prompt, _model, approval, **kwargs):
+        async def drive(_backend, _workspace_path, prompt, _model, approval, **kwargs):
             index = int(prompt.split("[Sub-task ")[1].split("/")[0])
             calls.append((index, approval, kwargs["effort"]))
             if index < 3:

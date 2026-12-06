@@ -39,7 +39,7 @@ class ModelCatalogRefreshTests(unittest.TestCase):
         with mock.patch.object(cached, "_fetch_models", side_effect=[("old",), ("new",)]):
             self.assertEqual(cached._live_model_catalog(), ("old",))
             backend.invalidate_model_catalog.side_effect = cached.invalidate_model_catalog
-            backend.available_models_for_workspace.side_effect = lambda _ws: cached._live_model_catalog()
+            backend.available_models_for_workspace.side_effect = lambda _workspace_path: cached._live_model_catalog()
             backend.allow_unverified_extra_models = True
             with (
                 mock.patch.object(workspace.backends_agent, "get_backend", return_value=backend),

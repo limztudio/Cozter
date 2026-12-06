@@ -34,7 +34,7 @@ class _InjectRaceBot(OfflineBot):
             await self.release_final_reply.wait()
 
     async def _current_workspace_for_turn(
-        self, _uid: str, _chat_id: str,
+        self, _user_id: str, _chat_id: str,
     ) -> str | None:
         return self.workspace_path
 
@@ -49,12 +49,12 @@ class InjectCommandTests(unittest.IsolatedAsyncioTestCase):
                 ChatEvent(kind="text", content="final reply"),
             ])
 
-        with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as config_dir:
-            from Cozter import workspace as workspace_mod
-            old_config_dir = workspace_mod.CONFIG_DIR
-            workspace_mod.CONFIG_DIR = config_dir
-            self.addCleanup(setattr, workspace_mod, "CONFIG_DIR", old_config_dir)
-            bot = _InjectRaceBot(ws)
+        with tempfile.TemporaryDirectory() as workspace_path, tempfile.TemporaryDirectory() as config_dir:
+            from Cozter import workspace as workspace_module
+            old_config_dir = workspace_module.CONFIG_DIR
+            workspace_module.CONFIG_DIR = config_dir
+            self.addCleanup(setattr, workspace_module, "CONFIG_DIR", old_config_dir)
+            bot = _InjectRaceBot(workspace_path)
             bot.notify_targets = ["u1"]
             with (
                 mock.patch.object(agent, "run", new=completed_run),
@@ -140,14 +140,14 @@ class InjectAckBoundTests(unittest.IsolatedAsyncioTestCase):
         async def waiting_run(*_args, **kwargs) -> AgentResult:
             inject_queue = kwargs.get("inject_queue")
             assert inject_queue is not None
-            msg = await asyncio.wait_for(inject_queue.get(), timeout=20)
-            assert msg == "urgent!"
+            message = await asyncio.wait_for(inject_queue.get(), timeout=20)
+            assert message == "urgent!"
             return AgentResult(events=[
-                ChatEvent(kind="text", content="after:" + msg),
+                ChatEvent(kind="text", content="after:" + message),
             ])
 
-        with tempfile.TemporaryDirectory() as ws:
-            bot = _SlowAckBot(ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            bot = _SlowAckBot(workspace_path)
             with (
                 mock.patch.object(agent, "run", new=waiting_run),
                 mock.patch.object(

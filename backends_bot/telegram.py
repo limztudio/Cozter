@@ -85,19 +85,19 @@ def _telegram_message_id(handle: MessageHandle) -> int:
 _TELEGRAM_ITALIC_UNDER_RE = re.compile(r"(?<!\w)_([^_]+?)_(?!\w)")
 
 
-def _telegram_retry_delay(exc: BaseException) -> float | None:
+def _telegram_retry_delay(error: BaseException) -> float | None:
     """Return the wait Telegram requests before a flood-control retry.
 
     python-telegram-bot raises ``RetryAfter`` (with ``retry_after`` seconds)
     when we hit flood control. Network blips (``TimedOut``/``NetworkError``)
     get a short 1s backoff. Anything else returns None (fail, don't retry).
     """
-    retry_after = getattr(exc, "retry_after", None)
+    retry_after = getattr(error, "retry_after", None)
     if retry_after is not None and not isinstance(retry_after, bool):
         return bounded_retry_delay(
             retry_after, max_delay=_TELEGRAM_SEND_MAX_DELAY_SEC,
         )
-    if isinstance(exc, NetworkError):
+    if isinstance(error, NetworkError):
         return 1.0
     return None
 
@@ -233,11 +233,11 @@ class TelegramBot(BotPlatform):
             # Plain replies can exceed the cap: split losslessly.
             last: MessageHandle | None = None
             for chunk in split_text_chunks(text, _TELEGRAM_TEXT_LIMIT):
-                msg = await self.app.bot.send_message(
+                sent_message = await self.app.bot.send_message(
                     chat_id=chat_id, text=chunk,
                 )
                 last = MessageHandle(
-                    chat_id=str(chat_id), message_id=str(msg.message_id),
+                    chat_id=str(chat_id), message_id=str(sent_message.message_id),
                 )
             return last
 
@@ -246,7 +246,7 @@ class TelegramBot(BotPlatform):
             if not chunk.strip():
                 continue
             try:
-                msg = await self.app.bot.send_message(
+                sent_message = await self.app.bot.send_message(
                     chat_id=chat_id, text=chunk, parse_mode="HTML",
                 )
             except BadRequest:
@@ -255,11 +255,11 @@ class TelegramBot(BotPlatform):
                 plain = strip_html_markup(chunk)
                 if not plain.strip():
                     continue
-                msg = await self.app.bot.send_message(
+                sent_message = await self.app.bot.send_message(
                     chat_id=chat_id, text=plain,
                 )
             last = MessageHandle(
-                chat_id=str(chat_id), message_id=str(msg.message_id),
+                chat_id=str(chat_id), message_id=str(sent_message.message_id),
             )
         return last
 
@@ -299,8 +299,8 @@ class TelegramBot(BotPlatform):
     async def send_file(self, chat_id: str, path: str) -> None:
         self._check_upload_path(path)
         name = os.path.basename(path)
-        ext = os.path.splitext(name)[1].lower()
-        if ext in _TELEGRAM_PHOTO_EXTENSIONS:
+        extension = os.path.splitext(name)[1].lower()
+        if extension in _TELEGRAM_PHOTO_EXTENSIONS:
             try:
                 await self._send_file_with_retry(
                     lambda file_handle: self.app.bot.send_photo(
@@ -433,12 +433,12 @@ class TelegramBot(BotPlatform):
             if not self._precheck(update):
                 return
             args = " ".join(context.args) if context.args else ""
-            ctx = self._build_context(
+            bot_context = self._build_context(
                 update, text="", command=name, args=args,
             )
-            if ctx is None:
+            if bot_context is None:
                 return
-            await self.dispatch_command(ctx)
+            await self.dispatch_command(bot_context)
         return handler
 
     async def _on_command_fallback(
@@ -452,13 +452,13 @@ class TelegramBot(BotPlatform):
         parts = text[1:].split(None, 1)
         if not parts:
             return
-        raw_cmd = parts[0]
-        command = raw_cmd if "/" in raw_cmd else raw_cmd.split("@", 1)[0]
+        raw_command = parts[0]
+        command = raw_command if "/" in raw_command else raw_command.split("@", 1)[0]
         args = parts[1] if len(parts) > 1 else ""
-        ctx = self._build_context(update, text="", command=command, args=args)
-        if ctx is None:
+        bot_context = self._build_context(update, text="", command=command, args=args)
+        if bot_context is None:
             return
-        await self.dispatch_command(ctx)
+        await self.dispatch_command(bot_context)
 
     async def _on_text(
         self, update: Update, _context: ContextTypes.DEFAULT_TYPE,
@@ -466,16 +466,16 @@ class TelegramBot(BotPlatform):
         if not self._precheck(update) or update.message is None:
             return
         text = (update.message.text or "").strip()
-        ctx = self._build_context(update, text=text)
-        if ctx is None:
+        bot_context = self._build_context(update, text=text)
+        if bot_context is None:
             return
-        await self.dispatch_text(ctx)
+        await self.dispatch_text(bot_context)
 
     async def _reply_file_error(self, update: Update, text: str) -> None:
         """Reply to a file event when its context can still be resolved."""
-        ctx = self._build_context(update, text="")
-        if ctx:
-            await ctx.reply_text(text)
+        bot_context = self._build_context(update, text="")
+        if bot_context:
+            await bot_context.reply_text(text)
 
     async def _on_file(
         self, update: Update, _context: ContextTypes.DEFAULT_TYPE,
@@ -486,10 +486,10 @@ class TelegramBot(BotPlatform):
         if message is None:
             return
         caption = (message.caption or "").strip()
-        ctx = self._build_context(update, text=caption)
-        if ctx is None or await self._dispatch_known_command_text(ctx):
+        bot_context = self._build_context(update, text=caption)
+        if bot_context is None or await self._dispatch_known_command_text(bot_context):
             return
-        ws = workspace.get_current(ctx.user_id, self.platform_id)
+        workspace_path = workspace.get_current(bot_context.user_id, self.platform_id)
 
         if message.document:
             media = message.document
@@ -547,12 +547,12 @@ class TelegramBot(BotPlatform):
 
         filename = os.path.basename(filename) or f"file_{telegram_file.file_id}"
 
-        if not ws or not os.path.isdir(ws):
-            await ctx.reply_text(NO_WORKSPACE_TEXT)
+        if not workspace_path or not os.path.isdir(workspace_path):
+            await bot_context.reply_text(NO_WORKSPACE_TEXT)
             return
 
         try:
-            upload_dir = ensure_upload_dir(ws)
+            upload_dir = ensure_upload_dir(workspace_path)
             with reserve_upload_path(upload_dir, filename) as local_path:
                 await _download_telegram_file(
                     telegram_file, local_path, self.max_upload_bytes,
@@ -560,13 +560,13 @@ class TelegramBot(BotPlatform):
         except UploadTooLargeError:
             await reply_too_large()
             return
-        except Exception as exc:
-            await self._reply_file_error(update, f"Failed to download file: {exc}")
+        except Exception as error:
+            await self._reply_file_error(update, f"Failed to download file: {error}")
             return
 
-        ctx.text = ""
-        ctx.attachment = AttachmentInfo(local_path, filename, kind, caption)
-        await self.dispatch_file(ctx)
+        bot_context.text = ""
+        bot_context.attachment = AttachmentInfo(local_path, filename, kind, caption)
+        await self.dispatch_file(bot_context)
 
     def _precheck(self, update: Update) -> bool:
         """Reject events without an effective_user or from non-whitelisted users.
@@ -591,20 +591,20 @@ class TelegramBot(BotPlatform):
         self, version: str, commit_date: str,
     ) -> None:
         """Greet each authorized user with their current workspace info."""
-        for uid in self.notify_targets:
-            ws = workspace.get_current(uid, self.platform_id)
-            msg = (
+        for user_id in self.notify_targets:
+            workspace_path = workspace.get_current(user_id, self.platform_id)
+            message = (
                 f"Cozter started.\nVersion: {version}\nUpdated: {commit_date}"
             )
-            if ws:
-                msg += f"\nWorkspace: {ws}"
+            if workspace_path:
+                message += f"\nWorkspace: {workspace_path}"
             else:
-                msg += "\nNo workspace selected. Use /new or /open."
+                message += "\nNo workspace selected. Use /new or /open."
             try:
-                await self.send_text(uid, msg)
-            except Exception as exc:
+                await self.send_text(user_id, message)
+            except Exception as error:
                 logger.warning(
-                    "Failed to notify user %s: %s", uid, exc,
+                    "Failed to notify user %s: %s", user_id, error,
                 )
 
     def _build_context(

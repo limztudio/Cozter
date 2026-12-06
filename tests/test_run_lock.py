@@ -9,8 +9,8 @@ from Cozter import workspace
 
 class RunLockTests(unittest.TestCase):
     def test_workspace_aliases_share_file_and_run_locks(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target = os.path.join(tmp, "workspace")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = os.path.join(temp_dir, "workspace")
             os.mkdir(target)
             dotted_alias = os.path.join(target, ".")
 
@@ -18,7 +18,7 @@ class RunLockTests(unittest.TestCase):
                 workspace.get_run_lock(target), workspace.get_lock(target),
             )
             self.assertIsNot(
-                workspace.get_run_lock(target), workspace.get_run_lock(tmp),
+                workspace.get_run_lock(target), workspace.get_run_lock(temp_dir),
             )
             self.assertIs(
                 workspace.get_lock(target), workspace.get_lock(dotted_alias),
@@ -28,7 +28,7 @@ class RunLockTests(unittest.TestCase):
                 workspace.get_run_lock(dotted_alias),
             )
 
-            link = os.path.join(tmp, "workspace-link")
+            link = os.path.join(temp_dir, "workspace-link")
             try:
                 os.symlink(target, link, target_is_directory=True)
             except (AttributeError, OSError) as exc:

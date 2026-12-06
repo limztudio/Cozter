@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from Cozter import agent_tools
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.tests.helpers import OfflineHttpBackend, OfflineRecord
 
 
@@ -58,8 +58,8 @@ class HttpOwnedMutationCancellationTests(unittest.IsolatedAsyncioTestCase):
                 )
 
             with (
-                mock.patch.object(oa, "current_run", return_value=record),
-                mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
+                mock.patch.object(openai_agent, "current_run", return_value=record),
+                mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock,
                                   return_value=("", "", [_call("first.txt"), _call("second.txt")])),
                 mock.patch.object(tool, "run", new=observe_run),
                 mock.patch.object(tool, "_run_sync", new=write),
@@ -95,7 +95,7 @@ class HttpOwnedMutationCancellationTests(unittest.IsolatedAsyncioTestCase):
             # result becomes durable. Resume must retain the saved intent as
             # unknown, inspect the workspace, and never automatically replay.
             self.assertEqual(record.values["http_pending_results"], {})
-            restored, _ = oa._restore_owned_http_messages(record.values["http_messages"], {})
+            restored, _ = openai_agent._restore_owned_http_messages(record.values["http_messages"], {})
             tool_messages = [message for message in restored if message["role"] == "tool"]
             self.assertEqual([message["tool_call_id"] for message in tool_messages],
                              ["first.txt", "second.txt"])
@@ -107,8 +107,8 @@ class HttpOwnedMutationCancellationTests(unittest.IsolatedAsyncioTestCase):
                 return "existing workspace state inspected", "", []
 
             with (
-                mock.patch.object(oa, "current_run", return_value=record),
-                mock.patch.object(oa, "_stream_completion", new=resume),
+                mock.patch.object(openai_agent, "current_run", return_value=record),
+                mock.patch.object(openai_agent, "_stream_completion", new=resume),
                 mock.patch.object(agent_tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
             ):
                 await run()

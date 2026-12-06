@@ -26,11 +26,11 @@ class _ScheduleBot(OfflineBot):
         self.drains: list[asyncio.Task] = []
 
     async def send_text(self, _chat_id: str, text: str, *, rich: bool = False):
-        msg_queue = self._message_queues.get("u1")
+        message_queue = self._message_queues.get("u1")
         self.notices.append((
             text,
             self._read_queue_file().get("u1", []),
-            msg_queue.qsize() if msg_queue is not None else 0,
+            message_queue.qsize() if message_queue is not None else 0,
             self._ensure_task_lock("u1").locked(),
         ))
         if self.slow_notice and text.startswith(self.slow_notice):
@@ -41,11 +41,11 @@ class _ScheduleBot(OfflineBot):
                 self.notice_cancelled = True
                 raise
 
-    async def _current_workspace_for_turn(self, _uid: str, _chat_id: str):
+    async def _current_workspace_for_turn(self, _user_id: str, _chat_id: str):
         return self.workspace_path
 
     async def _run_turn(
-        self, _uid: str, _chat_id: str, text: str, *,
+        self, _user_id: str, _chat_id: str, text: str, *,
         session_id: str | None = None, queue_entry_id: str | None = None,
         is_scheduled: bool = False,
     ) -> None:
@@ -54,28 +54,28 @@ class _ScheduleBot(OfflineBot):
             self.foreground_started.set()
             await self.foreground_release.wait()
 
-    def _start_queue_drain(self, uid: str) -> asyncio.Task[None]:
-        task = asyncio.create_task(self._drain_message_queue(uid))
+    def _start_queue_drain(self, user_id: str) -> asyncio.Task[None]:
+        task = asyncio.create_task(self._drain_message_queue(user_id))
         self.drains.append(task)
         return task
 
 
 class ScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.tmp.name))
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.temp_dir.name))
         self.enterContext(mock.patch.object(
-            workspace, "WORKSPACE_STATE_PATH", os.path.join(self.tmp.name, "workspaces.json"),
+            workspace, "WORKSPACE_STATE_PATH", os.path.join(self.temp_dir.name, "workspaces.json"),
         ))
         self.enterContext(mock.patch.dict(schedules._SCHEDULES_CACHE, clear=True))
-        self.bot = _ScheduleBot(self.tmp.name)
-        workspace.select_workspace("u1", self.tmp.name, self.bot.platform_id)
+        self.bot = _ScheduleBot(self.temp_dir.name)
+        workspace.select_workspace("u1", self.temp_dir.name, self.bot.platform_id)
         self.schedule = {"id": "calendar", "days": [16], "time": "09:00",
                          "created": "2026-10-01T00:00:00",
                          "command": "scheduled work", "chat_id": "chat",
                          "platform_id": self.bot.platform_id}
-        schedules.add_schedule(self.tmp.name, "u1", self.schedule)
+        schedules.add_schedule(self.temp_dir.name, "u1", self.schedule)
 
     async def asyncTearDown(self) -> None:
         self.bot.foreground_release.set()
@@ -103,7 +103,7 @@ class ScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
                     schedule = {key: value for key, value in self.schedule.items() if key != "platform_id"}
                     if platform is not None:
                         schedule["platform_id"] = platform
-                    schedules._save_all(self.tmp.name, {"u1": [schedule]})
+                    schedules._save_all(self.temp_dir.name, {"u1": [schedule]})
                     await self._tick()
             persist.assert_not_awaited()
             workspace_lookup.assert_not_awaited()
@@ -127,7 +127,7 @@ class ScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(started[3])
         self.assertEqual(self.bot.ran, [("scheduled", "scheduled work")])
         self.assertEqual(self.bot._read_queue_file(), {})
-        sessions_dir = os.path.join(self.tmp.name, ".cozter", "sessions")
+        sessions_dir = os.path.join(self.temp_dir.name, ".cozter", "sessions")
         self.assertEqual(os.listdir(sessions_dir), [])
 
     async def test_schedule_starts_after_foreground_and_older_pending_work(self) -> None:
@@ -243,19 +243,19 @@ class ScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.bot._message_queues["u1"].empty())
 
     async def test_active_occurrence_is_not_republished_by_repeated_admission_or_restore(self) -> None:
-        occurrence = ScheduledOccurrence(self.tmp.name, "u1", "calendar", "2026-10-16T09:00:00")
+        occurrence = ScheduledOccurrence(self.temp_dir.name, "u1", "calendar", "2026-10-16T09:00:00")
         started = asyncio.Event()
         release = asyncio.Event()
         calls = []
 
-        async def run(_uid, _chat, text, **_kwargs):
+        async def run(_user_id, _chat, text, **_kwargs):
             calls.append(text)
             started.set()
             await release.wait()
 
         first = await self.bot._admit_queue_entry(
             "u1", "scheduled work", "chat", 0, ephemeral=True,
-            workspace_path=self.tmp.name, occurrence=occurrence,
+            workspace_path=self.temp_dir.name, occurrence=occurrence,
         )
         self.assertTrue(first.created)
         with mock.patch.object(self.bot, "_run_turn", side_effect=run):
@@ -265,7 +265,7 @@ class ScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
                 repeated = await asyncio.gather(*[
                     self.bot._admit_queue_entry(
                         "u1", "scheduled work", "chat", 0, ephemeral=True,
-                        workspace_path=self.tmp.name, occurrence=occurrence,
+                        workspace_path=self.temp_dir.name, occurrence=occurrence,
                     ) for _ in range(2)
                 ])
                 self.assertTrue(all(not result.created for result in repeated))
@@ -286,7 +286,7 @@ class ScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("u1", self.bot._active_queue_entries)
         consumed = await self.bot._admit_queue_entry(
             "u1", "scheduled work", "chat", 0, ephemeral=True,
-            workspace_path=self.tmp.name, occurrence=occurrence,
+            workspace_path=self.temp_dir.name, occurrence=occurrence,
         )
         self.assertTrue(consumed.already_consumed)
         self.assertIsNone(consumed.entry)

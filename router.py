@@ -46,16 +46,16 @@ def _build_session_block(data: dict) -> str:
     malformed or unusually verbose.  The id remains first, allowing a useful
     choice whenever it fits in normal session-id bounds.
     """
-    sid = (
+    session_id = (
         data.get("id") if isinstance(data, dict) else None
     )
-    sid = sid if isinstance(sid, str) else ""
-    if not sid:
+    session_id = session_id if isinstance(session_id, str) else ""
+    if not session_id:
         return ""
     raw_name = data.get("name") if isinstance(data, dict) else None
-    name = raw_name if isinstance(raw_name, str) and raw_name else sid[:8]
+    name = raw_name if isinstance(raw_name, str) and raw_name else session_id[:8]
     block = [
-        f"id: {sid}",
+        f"id: {session_id}",
         f"name: {_truncate_router_text(name, ROUTER_PER_SESSION_CHARS)}",
     ]
     summary = data.get("summary") if isinstance(data, dict) else None

@@ -183,7 +183,7 @@ class WindowsLaunchJobLifetimeTests(unittest.IsolatedAsyncioTestCase):
         environment = dict(os.environ)
         environment.pop(launch_job._LAUNCH_JOB_ENV, None)
         package_parent = str(Path(__file__).resolve().parents[2])
-        proc = await asyncio.create_subprocess_exec(
+        process = await asyncio.create_subprocess_exec(
             sys.executable, "-B", "-c", parent_script,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -200,9 +200,9 @@ class WindowsLaunchJobLifetimeTests(unittest.IsolatedAsyncioTestCase):
         api.CloseHandle.restype = ctypes.c_int32
         handles: list[int] = []
         try:
-            line = await asyncio.wait_for(proc.stdout.readline(), timeout=10)
+            line = await asyncio.wait_for(process.stdout.readline(), timeout=10)
             if not line:
-                error = await asyncio.wait_for(proc.stderr.read(), timeout=2)
+                error = await asyncio.wait_for(process.stderr.read(), timeout=2)
                 self.fail(f"fixture launcher exited before readiness: {error.decode()}")
             data = json.loads(line)
             self.assertTrue(data["owner_kept_job_handle"])
@@ -213,15 +213,15 @@ class WindowsLaunchJobLifetimeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(handle, f"could not open fixture {key}")
                 handles.append(handle)
                 self.assertEqual(api.WaitForSingleObject(handle, 0), 258)
-            proc.kill()  # Only the root fixture dies directly, as with task stop.
-            await asyncio.wait_for(proc.wait(), timeout=5)
+            process.kill()  # Only the root fixture dies directly, as with task stop.
+            await asyncio.wait_for(process.wait(), timeout=5)
             for handle in handles:
                 result = await asyncio.to_thread(api.WaitForSingleObject, handle, 5_000)
                 self.assertEqual(result, 0, "fixture descendant survived launcher termination")
         finally:
-            if proc.returncode is None:
-                proc.kill()
-                await asyncio.wait_for(proc.wait(), timeout=5)
+            if process.returncode is None:
+                process.kill()
+                await asyncio.wait_for(process.wait(), timeout=5)
             for handle in handles:
                 if api.WaitForSingleObject(handle, 0) == 258:
                     # Cleanup remains restricted to known fixture handles.

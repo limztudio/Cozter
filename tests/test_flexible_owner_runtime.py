@@ -35,7 +35,7 @@ class FlexibleOwnerRuntimeTests(unittest.IsolatedAsyncioTestCase):
         calls = []
         roles = []
 
-        async def drive(backend, _ws, prompt, _model, approval, *, effort, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, _model, approval, *, effort, **_kwargs):
             calls.append((backend.name, approval, effort))
             roles.append((await execution_state.record("owner-role-probe")).key)
             if backend.name == "meta":
@@ -61,7 +61,7 @@ class FlexibleOwnerRuntimeTests(unittest.IsolatedAsyncioTestCase):
         calls = Counter()
         order = []
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             calls[backend.name] += 1
             order.append(backend.name)
             if backend.name == "meta":
@@ -87,7 +87,7 @@ class FlexibleOwnerRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_completed_initial_specialist_is_not_repeated_after_owner_cancellation(self):
         calls = Counter()
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             calls[backend.name] += 1
             if backend.name == "meta":
                 return AgentResult(text="Completed initial decision: preserve registry ownership.",
@@ -113,7 +113,7 @@ class FlexibleOwnerRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.tiers["low"] = ("codex", "gpt-6.1-sol")
         calls = Counter()
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             calls[backend.name] += 1
             if backend.name == "meta":
                 return AgentResult(text="Initial advisory evidence remains valid.",
@@ -184,7 +184,7 @@ class FlexibleOwnerRuntimeTests(unittest.IsolatedAsyncioTestCase):
                    for item in values.get("tier_leases", {}).get("0", [])):
                 saved_fast_helper.set()
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             calls[backend.name] += 1
             if backend.name == "zai":
                 return AgentResult(text="Saved migration finding: retain version three.",
@@ -219,7 +219,7 @@ class FlexibleOwnerRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_owner_followup_stays_with_same_cursor_model_and_scope(self):
         calls = []
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             calls.append(backend.name)
             if backend.name == "meta":
                 return AgentResult(text="Initial specialist decision retained."), False
@@ -257,7 +257,7 @@ class FlexibleOwnerRuntimeTests(unittest.IsolatedAsyncioTestCase):
         roles = []
         interrupted = False
 
-        async def drive(backend, _ws, prompt, model, approval, *, effort, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, model, approval, *, effort, **_kwargs):
             nonlocal interrupted
             roles.append((backend.name, model, approval, effort,
                           (await execution_state.record("paged-owner-role-probe")).key))
@@ -334,7 +334,7 @@ class FlexibleOwnerRuntimeTests(unittest.IsolatedAsyncioTestCase):
         earlier_report = "The first build could not locate the registry fixture."
         latest_report = "The rebuild passed, but the generated export still points to the old registry entry."
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             self.assertEqual(backend.name, "llama")
             roles.append((await execution_state.record("repeated-owner-role-probe")).key)
             calls.append(prompt)
@@ -404,7 +404,7 @@ class FlexibleOwnerRuntimeTests(unittest.IsolatedAsyncioTestCase):
         calls = []
         completed_reads = set()
 
-        async def drive(backend, _ws, prompt, model, approval, *, effort, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, model, approval, *, effort, **_kwargs):
             role = (await execution_state.record("repeated-owner-read-role-probe")).key
             calls.append((backend.name, model, approval, effort, role))
             if len(calls) == 2:

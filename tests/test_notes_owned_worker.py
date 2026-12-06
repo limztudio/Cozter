@@ -15,8 +15,8 @@ class NotesOwnedWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await asyncio.wait_for(asyncio.to_thread(event.wait, 2), 3))
 
     async def test_repeated_append_cancellation_waits_for_durable_write(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp, ".cozter", "notes.md")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir, ".cozter", "notes.md")
             entered, release, finished = threading.Event(), threading.Event(), threading.Event()
             write = notes.write_text_after_edit
 
@@ -30,7 +30,7 @@ class NotesOwnedWorkerTests(unittest.IsolatedAsyncioTestCase):
                     finished.set()
 
             with mock.patch.object(notes, "write_text_after_edit", side_effect=held_write):
-                task = asyncio.create_task(notes.NotesTool().run(tmp, {
+                task = asyncio.create_task(notes.NotesTool().run(temp_dir, {
                     "action": "append", "text": "first durable entry",
                 }))
                 try:
@@ -51,15 +51,15 @@ class NotesOwnedWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("first durable entry", target.read_text(encoding="utf-8"))
             # A follow-on job sees the completed mutation rather than racing
             # a cancelled caller's still-running read/modify/write thread.
-            result = await notes.NotesTool().run(tmp, {"action": "append", "text": "second durable entry"})
+            result = await notes.NotesTool().run(temp_dir, {"action": "append", "text": "second durable entry"})
             self.assertTrue(result.startswith("Noted"), result)
             saved = target.read_text(encoding="utf-8")
             self.assertEqual(saved.count("first durable entry"), 1)
             self.assertEqual(saved.count("second durable entry"), 1)
 
     async def test_clear_cancellation_waits_until_named_entry_is_deleted(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp, ".cozter", "notes.md")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir, ".cozter", "notes.md")
             target.parent.mkdir()
             target.write_text("existing notes", encoding="utf-8")
             entered, release, finished = threading.Event(), threading.Event(), threading.Event()
@@ -75,7 +75,7 @@ class NotesOwnedWorkerTests(unittest.IsolatedAsyncioTestCase):
                     finished.set()
 
             with mock.patch.object(notes.os, "unlink", side_effect=held_unlink):
-                task = asyncio.create_task(notes.NotesTool().run(tmp, {"action": "clear"}))
+                task = asyncio.create_task(notes.NotesTool().run(temp_dir, {"action": "clear"}))
                 try:
                     await self.wait_entered(entered)
                     task.cancel()
@@ -102,8 +102,8 @@ class NotesOwnedWorkerTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 finished.set()
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(notes.NotesTool, "_read", side_effect=held_read):
-            task = asyncio.create_task(notes.NotesTool().run(tmp, {"action": "read"}))
+        with tempfile.TemporaryDirectory() as temp_dir, mock.patch.object(notes.NotesTool, "_read", side_effect=held_read):
+            task = asyncio.create_task(notes.NotesTool().run(temp_dir, {"action": "read"}))
             try:
                 await self.wait_entered(entered)
                 task.cancel()

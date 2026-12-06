@@ -72,16 +72,16 @@ class ContextBudgetTests(unittest.TestCase):
         }
         colony = ["colony-marker " + ("c" * 3_000)]
 
-        out = agent._build_contextual_prompt(
+        output = agent._build_contextual_prompt(
             "NEW MESSAGE", data, colony, budget=3_000,
         )
 
-        self.assertLessEqual(len(out), 3_000)
-        self.assertIn("NEW MESSAGE", out)
-        self.assertIn("[Colony]", out)
-        self.assertIn("[Long-term Memory]", out)
-        self.assertIn("[Session Summary]", out)
-        self.assertIn("… [truncated to fit budget;", out)
+        self.assertLessEqual(len(output), 3_000)
+        self.assertIn("NEW MESSAGE", output)
+        self.assertIn("[Colony]", output)
+        self.assertIn("[Long-term Memory]", output)
+        self.assertIn("[Session Summary]", output)
+        self.assertIn("… [truncated to fit budget;", output)
 
     def test_dropped_list_items_say_partial_not_silent(self) -> None:
         """take_recent_lines drops are marked; the model must not see full coverage."""
@@ -90,26 +90,26 @@ class ContextBudgetTests(unittest.TestCase):
             "long_term": [f"item-{index} " + ("x" * 200) for index in range(20)],
             "messages": [],
         }
-        out = agent._build_contextual_prompt(
+        output = agent._build_contextual_prompt(
             "NEW MESSAGE", data, [], budget=1_500,
         )
-        self.assertLessEqual(len(out), 1_500)
-        self.assertIn("NEW MESSAGE", out)
-        self.assertIn("[Long-term Memory]", out)
-        self.assertIn("older items omitted", out)
-        self.assertIn("PARTIAL + remainder", out)
+        self.assertLessEqual(len(output), 1_500)
+        self.assertIn("NEW MESSAGE", output)
+        self.assertIn("[Long-term Memory]", output)
+        self.assertIn("older items omitted", output)
+        self.assertIn("PARTIAL + remainder", output)
 
     def test_continuation_overhead_does_not_exceed_history_budget(self) -> None:
         """Drop saved context when its wrapper would overflow a fitting prompt."""
         prompt = "p" * 1_993
 
-        out = agent._build_contextual_prompt(
+        output = agent._build_contextual_prompt(
             prompt, {"summary": "existing", "long_term": [], "messages": []},
             budget=2_000,
         )
 
-        self.assertEqual(out, prompt)
-        self.assertLessEqual(len(out), 2_000)
+        self.assertEqual(output, prompt)
+        self.assertLessEqual(len(output), 2_000)
 
 
 class PromptPolicyTests(unittest.TestCase):
@@ -122,24 +122,24 @@ class PromptPolicyTests(unittest.TestCase):
             ],
             "messages": [],
         }
-        out = agent._build_contextual_prompt(
+        output = agent._build_contextual_prompt(
             "TARGETWORD question", data, ["unrelated shared"],
             budget=2_000,
         )
-        self.assertIn("TARGETWORD deployment facts", out)
+        self.assertIn("TARGETWORD deployment facts", output)
 
     def test_scheduled_turn_is_autonomous(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            workspace.set_interaction_style(tmp, "collaborative")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace.set_interaction_style(temp_dir, "collaborative")
 
             self.assertTrue(
                 agent._is_collaborative_turn(
-                    tmp, is_scheduled=False,
+                    temp_dir, is_scheduled=False,
                 ),
             )
             self.assertFalse(
                 agent._is_collaborative_turn(
-                    tmp, is_scheduled=True,
+                    temp_dir, is_scheduled=True,
                 ),
             )
 
@@ -148,27 +148,27 @@ class BackendVerificationPromptTests(unittest.TestCase):
     def test_retired_backend_cannot_replace_any_saved_agent_selection(self) -> None:
         from Cozter.backends_agent import get_backend
 
-        with tempfile.TemporaryDirectory() as tmp:
-            workspace.set_backend_name(tmp, "antigravity_cli")
-            workspace.set_summary_backend_name(tmp, "codex")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workspace.set_backend_name(temp_dir, "antigravity_cli")
+            workspace.set_summary_backend_name(temp_dir, "codex")
             for tier in workspace.FLEXIBLE_TIERS:
-                workspace.set_flexible_backend_name(tmp, tier, "antigravity_cli")
-            settings = Path(tmp) / ".cozter" / "settings.json"
+                workspace.set_flexible_backend_name(temp_dir, tier, "antigravity_cli")
+            settings = Path(temp_dir) / ".cozter" / "settings.json"
             before = settings.read_bytes()
             selections = [
                 lambda: get_backend("gemini_cli"),
-                lambda: workspace.set_backend_name(tmp, "gemini_cli"),
-                lambda: workspace.set_summary_backend_name(tmp, "gemini_cli"),
-                *(lambda tier=tier: workspace.set_flexible_backend_name(tmp, tier, "gemini_cli")
+                lambda: workspace.set_backend_name(temp_dir, "gemini_cli"),
+                lambda: workspace.set_summary_backend_name(temp_dir, "gemini_cli"),
+                *(lambda tier=tier: workspace.set_flexible_backend_name(temp_dir, tier, "gemini_cli")
                   for tier in workspace.FLEXIBLE_TIERS),
             ]
             for select in selections:
                 with self.assertRaises(ValueError):
                     select()
                 self.assertEqual(settings.read_bytes(), before)
-            self.assertEqual(workspace.get_backend_name(tmp), "antigravity_cli")
+            self.assertEqual(workspace.get_backend_name(temp_dir), "antigravity_cli")
             self.assertTrue(all(backend == "antigravity_cli" for backend, _model in
-                                workspace.get_flexible_run_config(tmp).values()))
+                                workspace.get_flexible_run_config(temp_dir).values()))
 
             stale = {"backend": "gemini_cli", "summary_backend": "gemini_cli",
                      "gemini_cli_model": "retired-chat-model",
@@ -178,12 +178,12 @@ class BackendVerificationPromptTests(unittest.TestCase):
                 stale[f"gemini_cli_flexible_{tier}_model"] = "retired-tier-model"
             settings.write_text(json.dumps(stale), encoding="utf-8")
             before = settings.read_bytes()
-            chat, model, summary_model, _permission, summary = workspace.get_run_config(tmp)
+            chat, model, summary_model, _permission, summary = workspace.get_run_config(temp_dir)
             self.assertEqual(chat, workspace.DEFAULT_BACKEND)
             self.assertEqual(model, get_backend(chat).default_model)
             self.assertEqual(summary, workspace.DEFAULT_SUMMARY_BACKEND)
             self.assertEqual(summary_model, get_backend(summary).default_summary_model)
-            for tier, (backend, model) in workspace.get_flexible_run_config(tmp).items():
+            for tier, (backend, model) in workspace.get_flexible_run_config(temp_dir).items():
                 self.assertEqual(backend, workspace.DEFAULT_FLEXIBLE_BACKEND)
                 self.assertEqual(model, get_backend(backend).tier_model(tier))
             self.assertEqual(settings.read_bytes(), before)
@@ -218,8 +218,8 @@ class BackendVerificationPromptTests(unittest.TestCase):
 class CompactionTargetTests(unittest.TestCase):
     def test_flexible_targets_include_summary_and_every_tier(self) -> None:
         backend = SimpleNamespace(name=agent.flexible.BACKEND_NAME)
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
-            agent.workspace_mod,
+        with tempfile.TemporaryDirectory() as temp_dir, mock.patch.object(
+            agent.workspace_module,
             "get_flexible_run_config",
             return_value={
                 "low": ("llama", "small"),
@@ -228,7 +228,7 @@ class CompactionTargetTests(unittest.TestCase):
             },
         ):
             targets = agent._compaction_context_targets(
-                tmp,
+                temp_dir,
                 backend,
                 None,
                 "claude_code",
@@ -245,15 +245,15 @@ class CompactionTargetTests(unittest.TestCase):
 
 class SessionResolutionTests(unittest.IsolatedAsyncioTestCase):
     async def test_last_session_is_reused_without_routing(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            existing = session.create_session(tmp, name="Existing")
-            session.set_last_session(tmp, "user", existing["id"])
+        with tempfile.TemporaryDirectory() as temp_dir:
+            existing = session.create_session(temp_dir, name="Existing")
+            session.set_last_session(temp_dir, "user", existing["id"])
             with (
                 mock.patch.object(agent.router, "select_or_create_session") as route,
                 mock.patch.object(session, "set_last_session") as persist_pointer,
             ):
                 session_id, data = await agent._resolve_or_create_user_session(
-                    "continue work", tmp, "user", "summary-model", "codex",
+                    "continue work", temp_dir, "user", "summary-model", "codex",
                 )
 
         self.assertEqual(session_id, existing["id"])
@@ -262,30 +262,30 @@ class SessionResolutionTests(unittest.IsolatedAsyncioTestCase):
         persist_pointer.assert_not_called()
 
     async def test_missing_session_routes_and_persists_the_result(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            routed = session.create_session(tmp, name="Routed")
-            session.set_last_session(tmp, "user", "missing-session")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            routed = session.create_session(temp_dir, name="Routed")
+            session.set_last_session(temp_dir, "user", "missing-session")
             with mock.patch.object(
                 agent.router,
                 "select_or_create_session",
                 new=mock.AsyncMock(return_value=(routed["id"], routed)),
             ) as route:
                 session_id, data = await agent._resolve_or_create_user_session(
-                    "new work", tmp, "user", "summary-model", "claude_code",
+                    "new work", temp_dir, "user", "summary-model", "claude_code",
                 )
 
-            self.assertEqual(session.get_last_session(tmp, "user"), routed["id"])
+            self.assertEqual(session.get_last_session(temp_dir, "user"), routed["id"])
 
         self.assertEqual(session_id, routed["id"])
         self.assertEqual(data, routed)
         route.assert_awaited_once_with(
-            "new work", tmp, "summary-model", backend_name="claude_code",
+            "new work", temp_dir, "summary-model", backend_name="claude_code",
         )
 
     async def test_router_does_not_overwrite_newer_selected_session(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            routed = session.create_session(tmp, name="Routed")
-            self.assertIsNone(session.get_last_session(tmp, "user"))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            routed = session.create_session(temp_dir, name="Routed")
+            self.assertIsNone(session.get_last_session(temp_dir, "user"))
             entered_router = asyncio.Event()
             release_router = asyncio.Event()
 
@@ -301,21 +301,21 @@ class SessionResolutionTests(unittest.IsolatedAsyncioTestCase):
             ) as route:
                 resolve_task = asyncio.create_task(
                     agent._resolve_or_create_user_session(
-                        "new work", tmp, "user", "summary-model", "codex",
+                        "new work", temp_dir, "user", "summary-model", "codex",
                     ),
                 )
                 await asyncio.wait_for(entered_router.wait(), timeout=1)
 
-                newer = session.create_session(tmp, name="Newer choice")
-                session.set_last_session(tmp, "user", newer["id"])
+                newer = session.create_session(temp_dir, name="Newer choice")
+                session.set_last_session(temp_dir, "user", newer["id"])
                 release_router.set()
                 session_id, data = await resolve_task
 
             self.assertEqual(session_id, routed["id"])
             self.assertEqual(data, routed)
-            self.assertEqual(session.get_last_session(tmp, "user"), newer["id"])
+            self.assertEqual(session.get_last_session(temp_dir, "user"), newer["id"])
             route.assert_awaited_once_with(
-                "new work", tmp, "summary-model", backend_name="codex",
+                "new work", temp_dir, "summary-model", backend_name="codex",
             )
 
 
@@ -338,7 +338,7 @@ class DetachedTaskRequestTests(unittest.TestCase):
         )
 
     def test_only_detached_backends_receive_the_marker_protocol(self) -> None:
-        class _Backend:
+        class _DetachedCapableBackend:
             supports_typed_plugins = True
             supports_plugin_prelude = False
             supports_detached_tasks = True
@@ -349,7 +349,7 @@ class DetachedTaskRequestTests(unittest.TestCase):
             supports_detached_tasks = False
 
         detached_prompt = agent._build_backend_prompt(
-            _Backend(), "do work", collaborative=True,
+            _DetachedCapableBackend(), "do work", collaborative=True,
         )
         foreground_prompt = agent._build_backend_prompt(
             _ForegroundOnlyBackend(), "do work", collaborative=True,
@@ -371,23 +371,23 @@ class SessionResponseTests(unittest.TestCase):
 
     def test_await_marker_is_not_logged_to_session_history(self) -> None:
         # Logged markers would replay as assistant text.
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             saved = agent._format_session_response(
-                self._result("Which retry path?\n\n[[await]]"), tmp,
+                self._result("Which retry path?\n\n[[await]]"), temp_dir,
             )
         self.assertEqual(saved, "Which retry path?")
 
     def test_a_text_event_that_is_only_a_marker_is_dropped(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             saved = agent._format_session_response(
-                self._result("Done.", "[[await]]"), tmp,
+                self._result("Done.", "[[await]]"), temp_dir,
             )
         self.assertEqual(saved, "Done.")
 
     def test_a_marker_only_reply_is_not_logged(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             saved = agent._format_session_response(
-                self._result("[[await]]"), tmp,
+                self._result("[[await]]"), temp_dir,
             )
         self.assertEqual(saved, "")
 
@@ -397,28 +397,28 @@ class SessionResponseTests(unittest.TestCase):
             kind="attachment", content="report.png",
         ))
         with (
-            tempfile.TemporaryDirectory() as tmp,
+            tempfile.TemporaryDirectory() as temp_dir,
             mock.patch.object(
                 agent.os.path, "relpath", side_effect=ValueError("cross-drive"),
             ),
         ):
-            saved = agent._format_session_response(result, tmp)
+            saved = agent._format_session_response(result, temp_dir)
         self.assertIn("saved", saved)
         self.assertIn("[Attachment: report.png]", saved)
 
     def test_symlinked_workspace_keeps_clean_relative_attachment_path(self) -> None:
         with tempfile.TemporaryDirectory() as root:
-            real_ws = Path(root, "real")
-            link_ws = Path(root, "link")
-            real_ws.mkdir()
+            real_workspace = Path(root, "real")
+            linked_workspace = Path(root, "link")
+            real_workspace.mkdir()
             try:
-                link_ws.symlink_to(real_ws, target_is_directory=True)
+                linked_workspace.symlink_to(real_workspace, target_is_directory=True)
             except (NotImplementedError, OSError) as exc:
                 self.skipTest(f"directory symlinks unavailable: {exc}")
-            (real_ws / "report.png").write_bytes(b"png")
+            (real_workspace / "report.png").write_bytes(b"png")
             result = self._result("saved")
             result.events.append(agent.ChatEvent(kind="attachment", content="report.png"))
-            saved = agent._format_session_response(result, str(link_ws))
+            saved = agent._format_session_response(result, str(linked_workspace))
             self.assertIn("[Attachment: report.png]", saved)
 
 
@@ -461,10 +461,10 @@ class PromptTruncationDisclosureTests(unittest.TestCase):
     def test_planner_omission_marker_forces_coverage(self) -> None:
         history = "history line\n" * 2_000
         request = "the actual user request"
-        out = agent._planner_context(history + request, request)
-        self.assertLessEqual(len(out), agent._PLANNER_CONTEXT_CAP)
-        self.assertIn(request, out)
-        self.assertIn("every item/rule", out)
+        output = agent._planner_context(history + request, request)
+        self.assertLessEqual(len(output), agent._PLANNER_CONTEXT_CAP)
+        self.assertIn(request, output)
+        self.assertIn("every item/rule", output)
 
 
 if __name__ == "__main__":

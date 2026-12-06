@@ -50,7 +50,7 @@ class AttachmentPreparationOwnershipTests(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(bot, "_track_attachment_upload") as upload,
                 tool_permission_scope("full"),
             ):
-                task = asyncio.create_task(bot._send_result("chat", str(workspace), result, uid="u1"))
+                task = asyncio.create_task(bot._send_result("chat", str(workspace), result, user_id="u1"))
                 try:
                     await asyncio.wait_for(started.wait(), 2)
                     # This status operation runs while the worker is blocked;
@@ -108,11 +108,11 @@ class AttachmentPreparationOwnershipTests(unittest.IsolatedAsyncioTestCase):
                     ChatEvent(kind="text", content="Done"),
                 ])
                 with (
-                    mock.patch.object(agent, "attachment_source_path", side_effect=lambda path, _ws: path),
+                    mock.patch.object(agent, "attachment_source_path", side_effect=lambda path, _workspace_path: path),
                     mock.patch.object(agent, "prepare_attachment_path", blocked_prepare),
                     mock.patch.object(bot, "_track_attachment_upload") as upload,
                 ):
-                    task = asyncio.create_task(bot._send_result("chat", temporary, result, uid="u1"))
+                    task = asyncio.create_task(bot._send_result("chat", temporary, result, user_id="u1"))
                     try:
                         await asyncio.wait_for(started.wait(), 2)
                         task.cancel("first stop")

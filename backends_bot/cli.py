@@ -180,23 +180,23 @@ class CliBot(BotPlatform):
             parts = line[1:].split(None, 1)
             if not parts:
                 return
-            cmd = parts[0].lower()
+            command = parts[0].lower()
             args = parts[1] if len(parts) > 1 else ""
-            ctx = self._ctx(command=cmd, args=args)
-            await self.dispatch_command(ctx)
+            context = self._context(command=command, args=args)
+            await self.dispatch_command(context)
         else:
             parts = line[1:].split(None, 1) if line.startswith("\\") else []
             command = parts[0].split("@", 1)[0].lower() if parts else ""
             if _LOCAL_ID in self._pending_input or command in self._COMMANDS:
-                await self.dispatch_text(self._ctx(text=line))
+                await self.dispatch_text(self._context(text=line))
             else:
                 create_background_task(
-                    self.dispatch_text(self._ctx(text=line)),
+                    self.dispatch_text(self._context(text=line)),
                     name="cli-dispatch",
                     log=logger,
                 )
 
-    def _ctx(
+    def _context(
         self,
         *,
         text: str = "",

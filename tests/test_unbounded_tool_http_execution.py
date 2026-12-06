@@ -11,7 +11,7 @@ from unittest import mock
 
 from Cozter import agent_tools, config
 from Cozter.agent_tools import _http_types, base
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.backends_agent.llama import LlamaBackend
 from Cozter.backends_agent.meta import MetaModelApiBackend
 from Cozter.backends_agent.zai import ZaiBackend
@@ -73,11 +73,11 @@ class UnboundedToolHttpExecutionTests(unittest.IsolatedAsyncioTestCase):
                         settled.set()
 
                 with (
-                    mock.patch.object(oa, "_stream_once", side_effect=stream),
-                    mock.patch.object(oa, "time", SimpleNamespace(monotonic=lambda: elapsed)),
+                    mock.patch.object(openai_agent, "_stream_once", side_effect=stream),
+                    mock.patch.object(openai_agent, "time", SimpleNamespace(monotonic=lambda: elapsed)),
                     mock.patch.object(asyncio, "wait_for", side_effect=AssertionError("no generation deadline")),
                 ):
-                    owner = asyncio.create_task(oa._stream_completion(
+                    owner = asyncio.create_task(openai_agent._stream_completion(
                         "http://offline.invalid", {}, {}, 0, "offline",
                     ))
                     await started.wait()
@@ -103,8 +103,8 @@ class UnboundedToolHttpExecutionTests(unittest.IsolatedAsyncioTestCase):
             }), encoding="utf-8")
             with (
                 mock.patch.object(config, "CONFIG_PATH", str(path)),
-                mock.patch.object(oa, "current_run", return_value=None),
-                mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
+                mock.patch.object(openai_agent, "current_run", return_value=None),
+                mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock,
                                   return_value=("verified", "", [])),
             ):
                 for backend in (LlamaBackend(), MetaModelApiBackend(), ZaiBackend()):

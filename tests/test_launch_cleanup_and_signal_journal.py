@@ -52,12 +52,12 @@ class CopilotHomeSetupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             private_home = os.path.join(directory, "private")
             os.mkdir(private_home)
-            proc = mock.Mock(stdout=None)
+            process = mock.Mock(stdout=None)
             with (
                 mock.patch.object(copilot.shutil, "which", return_value="copilot"),
                 mock.patch.object(copilot, "executable_command", return_value=["copilot"]),
                 mock.patch.object(copilot, "_create_isolated_copilot_home", return_value=private_home),
-                mock.patch.object(copilot.subprocess, "Popen", return_value=proc),
+                mock.patch.object(copilot.subprocess, "Popen", return_value=process),
                 mock.patch.object(copilot, "_stop_acp_process", side_effect=RuntimeError("stop failed")),
             ):
                 with self.assertRaisesRegex(RuntimeError, "stop failed"):
@@ -138,7 +138,7 @@ class BackgroundLaunchCancellationTests(unittest.IsolatedAsyncioTestCase):
         self.directory = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.directory))
         self.bot = OfflineBot(["user"])
-        self.bot._require_ws = mock.AsyncMock(return_value=self.directory)
+        self.bot._require_workspace = mock.AsyncMock(return_value=self.directory)
         self.bot.send_text = mock.AsyncMock()
         self.bot.start_detached_task_watcher = mock.Mock()
         self.enterContext(mock.patch.object(workspace, "get_run_config", return_value=(
@@ -209,7 +209,7 @@ class BackgroundLaunchCancellationTests(unittest.IsolatedAsyncioTestCase):
 
         self.backend.get_detached_task_status.side_effect = validate
         registration = asyncio.create_task(self.bot._register_detached_task(
-            uid="user", chat_id="chat", workspace_path=self.directory,
+            user_id="user", chat_id="chat", workspace_path=self.directory,
             session_id=None, backend_name="claude_code", task_id="fixture-task", validate=True,
         ))
         try:

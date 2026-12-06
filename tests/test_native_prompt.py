@@ -21,8 +21,8 @@ def _message(role: str, content: str) -> dict:
 
 def _history(data: dict) -> list[tuple[str, str, str]]:
     marks = native_prompt.history_snapshot(data)
-    return [(coordinate, native_prompt.delivery_fingerprint(digest, session.format_msg_line(message)),
-             session.format_msg_line(message))
+    return [(coordinate, native_prompt.delivery_fingerprint(digest, session.format_message_line(message)),
+             session.format_message_line(message))
             for (coordinate, digest), message in zip(marks.items(), data["messages"], strict=True)]
 
 
@@ -32,8 +32,8 @@ def _request_only(prompt: NativePrompt, request: str) -> str:
 
 class NativePromptTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
-        self.execution = execution_state.Execution(self.ws, "offline-prompt-job", "original")
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
+        self.execution = execution_state.Execution(self.workspace_path, "offline-prompt-job", "original")
         self.record = await self.execution.record({"backend": "fixture", "worker": "main"})
 
     async def asyncTearDown(self) -> None:
@@ -202,14 +202,14 @@ class NativePromptTests(unittest.IsolatedAsyncioTestCase):
 
         preview = build(350)
         self.assertEqual(len(preview.messages), 1)
-        self.assertNotEqual(preview.messages[0][2], session.format_msg_line(data["messages"][0]))
+        self.assertNotEqual(preview.messages[0][2], session.format_message_line(data["messages"][0]))
         await self._confirm()
         await preview.acknowledge(self.record)
         self.assertEqual(preview.render(self.record), _request_only(preview, "current request"))
         expanded = build(4_000)
         self.assertEqual(len(expanded.messages), 1)
         self.assertEqual(expanded.messages[0][0], "8")
-        self.assertEqual(expanded.messages[0][2], session.format_msg_line(data["messages"][0]))
+        self.assertEqual(expanded.messages[0][2], session.format_message_line(data["messages"][0]))
         self.assertNotEqual(preview.messages[0][1], expanded.messages[0][1])
 
         rendered = expanded.render(self.record)
@@ -268,7 +268,7 @@ class NativePromptTests(unittest.IsolatedAsyncioTestCase):
                 await prompt.acknowledge(self.record)
                 self.assertEqual(self.record.get("native_prompt_ledger"), ledger)
 
-    async def test_acknowledgement_requires_activity_beyond_native_initialization(self) -> None:
+    async def test_acknowledgment_requires_activity_beyond_native_initialization(self) -> None:
         prompt = NativePrompt("request", {"memory": "required context"})
         previous = {"sentinel": "do not replace"}
         for native_id, activity in ((None, True), (_SESSION_ID, False), (_SESSION_ID, None),
@@ -417,7 +417,7 @@ class NativePromptTests(unittest.IsolatedAsyncioTestCase):
     async def test_full_source_receipt_suppresses_every_preview_without_coverage_downgrade(self) -> None:
         message = _message("assistant", "full-known-head " + "evidence " * 200 + " full-known-tail")
         source = json_digest(message)
-        full_text = session.format_msg_line(message, cap=None)
+        full_text = session.format_message_line(message, cap=None)
         full = NativePrompt(
             "request", {}, [("7", native_prompt.delivery_fingerprint(source, full_text), full_text)],
             message_sources={"7": (source, True)},
@@ -425,7 +425,7 @@ class NativePromptTests(unittest.IsolatedAsyncioTestCase):
         await self._confirm()
         await full.acknowledge(self.record)
 
-        for text in (session.format_msg_line(message), full_text[:100], full_text[:2]):
+        for text in (session.format_message_line(message), full_text[:100], full_text[:2]):
             with self.subTest(preview_length=len(text)):
                 self.assertTrue(native_prompt.message_is_known_from_ledger(
                     native_prompt.matching_ledger(self.record), "7", source, text,
@@ -494,7 +494,7 @@ class NativePromptTests(unittest.IsolatedAsyncioTestCase):
         await self._confirm()
         await NativePrompt("request", {}, _history(data)).acknowledge(self.record)
         source = native_prompt.history_snapshot(data)["0"]
-        text = session.format_msg_line(data["messages"][0], cap=None)
+        text = session.format_message_line(data["messages"][0], cap=None)
         self.assertTrue(native_prompt.message_is_known_from_ledger(
             native_prompt.matching_ledger(self.record), "0", source, text,
         ))
@@ -558,13 +558,13 @@ class NativePromptTests(unittest.IsolatedAsyncioTestCase):
             native_prompt.matching_ledger(self.record), "40", marks["40"], "tiny request preview",
         ))
         self.assertFalse(native_prompt.message_is_known_from_ledger(
-            native_prompt.matching_ledger(self.record), "41", marks["41"], session.format_msg_line(data["messages"][1]),
+            native_prompt.matching_ledger(self.record), "41", marks["41"], session.format_message_line(data["messages"][1]),
         ))
         self.assertEqual(set(self.record.get("native_prompt_ledger")["messages"]), {"40"})
 
         await native_prompt.acknowledge_logged_turn(self.record, data)
         self.assertTrue(native_prompt.message_is_known_from_ledger(
-            native_prompt.matching_ledger(self.record), "41", marks["41"], session.format_msg_line(data["messages"][1], cap=None),
+            native_prompt.matching_ledger(self.record), "41", marks["41"], session.format_message_line(data["messages"][1], cap=None),
         ))
 
     async def test_same_durable_request_uses_continuation_but_identical_new_job_remains_actionable(self) -> None:
@@ -620,7 +620,7 @@ class NativePromptTests(unittest.IsolatedAsyncioTestCase):
         ]}
         recent = data["messages"][1]
         source = native_prompt.history_snapshot(data)["1"]
-        recent_text = session.format_msg_line(recent, cap=None)
+        recent_text = session.format_message_line(recent, cap=None)
         known = NativePrompt(
             "previous request", {}, [("1", native_prompt.delivery_fingerprint(source, recent_text), recent_text)],
             message_sources={"1": (source, True)},

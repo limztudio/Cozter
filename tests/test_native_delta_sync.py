@@ -17,16 +17,9 @@ _REAL_DRIVE = agent._drive_backend_impl
 CASES = native_turns.CASES
 
 
-class NativeDeltaSyncTests(unittest.IsolatedAsyncioTestCase):
-    _started = staticmethod(native_turns.NativeSessionTurnsTests._started)
-    _answer = staticmethod(native_turns.NativeSessionTurnsTests._answer)
-    _missing = staticmethod(native_turns.NativeSessionTurnsTests._missing)
-    _conversation = native_turns.NativeSessionTurnsTests._conversation
-    _turn = native_turns.NativeSessionTurnsTests._turn
-    _drive = native_turns.NativeSessionTurnsTests._drive
-
+class NativeDeltaSyncMixin(native_turns.NativeSessionTurnsMixin):
     async def asyncSetUp(self):
-        await native_turns.NativeSessionTurnsTests.asyncSetUp(self)
+        await super().asyncSetUp()
         # Keep the real driver, provider parsers, native scopes and disk writes.
         # Only subprocess creation, byte transport and OS teardown are fixtures.
         self.enterContext(mock.patch.object(agent, "_drive_backend_impl", new=_REAL_DRIVE))
@@ -49,7 +42,7 @@ class NativeDeltaSyncTests(unittest.IsolatedAsyncioTestCase):
         self.plan = "[PLAN]\n1. [low] Inspect the target.\n2. [high] Repair and verify it.\n[/PLAN]"
         self.merges = 0
         self.enterContext(mock.patch.object(
-            agent.workspace_mod, "get_flexible_run_config", side_effect=lambda _ws: {
+            agent.workspace_module, "get_flexible_run_config", side_effect=lambda _workspace_path: {
                 tier: (self.worker_name, self.models[self.worker_name]) for tier in flexible.TIERS
             },
         ))
@@ -59,7 +52,7 @@ class NativeDeltaSyncTests(unittest.IsolatedAsyncioTestCase):
     def _disk_values(record):
         return json.loads(record.path.read_text(encoding="utf-8"))["values"]
 
-    async def _internal(self, _backend, _ws, _prompt, _model, *, label, **_kwargs):
+    async def _internal(self, _backend, _workspace_path, _prompt, _model, *, label, **_kwargs):
         if label == "Flexible planner":
             return self.plan
         self.assertEqual(label, "Flexible merge")
@@ -128,17 +121,18 @@ class NativeDeltaSyncTests(unittest.IsolatedAsyncioTestCase):
         yield self._answer(module, "COMPLETED-NATIVE-ANSWER")
         process.returncode = 0
 
+class NativeDeltaSyncTests(NativeDeltaSyncMixin, unittest.IsolatedAsyncioTestCase):
     async def test_first_native_activity_is_durable_before_completion_and_reload_for_all_four(self):
-        for module, cls, _model in CASES:
-            with self.subTest(backend=cls.name):
-                sid = self._conversation()
+        for module, backend_class, _model in CASES:
+            with self.subTest(backend=backend_class.name):
+                session_id = self._conversation()
                 self.mode = "hold-after-activity"
                 self.receipt_ready = asyncio.Event()
                 self.release_activity = asyncio.Event()
                 task = asyncio.create_task(agent.run(
-                    "LONG-RUNNING-REQUEST", self.ws, 7, model=self.models[cls.name], approval="full",
-                    backend_name=cls.name, summary_backend_name="codex", summary_model="offline-summary",
-                    session_id=sid, execution_id="forced-reload-" + cls.name,
+                    "LONG-RUNNING-REQUEST", self.workspace_path, 7, model=self.models[backend_class.name], approval="full",
+                    backend_name=backend_class.name, summary_backend_name="codex", summary_model="offline-summary",
+                    session_id=session_id, execution_id="forced-reload-" + backend_class.name,
                 ))
                 try:
                     await asyncio.wait_for(self.receipt_ready.wait(), 5)
@@ -158,9 +152,9 @@ class NativeDeltaSyncTests(unittest.IsolatedAsyncioTestCase):
                 # agent.run constructs another Execution and reloads the saved
                 # pin/receipt as a recovered queue job would after daemon loss.
                 await agent.run(
-                    "LONG-RUNNING-REQUEST", self.ws, 7, model=self.models[cls.name], approval="full",
-                    backend_name=cls.name, summary_backend_name="codex", summary_model="offline-summary",
-                    session_id=sid, execution_id="forced-reload-" + cls.name,
+                    "LONG-RUNNING-REQUEST", self.workspace_path, 7, model=self.models[backend_class.name], approval="full",
+                    backend_name=backend_class.name, summary_backend_name="codex", summary_model="offline-summary",
+                    session_id=session_id, execution_id="forced-reload-" + backend_class.name,
                     original_request="LONG-RUNNING-REQUEST",
                 )
                 returned = self.launches[-1]
@@ -177,40 +171,40 @@ class NativeDeltaSyncTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(returned["home"], first_launch["home"])
 
     async def test_initialization_and_pre_work_error_never_receipt_unprocessed_history_for_all_four(self):
-        for _module, cls, _model in CASES:
-            with self.subTest(backend=cls.name):
-                sid = self._conversation()
+        for _module, backend_class, _model in CASES:
+            with self.subTest(backend=backend_class.name):
+                session_id = self._conversation()
                 self.mode = "error-before-work"
-                result = await self._turn(cls.name, "REJECTED-REQUEST", sid=sid)
+                result = await self._turn(backend_class.name, "REJECTED-REQUEST", session_id=session_id)
                 rejected = self.launches[-1]
                 self.assertTrue(result.error)
                 self.assertFalse(self.initialization_receipts[-1].get("native_prompt_ledger"))
                 self.assertFalse(self._disk_values(rejected["record"]).get("native_prompt_ledger"))
                 self.mode = "complete"
-                await self._turn(cls.name, "FIRST-ACTUAL-WORK", sid=sid)
+                await self._turn(backend_class.name, "FIRST-ACTUAL-WORK", session_id=session_id)
                 accepted = self.launches[-1]
                 self.assertEqual(accepted["previous_id"], rejected["native_id"])
                 for marker in ("HISTORICAL-REQUEST-MARKER", "HISTORICAL-ANSWER-MARKER", "POLICY-PRELUDE-MARKER"):
                     self.assertIn(marker, accepted["prompt"])
 
     async def test_flexible_skips_delivered_user_request_but_supplies_unseen_merged_reply_for_all_four(self):
-        for module, cls, _model in CASES:
-            with self.subTest(backend=cls.name):
-                sid = self._conversation()
-                self.worker_name = cls.name
+        for module, backend_class, _model in CASES:
+            with self.subTest(backend=backend_class.name):
+                session_id = self._conversation()
+                self.worker_name = backend_class.name
                 self.plan = "[PLAN]\n1. [low] Inspect the target.\n2. [high] Repair and verify it.\n[/PLAN]"
-                merged = await self._turn("flexible", "ALREADY-DELIVERED-FLEXIBLE-REQUEST", sid=sid)
+                merged = await self._turn("flexible", "ALREADY-DELIVERED-FLEXIBLE-REQUEST", session_id=session_id)
                 native_id = self.launches[-1]["native_id"]
                 first_home = self.launches[-1]["home"]
                 self.plan = "[PLAN]\n1. [mid] Handle the next assigned task.\n[/PLAN]"
-                await self._turn("flexible", "NEXT-FLEXIBLE-REQUEST", sid=sid)
+                await self._turn("flexible", "NEXT-FLEXIBLE-REQUEST", session_id=session_id)
                 returned = self.launches[-1]
                 self.assertEqual(returned["previous_id"], native_id)
                 self.assertEqual(returned["prompt"].count(merged.text), 1)
                 self.assertNotIn("ALREADY-DELIVERED-FLEXIBLE-REQUEST", returned["prompt"])
                 self.assertNotIn("HISTORICAL-REQUEST-MARKER", returned["prompt"])
                 self.assertIn("NEXT-FLEXIBLE-REQUEST", returned["prompt"])
-                await self._turn("flexible", "THIRD-FLEXIBLE-REQUEST", sid=sid)
+                await self._turn("flexible", "THIRD-FLEXIBLE-REQUEST", session_id=session_id)
                 later = self.launches[-1]
                 self.assertEqual(later["previous_id"], native_id)
                 self.assertNotIn(merged.text, later["prompt"])
@@ -219,7 +213,7 @@ class NativeDeltaSyncTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(first_home, later["home"])
 
     async def test_flexible_log_acknowledges_exact_user_before_a_detached_completion(self):
-        sid = self._conversation()
+        session_id = self._conversation()
         persist = agent._persist_session_write
         appended = False
 
@@ -228,18 +222,18 @@ class NativeDeltaSyncTests(unittest.IsolatedAsyncioTestCase):
             result = await persist(workspace_path, write)
             if not appended:
                 appended = True
-                async with agent.workspace_mod.get_lock(workspace_path):
-                    session.append_messages(workspace_path, sid, [
+                async with agent.workspace_module.get_lock(workspace_path):
+                    session.append_messages(workspace_path, session_id, [
                         {"role": "user", "content": "UNSEEN-DETACHED-REQUEST"},
                         {"role": "assistant", "content": "UNSEEN-DETACHED-ANSWER"},
                     ])
             return result
 
         with mock.patch.object(agent, "_persist_session_write", side_effect=append_after_log):
-            merged = await self._turn("flexible", "DELIVERED-FOREGROUND-REQUEST", sid=sid)
+            merged = await self._turn("flexible", "DELIVERED-FOREGROUND-REQUEST", session_id=session_id)
         native_id = self.launches[-1]["native_id"]
         self.plan = "[PLAN]\n1. [high] Continue after detached completion.\n[/PLAN]"
-        await self._turn("flexible", "NEXT-FOREGROUND-REQUEST", sid=sid)
+        await self._turn("flexible", "NEXT-FOREGROUND-REQUEST", session_id=session_id)
         returned = self.launches[-1]
         self.assertTrue(appended)
         self.assertEqual(returned["previous_id"], native_id)
@@ -248,10 +242,10 @@ class NativeDeltaSyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(returned["prompt"].count(marker), 1)
 
     async def test_stderr_missing_session_before_events_retries_once_with_full_bootstrap_for_all_four(self):
-        for module, cls, _model in CASES:
-            with self.subTest(backend=cls.name):
-                sid = self._conversation()
-                await self._turn(cls.name, "BEFORE-STDERR-MISSING-REQUEST", sid=sid)
+        for module, backend_class, _model in CASES:
+            with self.subTest(backend=backend_class.name):
+                session_id = self._conversation()
+                await self._turn(backend_class.name, "BEFORE-STDERR-MISSING-REQUEST", session_id=session_id)
                 original_id = self.launches[-1]["native_id"]
                 start = len(self.launches)
                 self.mode = "stderr-missing-session"
@@ -263,7 +257,7 @@ class NativeDeltaSyncTests(unittest.IsolatedAsyncioTestCase):
                     f"No conversation found with session ID: {original_id}"
                 )
                 with mock.patch.object(agent, "finish_process_stderr", new=mock.AsyncMock(return_value=stderr_msg)):
-                    result = await self._turn(cls.name, "RECOVERED-AFTER-STDERR-MISSING", sid=sid)
+                    result = await self._turn(backend_class.name, "RECOVERED-AFTER-STDERR-MISSING", session_id=session_id)
                 self.assertFalse(result.error)
                 launches = self.launches[start:]
                 self.assertEqual(len(launches), 2)

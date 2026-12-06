@@ -27,7 +27,7 @@ def task_index(prompt):
 
 class FlexibleRoutingEscalationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
         self.tiers = {
             "low": ("llama", "local-low"),
             "mid": ("zai", "glm-5.3"),
@@ -35,13 +35,13 @@ class FlexibleRoutingEscalationTests(unittest.IsolatedAsyncioTestCase):
         }
         self.enterContext(mock.patch.object(workspace, "get_flexible_run_config", return_value=self.tiers))
         for tier, effort in zip(flexible.TIERS, (10, 60, 100)):
-            workspace.set_flexible_reasoning_effort(self.ws, tier, effort)
+            workspace.set_flexible_reasoning_effort(self.workspace_path, tier, effort)
         self.plan = "[PLAN]\n1. [mid] Repair the bounded cache bug and verify it\n[/PLAN]"
         self.internal_labels = []
         self.merge_prompts = []
         self.record = None
 
-    async def internal(self, _backend, _ws, prompt, _model, *, label, **_kwargs):
+    async def internal(self, _backend, _workspace_path, prompt, _model, *, label, **_kwargs):
         self.internal_labels.append(label)
         if label == "Flexible planner":
             return self.plan
@@ -49,14 +49,14 @@ class FlexibleRoutingEscalationTests(unittest.IsolatedAsyncioTestCase):
         return "Verified requested work complete."
 
     async def invoke(self, drive, *, job="routing-job"):
-        async with execution_state.execution_scope(self.ws, job, "Repair and verify the requested cache work"):
+        async with execution_state.execution_scope(self.workspace_path, job, "Repair and verify the requested cache work"):
             with (
                 mock.patch.object(agent, "run_internal_backend", self.internal),
                 mock.patch.object(agent, "_drive_backend", drive),
             ):
                 try:
                     return await agent._run_flexible(
-                        "Original request", "Original request", self.ws,
+                        "Original request", "Original request", self.workspace_path,
                         approval="full", effort=30, collaborative=False,
                         summary_backend_name="meta", summary_model="summary",
                         on_event=None, inject_queue=None, injected=[],
@@ -71,7 +71,7 @@ class FlexibleRoutingEscalationTests(unittest.IsolatedAsyncioTestCase):
         )
         calls = []
 
-        async def drive(backend, _ws, prompt, model, approval, *, effort, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, model, approval, *, effort, **_kwargs):
             index = task_index(prompt)
             calls.append((index, backend.name, model, effort, approval))
             if index == 1 and backend.name == "llama":
@@ -129,7 +129,7 @@ class FlexibleRoutingEscalationTests(unittest.IsolatedAsyncioTestCase):
         calls = Counter()
         interrupted = False
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             nonlocal interrupted
             index = task_index(prompt)
             calls[index, backend.name] += 1
@@ -172,7 +172,7 @@ class FlexibleRoutingEscalationTests(unittest.IsolatedAsyncioTestCase):
         sibling_finished = asyncio.Event()
         calls = Counter()
 
-        async def drive(backend, _ws, prompt, _model, approval, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, _model, approval, **_kwargs):
             index = task_index(prompt)
             calls[index, backend.name] += 1
             if index == 1 and backend.name == "llama":
@@ -205,7 +205,7 @@ class FlexibleRoutingEscalationTests(unittest.IsolatedAsyncioTestCase):
         )
         calls = []
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             calls.append((task_index(prompt), backend.name))
             return AgentResult(text=escalation("high-unresolved-evidence"), usage={"input_tokens": 7}), False
 
@@ -232,7 +232,7 @@ class FlexibleRoutingEscalationTests(unittest.IsolatedAsyncioTestCase):
         followup = "[followup:low] Update the related cache fixture and verify it"
         calls = []
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             index = task_index(prompt)
             calls.append((index, backend.name))
             if index == 1 and backend.name == "llama":
@@ -257,7 +257,7 @@ class FlexibleRoutingEscalationTests(unittest.IsolatedAsyncioTestCase):
         self.tiers["mid"] = ("copilot", "auto")
         calls = []
 
-        async def drive(backend, _ws, prompt, _model, approval, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, _model, approval, **_kwargs):
             calls.append((backend.name, approval))
             if backend.name == "llama":
                 return AgentResult(text=(

@@ -24,28 +24,28 @@ class AgentPostTurnMaintenanceTests(unittest.IsolatedAsyncioTestCase):
         release = asyncio.Event()
         snapshots = []
 
-        async def compact(ws, sid, *_args, **_kwargs):
-            snapshots.append(len(session.load_session(ws, sid)["messages"]))
+        async def compact(workspace_path, session_id, *_args, **_kwargs):
+            snapshots.append(len(session.load_session(workspace_path, session_id)["messages"]))
             if len(snapshots) == 1:
                 started.set()
                 await release.wait()
-                session.set_session_name(ws, sid, "Compactor Title")
+                session.set_session_name(workspace_path, session_id, "Compactor Title")
 
-        with tempfile.TemporaryDirectory() as ws:
-            data = await asyncio.to_thread(session.create_session, ws)
-            sid = data["id"]
-            session.append_messages(ws, sid, [{"role": "assistant", "content": "first reply"}])
+        with tempfile.TemporaryDirectory() as workspace_path:
+            data = await asyncio.to_thread(session.create_session, workspace_path)
+            session_id = data["id"]
+            session.append_messages(workspace_path, session_id, [{"role": "assistant", "content": "first reply"}])
             with (
                 mock.patch.object(agent.compaction, "maybe_compact", side_effect=compact),
                 mock.patch.object(agent.titling, "generate", new_callable=mock.AsyncMock) as generate,
             ):
                 owner = asyncio.create_task(agent._run_post_turn_maintenance(
-                    ws, sid, "summary", "codex", (("codex", "model"),),
+                    workspace_path, session_id, "summary", "codex", (("codex", "model"),),
                 ))
                 await asyncio.wait_for(started.wait(), timeout=1)
-                session.append_messages(ws, sid, [{"role": "user", "content": "later turn"}])
+                session.append_messages(workspace_path, session_id, [{"role": "user", "content": "later turn"}])
                 waiter = asyncio.create_task(agent._run_post_turn_maintenance(
-                    os.path.join(ws, "."), sid, "summary", "codex", (("codex", "model"),),
+                    os.path.join(workspace_path, "."), session_id, "summary", "codex", (("codex", "model"),),
                 ))
                 try:
                     await asyncio.sleep(0)
@@ -57,7 +57,7 @@ class AgentPostTurnMaintenanceTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.gather(owner, waiter)
                 self.assertEqual(snapshots, [1, 2])
                 generate.assert_not_awaited()
-                self.assertEqual(session.load_session(ws, sid)["name"], "Compactor Title")
+                self.assertEqual(session.load_session(workspace_path, session_id)["name"], "Compactor Title")
 
     async def test_cancelled_maintenance_waiter_does_not_cancel_owner(self):
         started = asyncio.Event()
@@ -67,12 +67,12 @@ class AgentPostTurnMaintenanceTests(unittest.IsolatedAsyncioTestCase):
             started.set()
             await release.wait()
 
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             with (
                 mock.patch.object(agent.compaction, "maybe_compact", side_effect=compact) as check,
                 mock.patch.object(agent.titling, "maybe_auto_title", new_callable=mock.AsyncMock) as title,
             ):
-                arguments = (ws, "session", "summary", "codex", (("codex", "model"),))
+                arguments = (workspace_path, "session", "summary", "codex", (("codex", "model"),))
                 owner = asyncio.create_task(agent._run_post_turn_maintenance(*arguments))
                 await asyncio.wait_for(started.wait(), timeout=1)
                 waiter = asyncio.create_task(agent._run_post_turn_maintenance(*arguments))
@@ -90,7 +90,7 @@ class AgentPostTurnMaintenanceTests(unittest.IsolatedAsyncioTestCase):
                 await agent._run_post_turn_maintenance(*arguments)
                 self.assertEqual(check.await_count, 2)
                 self.assertEqual(title.await_count, 2)
-                key = (agent.workspace_mod.canonicalize_workspace_path(ws), "session")
+                key = (agent.workspace_module.canonicalize_workspace_path(workspace_path), "session")
                 self.assertNotIn(key, agent._POST_TURN_MAINTENANCE_LOCKS)
 
     async def test_cancelled_maintenance_owner_releases_pipeline_for_waiter(self):
@@ -104,12 +104,12 @@ class AgentPostTurnMaintenanceTests(unittest.IsolatedAsyncioTestCase):
                 started.set()
                 await asyncio.Event().wait()
 
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             with (
                 mock.patch.object(agent.compaction, "maybe_compact", side_effect=compact),
                 mock.patch.object(agent.titling, "maybe_auto_title", new_callable=mock.AsyncMock) as title,
             ):
-                arguments = (ws, "session", "summary", "codex", (("codex", "model"),))
+                arguments = (workspace_path, "session", "summary", "codex", (("codex", "model"),))
                 owner = asyncio.create_task(agent._run_post_turn_maintenance(*arguments))
                 await asyncio.wait_for(started.wait(), timeout=1)
                 waiter = asyncio.create_task(agent._run_post_turn_maintenance(*arguments))
@@ -135,8 +135,8 @@ class AgentPostTurnMaintenanceTests(unittest.IsolatedAsyncioTestCase):
 
         original_background_task = agent.create_background_task
 
-        def capture_background_task(coro, *, name, log=None):
-            task = original_background_task(coro, name=name, log=log)
+        def capture_background_task(coroutine, *, name, log=None):
+            task = original_background_task(coroutine, name=name, log=log)
             if name.startswith("post-turn-maintenance:"):
                 maintenance_tasks.append(task)
             return task
@@ -189,8 +189,8 @@ class AgentPostTurnMaintenanceTests(unittest.IsolatedAsyncioTestCase):
 
         original_background_task = agent.create_background_task
 
-        def capture_background_task(coro, *, name, log=None):
-            task = original_background_task(coro, name=name, log=log)
+        def capture_background_task(coroutine, *, name, log=None):
+            task = original_background_task(coroutine, name=name, log=log)
             if name.startswith("post-turn-maintenance:"):
                 maintenance_tasks.append(task)
             return task
@@ -232,8 +232,8 @@ class AgentPostTurnMaintenanceTests(unittest.IsolatedAsyncioTestCase):
 
 class AgentContinuationTests(unittest.IsolatedAsyncioTestCase):
     def test_repeated_continuations_do_not_multiply_attachment_events(self):
-        with tempfile.TemporaryDirectory() as ws:
-            artifact = os.path.join(ws, "result.txt")
+        with tempfile.TemporaryDirectory() as workspace_path:
+            artifact = os.path.join(workspace_path, "result.txt")
             with open(artifact, "w", encoding="utf-8") as output:
                 output.write("artifact")
             result = AgentResult(events=[
@@ -242,18 +242,18 @@ class AgentContinuationTests(unittest.IsolatedAsyncioTestCase):
             ])
             for _ in range(3):
                 continuation = AgentResult(text="continued")
-                agent.carry_forward_turn_output(result, continuation, ws)
+                agent.carry_forward_turn_output(result, continuation, workspace_path)
                 result = continuation
         self.assertEqual([event.kind for event in result.events], ["attachment"])
 
-    async def run_turn(self, ws, drive, judge, *, inject_queue=None):
+    async def run_turn(self, workspace_path, drive, judge, *, inject_queue=None):
         backend = ImmediateBackend()
-        data = await asyncio.to_thread(session.create_session, ws, name="Manual")
+        data = await asyncio.to_thread(session.create_session, workspace_path, name="Manual")
         tasks = []
         original = agent.create_background_task
 
-        def capture(coro, *, name, log=None):
-            task = original(coro, name=name, log=log)
+        def capture(coroutine, *, name, log=None):
+            task = original(coroutine, name=name, log=log)
             tasks.append(task)
             return task
 
@@ -266,7 +266,7 @@ class AgentContinuationTests(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(flexible, "JUDGE_MAX_CONTINUES", 1),
         ):
             result = await agent.run(
-                "finish the task", ws, 1, backend_name=backend.name,
+                "finish the task", workspace_path, 1, backend_name=backend.name,
                 session_id=data["id"], inject_queue=inject_queue,
             )
             await asyncio.gather(*tasks)
@@ -276,7 +276,7 @@ class AgentContinuationTests(unittest.IsolatedAsyncioTestCase):
         prompts = []
         calls = 0
 
-        async def drive(_backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(_backend, _workspace_path, prompt, *_args, **_kwargs):
             nonlocal calls
             calls += 1
             prompts.append(prompt)
@@ -295,11 +295,11 @@ class AgentContinuationTests(unittest.IsolatedAsyncioTestCase):
             (flexible.JudgeVerdict(should_continue=True, next_instruction="finish stage two"), False),
             (flexible.JudgeVerdict(should_continue=False), False),
         ])
-        with tempfile.TemporaryDirectory() as ws:
-            artifact = os.path.join(ws, "result.txt")
+        with tempfile.TemporaryDirectory() as workspace_path:
+            artifact = os.path.join(workspace_path, "result.txt")
             with open(artifact, "w", encoding="utf-8") as output:
                 output.write("stage one artifact")
-            result = await self.run_turn(ws, drive, judge)
+            result = await self.run_turn(workspace_path, drive, judge)
         self.assertIn("Stage one completed", prompts[1])
         self.assertIn("finish stage two", prompts[1])
         self.assertEqual(result.text, "All stages completed")
@@ -318,7 +318,7 @@ class AgentContinuationTests(unittest.IsolatedAsyncioTestCase):
                 draft = "OPENING: retry.py fixed.\n" + "detail\n" * 3_000 + ending
                 prompts = []
 
-                async def drive(_backend, _ws, prompt, *_args, **_kwargs):
+                async def drive(_backend, _workspace_path, prompt, *_args, **_kwargs):
                     prompts.append(prompt)
                     return AgentResult(text=draft if len(prompts) == 1 else "remaining check done"), False
 
@@ -326,9 +326,9 @@ class AgentContinuationTests(unittest.IsolatedAsyncioTestCase):
                     (flexible.JudgeVerdict(True, "runtime evidence", "verify remaining runtime path"), False),
                     (flexible.JudgeVerdict(False), False),
                 ])
-                with tempfile.TemporaryDirectory() as ws:
-                    with mock.patch.object(agent.workspace_mod, "get_history_budget", return_value=500):
-                        await self.run_turn(ws, drive, judge)
+                with tempfile.TemporaryDirectory() as workspace_path:
+                    with mock.patch.object(agent.workspace_module, "get_history_budget", return_value=500):
+                        await self.run_turn(workspace_path, drive, judge)
                 self.assertEqual(len(prompts), 2)
                 excerpt = flexible.bounded_draft_excerpt(draft, limit=500)
                 self.assertEqual(len(excerpt), 500)
@@ -345,7 +345,7 @@ class AgentContinuationTests(unittest.IsolatedAsyncioTestCase):
         inject_queue = asyncio.Queue()
         calls = 0
 
-        async def drive(_backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(_backend, _workspace_path, prompt, *_args, **_kwargs):
             prompts.append(prompt)
             return AgentResult(text=f"draft {len(prompts)}"), False
 
@@ -359,8 +359,8 @@ class AgentContinuationTests(unittest.IsolatedAsyncioTestCase):
                 return flexible.JudgeVerdict(should_continue=False), True
             return flexible.JudgeVerdict(should_continue=False), False
 
-        with tempfile.TemporaryDirectory() as ws:
-            result = await self.run_turn(ws, drive, judge, inject_queue=inject_queue)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            result = await self.run_turn(workspace_path, drive, judge, inject_queue=inject_queue)
         self.assertEqual(len(prompts), 3)
         self.assertIn("also verify output", prompts[2])
         self.assertEqual(result.text, "draft 3")
@@ -369,7 +369,7 @@ class AgentContinuationTests(unittest.IsolatedAsyncioTestCase):
         inject_queue = _InjectQueue(maxsize=2)
         prompts = []
 
-        async def drive(_backend, _ws, prompt, *_args, **kwargs):
+        async def drive(_backend, _workspace_path, prompt, *_args, **kwargs):
             self.assertFalse(kwargs["close_inject_on_completion"])
             prompts.append(prompt)
             return AgentResult(text="reply"), False
@@ -379,8 +379,8 @@ class AgentContinuationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(inject_queue.put_if_active("new requirement"), "accepted")
             return flexible.JudgeVerdict(should_continue=False), False
 
-        with tempfile.TemporaryDirectory() as ws:
-            await self.run_turn(ws, drive, judge, inject_queue=inject_queue)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            await self.run_turn(workspace_path, drive, judge, inject_queue=inject_queue)
         self.assertEqual(len(prompts), 2)
         self.assertIn("new requirement", prompts[1])
         self.assertEqual(inject_queue.put_if_active("after completion"), "finished")
@@ -405,9 +405,9 @@ class AgentContinuationTests(unittest.IsolatedAsyncioTestCase):
                 if len(requests) == 1 else flexible.JudgeVerdict(False)
             ), False
 
-        with tempfile.TemporaryDirectory() as ws:
-            result = await self.run_turn(ws, drive, judge)
-            saved = session.load_session(ws, result.session_id)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            result = await self.run_turn(workspace_path, drive, judge)
+            saved = session.load_session(workspace_path, result.session_id)
             self.assertIn(injected_scope, saved["messages"][0]["content"])
         self.assertEqual(drives, 3)
         self.assertEqual(len(requests), 2)
@@ -417,8 +417,8 @@ class AgentContinuationTests(unittest.IsolatedAsyncioTestCase):
 
 class BotContinuationTests(unittest.IsolatedAsyncioTestCase):
     async def test_chained_turn_keeps_artifacts_usage_and_active_inject_queue(self):
-        with tempfile.TemporaryDirectory() as ws:
-            artifact = os.path.join(ws, "first.txt")
+        with tempfile.TemporaryDirectory() as workspace_path:
+            artifact = os.path.join(workspace_path, "first.txt")
             with open(artifact, "w", encoding="utf-8") as output:
                 output.write("first turn output")
             first = AgentResult(
@@ -438,10 +438,10 @@ class BotContinuationTests(unittest.IsolatedAsyncioTestCase):
                 return first if calls == 1 else second
 
             with (
-                mock.patch.object(bot, "_current_workspace_for_turn", new=mock.AsyncMock(return_value=ws)),
+                mock.patch.object(bot, "_current_workspace_for_turn", new=mock.AsyncMock(return_value=workspace_path)),
                 mock.patch.object(bot, "_send_result", new_callable=mock.AsyncMock) as send,
                 mock.patch.object(agent, "run", side_effect=run),
-                mock.patch.object(agent.workspace_mod, "get_run_config", return_value=("codex", None, None, "auto", "codex")),
+                mock.patch.object(agent.workspace_module, "get_run_config", return_value=("codex", None, None, "auto", "codex")),
             ):
                 await bot._run_turn("u1", "chat", "original task")
             result = send.await_args.args[2]
@@ -450,7 +450,7 @@ class BotContinuationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(event.kind == "attachment" and event.content == artifact for event in result.events))
 
     async def test_repeated_continuations_finish_original_job(self):
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             bot = OfflineBot(["u1"])
 
             calls = []
@@ -462,10 +462,10 @@ class BotContinuationTests(unittest.IsolatedAsyncioTestCase):
                 return AgentResult(text="Verified the entire deployment", events=[ChatEvent(kind="text", content="Verified the entire deployment")])
 
             with (
-                mock.patch.object(bot, "_current_workspace_for_turn", new=mock.AsyncMock(return_value=ws)),
+                mock.patch.object(bot, "_current_workspace_for_turn", new=mock.AsyncMock(return_value=workspace_path)),
                 mock.patch.object(bot, "_send_result", new_callable=mock.AsyncMock) as send,
                 mock.patch.object(agent, "run", side_effect=run),
-                mock.patch.object(agent.workspace_mod, "get_run_config", return_value=("codex", None, None, "auto", "codex")),
+                mock.patch.object(agent.workspace_module, "get_run_config", return_value=("codex", None, None, "auto", "codex")),
             ):
                 await bot._run_turn("u1", "chat", "original task")
             result = send.await_args.args[2]

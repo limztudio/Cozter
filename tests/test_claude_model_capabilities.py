@@ -4,7 +4,7 @@ import asyncio
 import unittest
 from unittest import mock
 
-from Cozter.backends_agent import claude_code as claude_code_mod
+from Cozter.backends_agent import claude_code as claude_code_module
 from Cozter.backends_agent.claude_code import ClaudeCodeBackend
 
 
@@ -53,7 +53,7 @@ class ClaudeModelCapabilityTests(unittest.TestCase):
     def test_opus_45_detached_launch_omits_unsupported_effort(self) -> None:
         async def run() -> None:
             with mock.patch.object(
-                claude_code_mod, "_run_claude_command",
+                claude_code_module, "_run_claude_command",
                 new=mock.AsyncMock(return_value=(0, "Backgrounded · task-123", "")),
             ) as launch:
                 task_id = await ClaudeCodeBackend().launch_detached(

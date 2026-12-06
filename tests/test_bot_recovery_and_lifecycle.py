@@ -35,10 +35,10 @@ class ReplyRecoveryQueueTests(unittest.IsolatedAsyncioTestCase):
         bot = OfflineBot(["user"])
         queue = bot._ensure_message_queue("user")
         queue.put_nowait(("", "", "stale-empty", False))
-        ran = []
-        with mock.patch.object(bot, "_run_turn", side_effect=lambda *args, **kwargs: ran.append((args, kwargs))):
+        ran_flag = []
+        with mock.patch.object(bot, "_run_turn", side_effect=lambda *args, **kwargs: ran_flag.append((args, kwargs))):
             await bot._drain_message_queue("user")
-        self.assertEqual(ran, [])
+        self.assertEqual(ran_flag, [])
         self.assertTrue(queue.empty())
 
     async def test_cancelled_attachment_upload_teardown_still_settles_and_reraises(self):

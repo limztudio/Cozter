@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from .. import config as cfg
+from .. import config as config_module
 from ._openai_agent import (
     MODEL_DISCOVERY_TIMEOUT_SEC as _MODEL_DISCOVERY_TIMEOUT_SEC,
     CachedOpenAIChatBackend,
@@ -181,7 +181,7 @@ class ZaiBackend(CachedOpenAIChatBackend):
         )
 
     def _base_url(self) -> str:
-        return cfg.get_zai_base_url()
+        return config_module.get_zai_base_url()
 
     def _effort_fields(
         self,
@@ -256,10 +256,10 @@ class ZaiBackend(CachedOpenAIChatBackend):
         return True
 
     def _max_retries(self) -> int:
-        return cfg.get_zai_max_retries()
+        return config_module.get_zai_max_retries()
 
     def _api_key(self) -> str:
-        return cfg.get_zai_api_key()
+        return config_module.get_zai_api_key()
 
     def _api_key_setting(self) -> str:
         return "zai_api_key"

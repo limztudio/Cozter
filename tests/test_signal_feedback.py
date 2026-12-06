@@ -68,8 +68,8 @@ class SignalFeedbackTests(unittest.IsolatedAsyncioTestCase):
         for caption in (r"\start", r"\START@Cozter", "/start"):
             with self.subTest(caption=caption):
                 bot = self.bot()
-                uid = bot._state_user_id("group")
-                bot._manually_paused.add(uid)
+                user_id = bot._state_user_id("group")
+                bot._manually_paused.add(user_id)
                 item = self.message(caption, local=False, sync=False)
                 item["envelope"]["dataMessage"]["attachments"] = [{"id": "a"}, {"id": "b"}]
                 with (
@@ -80,7 +80,7 @@ class SignalFeedbackTests(unittest.IsolatedAsyncioTestCase):
                     await bot._handle_received_item(item)
                 attachments.assert_not_awaited()
                 bot.dispatch_text.assert_not_awaited()
-                self.assertTrue(bot._holds_queue(uid))
+                self.assertTrue(bot._holds_queue(user_id))
                 send.assert_awaited_once_with("group", "Cozter bot is running.", rich=False)
 
     async def test_repeated_own_sync_echoes_are_not_consumed_and_survive_restart(self) -> None:
@@ -102,7 +102,7 @@ class SignalFeedbackTests(unittest.IsolatedAsyncioTestCase):
         await restarted._handle_received_item(self.message("Edited content", group="other-group"))
         restarted.dispatch_text.assert_awaited_once()
 
-    async def test_pre_send_fingerprint_handles_timeout_before_acknowledgement(self) -> None:
+    async def test_pre_send_fingerprint_handles_timeout_before_acknowledgment(self) -> None:
         sender = self.bot()
         sender._rpc_request.side_effect = TimeoutError("acknowledgement lost")
         with self.assertRaises(TimeoutError):
@@ -173,15 +173,15 @@ class SignalFeedbackTests(unittest.IsolatedAsyncioTestCase):
         bot = self.bot()
         bot.dispatch_text = SignalBot.dispatch_text.__get__(bot)
         handler = mock.AsyncMock()
-        uid = bot._state_user_id("group")
-        bot._expect_input(uid, handler)
+        user_id = bot._state_user_id("group")
+        bot._expect_input(user_id, handler)
         wrapped = "Directory does not exist:\nQueued (3/5000).\n\nPlease enter a valid directory (or /cancel):"
         nested = f"Directory does not exist:\n{wrapped}\n\nUse /open to choose from recent workspaces."
         for local in (True, False):
             for text in ("Queued (3/5000).", wrapped, nested):
                 await bot._handle_received_item(self.message(text, local=local, sync=local))
         handler.assert_not_awaited()
-        self.assertIn(uid, bot._pending_input)
+        self.assertIn(user_id, bot._pending_input)
         bot.dispatch_command.assert_not_awaited()
         self.assertFalse(os.path.exists(self.path))
         await bot._handle_received_item(self.message("C:\\MyWorkspace", timestamp=77777))

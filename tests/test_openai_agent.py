@@ -17,17 +17,17 @@ from unittest import mock
 
 from Cozter import skills
 from Cozter.backends_agent._http_process import HttpAgentProcess
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.backends_agent.base import AgentResult
 from Cozter.tests.helpers import EventCaptureProcess
 
 
 class OpenAIBackoffTests(unittest.TestCase):
     def test_backoff_honors_retry_after_and_caps(self) -> None:
-        self.assertEqual(oa._backoff_delay(1, 3.0), 3.0)
-        self.assertEqual(oa._backoff_delay(9, 100.0), 10.0)
-        self.assertGreaterEqual(oa._backoff_delay(3), oa._backoff_delay(1))
-        self.assertLessEqual(oa._backoff_delay(20), 10.0 * 1.25)
+        self.assertEqual(openai_agent._backoff_delay(1, 3.0), 3.0)
+        self.assertEqual(openai_agent._backoff_delay(9, 100.0), 10.0)
+        self.assertGreaterEqual(openai_agent._backoff_delay(3), openai_agent._backoff_delay(1))
+        self.assertLessEqual(openai_agent._backoff_delay(20), 10.0 * 1.25)
 
 
 class HttpAgentProcessCancellationTests(unittest.IsolatedAsyncioTestCase):
@@ -35,101 +35,101 @@ class HttpAgentProcessCancellationTests(unittest.IsolatedAsyncioTestCase):
         async def body() -> None:
             self.fail("a cancelled launch must not run")
 
-        coro = body()
-        proc = HttpAgentProcess("test")
-        proc.start(coro)
-        proc.kill()
-        self.assertEqual(await proc.wait(), 130)
-        self.assertEqual(proc.returncode, 130)
-        self.assertEqual(inspect.getcoroutinestate(coro), inspect.CORO_CLOSED)
-        self.assertEqual(await asyncio.wait_for(proc.stdout.read(), timeout=1), b"")
+        coroutine = body()
+        process = HttpAgentProcess("test")
+        process.start(coroutine)
+        process.kill()
+        self.assertEqual(await process.wait(), 130)
+        self.assertEqual(process.returncode, 130)
+        self.assertEqual(inspect.getcoroutinestate(coroutine), inspect.CORO_CLOSED)
+        self.assertEqual(await asyncio.wait_for(process.stdout.read(), timeout=1), b"")
 
 
 class OpenAIRetryLoopTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._orig_once = oa._stream_once
-        self._orig_delay = oa._backoff_delay
+        self._original_once = openai_agent._stream_once
+        self._original_delay = openai_agent._backoff_delay
 
         def _no_delay(*args, **kwargs) -> float:
             return 0.0
 
-        oa._backoff_delay = _no_delay
+        openai_agent._backoff_delay = _no_delay
 
     def tearDown(self) -> None:
-        oa._stream_once = self._orig_once
-        oa._backoff_delay = self._orig_delay
+        openai_agent._stream_once = self._original_once
+        openai_agent._backoff_delay = self._original_delay
 
     def _run(self, once) -> tuple:
-        oa._stream_once = once
-        return asyncio.run(oa._stream_completion(
+        openai_agent._stream_once = once
+        return asyncio.run(openai_agent._stream_completion(
             "http://x/chat/completions", {}, {}, 2, "test",
         ))
 
     def test_retries_then_succeeds(self) -> None:
-        calls = {"n": 0}
+        calls = {"count": 0}
 
         async def once(*args, **kwargs):
-            calls["n"] += 1
-            if calls["n"] < 3:
-                raise oa._RetryableError("boom")
+            calls["count"] += 1
+            if calls["count"] < 3:
+                raise openai_agent._RetryableError("boom")
             return "ok", "", []
 
         self.assertEqual(self._run(once), ("ok", "", []))
-        self.assertEqual(calls["n"], 3)
+        self.assertEqual(calls["count"], 3)
 
     def test_retry_discards_partial_reasoning_from_failed_stream(self) -> None:
-        failed = SseResponse([
+        failed = FakeSseResponse([
             b'data: {"choices":[{"delta":{"reasoning_content":"old"}}]}\n\n',
         ])
-        succeeded = SseResponse([
+        succeeded = FakeSseResponse([
             b'data: {"choices":[{"delta":{"reasoning_content":"new"}}]}\n\n'
             b'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n'
             b'data: [DONE]\n\n',
         ])
         with (
             mock.patch.object(
-                oa.aiohttp,
+                openai_agent.aiohttp,
                 "ClientSession",
-                side_effect=[SseSession(failed), SseSession(succeeded)],
+                side_effect=[FakeSseSession(failed), FakeSseSession(succeeded)],
             ),
-            mock.patch.object(oa, "_backoff_delay", return_value=0.0),
+            mock.patch.object(openai_agent, "_backoff_delay", return_value=0.0),
         ):
-            result = asyncio.run(oa._stream_completion(
+            result = asyncio.run(openai_agent._stream_completion(
                 "http://x/chat/completions", {}, {}, 1, "test",
             ))
 
         self.assertEqual(result, ("answer", "new", []))
 
     def test_gives_up_after_max_retries(self) -> None:
-        calls = {"n": 0}
+        calls = {"count": 0}
 
         async def once(*args, **kwargs):
-            calls["n"] += 1
-            raise oa._RetryableError("always fails")
+            calls["count"] += 1
+            raise openai_agent._RetryableError("always fails")
 
         with self.assertRaises(RuntimeError):
             self._run(once)
-        self.assertEqual(calls["n"], 3)
+        self.assertEqual(calls["count"], 3)
 
     def test_exhausted_transport_retry_surfaces_translated_error(self) -> None:
         async def once(*args, **kwargs):
             try:
                 raise TimeoutError("read timed out")
             except TimeoutError as exc:
-                raise oa._RetryableError("provider timed out") from exc
+                raise openai_agent._RetryableError("provider timed out") from exc
 
         with self.assertRaisesRegex(RuntimeError, r"test request timed out"):
             self._run(once)
 
     def test_sse_null_error_field_does_not_abort_valid_stream(self) -> None:
-        response = SseResponse([
+        response = FakeSseResponse([
             b'data: {"choices":[{"delta":{"content":"ok"}}],"error":null}\n\n',
             b'data: [DONE]\n\n',
         ])
         with mock.patch.object(
-            oa.aiohttp, "ClientSession", side_effect=[SseSession(response)],
+            openai_agent.aiohttp, "ClientSession", side_effect=[FakeSseSession(response)],
         ):
-            result = asyncio.run(oa._stream_completion(
+            result = asyncio.run(openai_agent._stream_completion(
                 "http://x/chat/completions", {}, {}, 0, "test",
             ))
         self.assertEqual(result, ("ok", "", []))
@@ -177,7 +177,7 @@ class _ReadableContent(_SseContent):
         return chunk[:size]
 
 
-class SseResponse:
+class FakeSseResponse:
     def __init__(self, chunks: list[bytes]) -> None:
         self.status = 200
         self.headers: dict[str, str] = {}
@@ -193,8 +193,8 @@ class SseResponse:
         return ""
 
 
-class SseSession:
-    def __init__(self, response: SseResponse) -> None:
+class FakeSseSession:
+    def __init__(self, response: FakeSseResponse) -> None:
         self._response = response
 
     async def __aenter__(self):
@@ -203,7 +203,7 @@ class SseSession:
     async def __aexit__(self, exc_type, exc, traceback) -> None:
         return None
 
-    def post(self, *args, **kwargs) -> SseResponse:
+    def post(self, *args, **kwargs) -> FakeSseResponse:
         return self._response
 
 
@@ -212,10 +212,10 @@ class OpenAIStreamShapeTests(unittest.TestCase):
         async def collect() -> None:
             content = _SseContent([b"x" * 2048, b"\nvalid\n"])
             with (
-                mock.patch.object(oa, "_MAX_SSE_LINE_BYTES", 1024),
-                self.assertRaisesRegex(oa._SseEventTooLargeError, "SSE line exceeded"),
+                mock.patch.object(openai_agent, "_MAX_SSE_LINE_BYTES", 1024),
+                self.assertRaisesRegex(openai_agent._SseEventTooLargeError, "SSE line exceeded"),
             ):
-                _ = [line async for line in oa._iter_sse_lines(content)]
+                _ = [line async for line in openai_agent._iter_sse_lines(content)]
 
         asyncio.run(collect())
 
@@ -229,27 +229,27 @@ class OpenAIStreamShapeTests(unittest.TestCase):
             }]}}]},
         ]
         with (
-            mock.patch.object(oa, "_MAX_SSE_LINE_BYTES", 200),
-            self.assertRaisesRegex(oa._RetryableError, "SSE line exceeded"),
+            mock.patch.object(openai_agent, "_MAX_SSE_LINE_BYTES", 200),
+            self.assertRaisesRegex(openai_agent._RetryableError, "SSE line exceeded"),
         ):
             self._stream(events)
 
     def test_stream_once_runs_without_wall_clock_timeout(self) -> None:
         captured: list[object] = []
 
-        class RecordingSession(SseSession):
+        class _RecordingSseSession(FakeSseSession):
             def post(self, *args, **kwargs):
                 captured.append(kwargs.get("timeout"))
                 return super().post(*args, **kwargs)
 
-        response = SseResponse([
+        response = FakeSseResponse([
             b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n'
             b'data: [DONE]\n\n',
         ])
         with mock.patch.object(
-            oa.aiohttp, "ClientSession", return_value=RecordingSession(response),
+            openai_agent.aiohttp, "ClientSession", return_value=_RecordingSseSession(response),
         ):
-            text, _, _ = asyncio.run(oa._stream_once(
+            text, _, _ = asyncio.run(openai_agent._stream_once(
                 "http://x/chat/completions", {}, {}, "test",
             ))
         self.assertEqual(text, "ok")
@@ -268,10 +268,10 @@ class OpenAIStreamShapeTests(unittest.TestCase):
         ]
         if include_done:
             lines.append(b"data: [DONE]\n\n")
-        response = SseResponse([b"".join(lines)])
-        session = SseSession(response)
-        with mock.patch.object(oa.aiohttp, "ClientSession", return_value=session):
-            return asyncio.run(oa._stream_once(
+        response = FakeSseResponse([b"".join(lines)])
+        session = FakeSseSession(response)
+        with mock.patch.object(openai_agent.aiohttp, "ClientSession", return_value=session):
+            return asyncio.run(openai_agent._stream_once(
                 "http://x/chat/completions", {}, {}, "test",
             ))
 
@@ -389,13 +389,13 @@ class OpenAIStreamShapeTests(unittest.TestCase):
 
     def test_http_errors_preserve_bodies_within_the_preview_cap(self) -> None:
         async def stream(status: int, body: str) -> None:
-            response = SseResponse([])
+            response = FakeSseResponse([])
             response.status = status
             response.content = _ReadableContent([body.encode()])
             with mock.patch.object(
-                oa.aiohttp, "ClientSession", return_value=SseSession(response),
+                openai_agent.aiohttp, "ClientSession", return_value=FakeSseSession(response),
             ), self.assertRaises(RuntimeError) as raised:
-                await oa._stream_once("http://x/chat/completions", {}, {}, "test")
+                await openai_agent._stream_once("http://x/chat/completions", {}, {}, "test")
             self.assertEqual(str(raised.exception), f"test returned HTTP {status}: {body}")
 
         for status, lengths in ((400, (489, 490, 500)), (429, (189, 190, 200))):
@@ -406,30 +406,30 @@ class OpenAIStreamShapeTests(unittest.TestCase):
     def test_http_error_body_read_is_bounded(self) -> None:
         async def stream() -> None:
             content = _ReadableContent([
-                b"x" * (oa._MAX_HTTP_ERROR_BODY_BYTES * 2),
+                b"x" * (openai_agent._MAX_HTTP_ERROR_BODY_BYTES * 2),
             ])
-            response = SseResponse([])
+            response = FakeSseResponse([])
             response.status = 400
             response.content = content
-            session = SseSession(response)
+            session = FakeSseSession(response)
             with mock.patch.object(
-                oa.aiohttp, "ClientSession", return_value=session,
+                openai_agent.aiohttp, "ClientSession", return_value=session,
             ), self.assertRaisesRegex(RuntimeError, "HTTP 400"):
-                await oa._stream_once(
+                await openai_agent._stream_once(
                     "http://x/chat/completions", {}, {}, "test",
                 )
             self.assertEqual(
-                content.read_sizes, [oa._MAX_HTTP_ERROR_BODY_BYTES],
+                content.read_sizes, [openai_agent._MAX_HTTP_ERROR_BODY_BYTES],
             )
             self.assertEqual(
-                len(content._chunks[0]), oa._MAX_HTTP_ERROR_BODY_BYTES,
+                len(content._chunks[0]), openai_agent._MAX_HTTP_ERROR_BODY_BYTES,
             )
 
         asyncio.run(stream())
 
     def test_eof_without_completion_marker_is_retryable(self) -> None:
         with self.assertRaisesRegex(
-            oa._RetryableError, "before a completion marker",
+            openai_agent._RetryableError, "before a completion marker",
         ):
             self._stream([
                 {
@@ -493,7 +493,7 @@ class OpenAIStreamShapeTests(unittest.TestCase):
                 ) as raised:
                     self._stream(events)
                 # Filtering is deterministic; do not automatically retry it.
-                self.assertNotIsInstance(raised.exception, oa._RetryableError)
+                self.assertNotIsInstance(raised.exception, openai_agent._RetryableError)
 
     def test_content_filter_keeps_text_without_tool_calls(self) -> None:
         text, reasoning, tool_calls = self._stream([{"choices": [{
@@ -511,15 +511,15 @@ class OpenAIStreamShapeTests(unittest.TestCase):
             }
             with (
                 self.subTest(field=field),
-                mock.patch.object(oa, "_MAX_COMPLETION_TEXT_BYTES", 8),
-                mock.patch.object(oa, "_MAX_COMPLETION_REASONING_BYTES", 8),
-                mock.patch.object(oa, "_MAX_TOOL_ARGUMENT_BYTES", 8),
+                mock.patch.object(openai_agent, "_MAX_COMPLETION_TEXT_BYTES", 8),
+                mock.patch.object(openai_agent, "_MAX_COMPLETION_REASONING_BYTES", 8),
+                mock.patch.object(openai_agent, "_MAX_TOOL_ARGUMENT_BYTES", 8),
                 self.assertRaisesRegex(RuntimeError, "content_filter") as raised,
             ):
                 self._stream([{"choices": [{
                     "delta": delta, "finish_reason": "content_filter",
                 }]}])
-            self.assertNotIsInstance(raised.exception, oa._RetryableError)
+            self.assertNotIsInstance(raised.exception, openai_agent._RetryableError)
 
     def test_multiline_sse_data_event_is_decoded_once(self) -> None:
         async def stream() -> tuple[str, str, list[dict]]:
@@ -528,13 +528,13 @@ class OpenAIStreamShapeTests(unittest.TestCase):
                 b'data: [{"delta":{"content":"hello"}}]}\n\n'
                 b'data: [DONE]\n\n',
             ])
-            response = SseResponse([])
+            response = FakeSseResponse([])
             response.content = content
-            session = SseSession(response)
+            session = FakeSseSession(response)
             with mock.patch.object(
-                oa.aiohttp, "ClientSession", return_value=session,
+                openai_agent.aiohttp, "ClientSession", return_value=session,
             ):
-                return await oa._stream_once(
+                return await openai_agent._stream_once(
                     "http://x/chat/completions", {}, {}, "test",
                 )
 
@@ -550,12 +550,12 @@ class OpenAIStreamShapeTests(unittest.TestCase):
                 b"data: def\n\n",
             ])
             with (
-                mock.patch.object(oa, "_MAX_SSE_EVENT_BYTES", 5),
+                mock.patch.object(openai_agent, "_MAX_SSE_EVENT_BYTES", 5),
                 self.assertRaisesRegex(
-                    oa._SseEventTooLargeError, "event exceeded",
+                    openai_agent._SseEventTooLargeError, "event exceeded",
                 ),
             ):
-                _ = [event async for event in oa._iter_sse_events(content)]
+                _ = [event async for event in openai_agent._iter_sse_events(content)]
 
         asyncio.run(collect())
 
@@ -565,9 +565,9 @@ class OpenAIStreamShapeTests(unittest.TestCase):
             {"choices": [{"delta": {"content": "efgh"}}]},
         ]
         with (
-            mock.patch.object(oa, "_MAX_COMPLETION_TEXT_BYTES", 7),
+            mock.patch.object(openai_agent, "_MAX_COMPLETION_TEXT_BYTES", 7),
             self.assertRaisesRegex(
-                oa._RetryableError, "completion text exceeded",
+                openai_agent._RetryableError, "completion text exceeded",
             ),
         ):
             self._stream(events)
@@ -578,9 +578,9 @@ class OpenAIStreamShapeTests(unittest.TestCase):
             {"choices": [{"delta": {"reasoning_content": "efgh"}}]},
         ]
         with (
-            mock.patch.object(oa, "_MAX_COMPLETION_REASONING_BYTES", 7),
+            mock.patch.object(openai_agent, "_MAX_COMPLETION_REASONING_BYTES", 7),
             self.assertRaisesRegex(
-                oa._RetryableError, "completion reasoning exceeded",
+                openai_agent._RetryableError, "completion reasoning exceeded",
             ),
         ):
             self._stream(events)
@@ -612,9 +612,9 @@ class OpenAIStreamShapeTests(unittest.TestCase):
             },
         ]
         with (
-            mock.patch.object(oa, "_MAX_TOOL_ARGUMENT_BYTES", 7),
+            mock.patch.object(openai_agent, "_MAX_TOOL_ARGUMENT_BYTES", 7),
             self.assertRaisesRegex(
-                oa._RetryableError, "tool-call arguments exceeded",
+                openai_agent._RetryableError, "tool-call arguments exceeded",
             ),
         ):
             self._stream(argument_events)
@@ -640,10 +640,10 @@ class OpenAIStreamShapeTests(unittest.TestCase):
             {"choices": [{"delta": {"reasoning_content": "defg"}}]},
         ]
         with (
-            mock.patch.object(oa, "_MAX_COMPLETION_TEXT_BYTES", 10),
-            mock.patch.object(oa, "_MAX_COMPLETION_REASONING_BYTES", 10),
-            mock.patch.object(oa, "_MAX_TOOL_ARGUMENT_BYTES", 10),
-            mock.patch.object(oa, "_MAX_COMPLETION_BUFFER_BYTES", 6),
+            mock.patch.object(openai_agent, "_MAX_COMPLETION_TEXT_BYTES", 10),
+            mock.patch.object(openai_agent, "_MAX_COMPLETION_REASONING_BYTES", 10),
+            mock.patch.object(openai_agent, "_MAX_TOOL_ARGUMENT_BYTES", 10),
+            mock.patch.object(openai_agent, "_MAX_COMPLETION_BUFFER_BYTES", 6),
         ):
             for source, events in (
                 ("tool arguments", buffer_events),
@@ -652,7 +652,7 @@ class OpenAIStreamShapeTests(unittest.TestCase):
                 with (
                     self.subTest(source=source),
                     self.assertRaisesRegex(
-                        oa._RetryableError, "completion buffers exceeded",
+                        openai_agent._RetryableError, "completion buffers exceeded",
                     ),
                 ):
                     self._stream(events)
@@ -677,8 +677,8 @@ class OpenAIStreamShapeTests(unittest.TestCase):
         )
         for setting, tool_call, message in cases:
             with self.subTest(setting=setting), mock.patch.object(
-                oa, setting, 3,
-            ), self.assertRaisesRegex(oa._RetryableError, message):
+                openai_agent, setting, 3,
+            ), self.assertRaisesRegex(openai_agent._RetryableError, message):
                 self._stream([{
                     "choices": [{"delta": {
                         "tool_calls": [{"index": 0, **tool_call}],
@@ -700,9 +700,9 @@ class OpenAIStreamShapeTests(unittest.TestCase):
             for attempt in range(3)
         ]
         with (
-            mock.patch.object(oa, "_MAX_TOOL_CALLS_PER_COMPLETION", 2),
+            mock.patch.object(openai_agent, "_MAX_TOOL_CALLS_PER_COMPLETION", 2),
             self.assertRaisesRegex(
-                oa._RetryableError, "completion exceeded 2 tool calls",
+                openai_agent._RetryableError, "completion exceeded 2 tool calls",
             ),
         ):
             self._stream(events)
@@ -713,11 +713,11 @@ class OpenAIStreamShapeTests(unittest.TestCase):
             None, "bad", [], {"index": True}, {"index": "0"},
         )
         for delta in malformed_deltas:
-            oa._merge_tool_call(buffers, delta)
+            openai_agent._merge_tool_call(buffers, delta)
         self.assertEqual(buffers, {})
 
 
-class _ToolLimitBackend(oa.OpenAIChatBackend):
+class _ToolLimitBackend(openai_agent.OpenAIChatBackend):
     name = "limit-test"
 
     def __init__(self, *, auto_continue: bool) -> None:
@@ -777,25 +777,25 @@ async def _execute_ok(name, _args, _workspace_path, _approval, _emit):
 
 
 def _run_tool_fixture(stream, execute_tool, backend=None) -> EventCaptureProcess:
-    oa._stream_completion = stream
-    oa.tools.execute_tool = execute_tool
-    proc = EventCaptureProcess()
+    openai_agent._stream_completion = stream
+    openai_agent.tools.execute_tool = execute_tool
+    process = EventCaptureProcess()
     if backend is None:
         backend = _ToolLimitBackend(auto_continue=False)
     asyncio.run(backend._run_agent(
-        proc, "/tmp", "work", None, "auto", False, 0,
+        process, "/tmp", "work", None, "auto", False, 0,
     ))
-    return proc
+    return process
 
 
 class OpenAIToolLimitTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._orig_stream = oa._stream_completion
-        self._orig_execute = oa.tools.execute_tool
+        self._orig_stream = openai_agent._stream_completion
+        self._orig_execute = openai_agent.tools.execute_tool
 
     def tearDown(self) -> None:
-        oa._stream_completion = self._orig_stream
-        oa.tools.execute_tool = self._orig_execute
+        openai_agent._stream_completion = self._orig_stream
+        openai_agent.tools.execute_tool = self._orig_execute
 
     def test_auto_continue_keeps_tools_enabled_after_limit(self) -> None:
         calls: list[dict] = []
@@ -811,7 +811,7 @@ class OpenAIToolLimitTests(unittest.TestCase):
             emit({"type": "tool_use", "name": name, "input": args})
             return f"{name} ok"
 
-        proc = _run_tool_fixture(stream, execute_tool, _ToolLimitBackend(auto_continue=True))
+        process = _run_tool_fixture(stream, execute_tool, _ToolLimitBackend(auto_continue=True))
 
         self.assertEqual(len(calls), 3)
         self.assertTrue(all("tools" in payload for payload in calls))
@@ -820,7 +820,7 @@ class OpenAIToolLimitTests(unittest.TestCase):
             calls[1]["messages"][-1]["content"],
         )
         self.assertEqual(
-            [event for event in proc.events if event.get("type") == "assistant_text"],
+            [event for event in process.events if event.get("type") == "assistant_text"],
             [{"type": "assistant_text", "text": "done"}],
         )
 
@@ -834,7 +834,7 @@ class OpenAIToolLimitTests(unittest.TestCase):
                 return "", "", [make_tool_call("call-1", "x.txt")]
             return "", "", []
 
-        proc = _run_tool_fixture(stream, _execute_ok)
+        process = _run_tool_fixture(stream, _execute_ok)
 
         self.assertEqual(len(calls), 2)
         self.assertIn("tools", calls[0])
@@ -842,7 +842,7 @@ class OpenAIToolLimitTests(unittest.TestCase):
         self.assertTrue(any(
             event.get("type") == "error"
             and "exceeded 1 tool-call turns" in event.get("message", "")
-            for event in proc.events
+            for event in process.events
         ))
 
     def test_segment_cap_preserves_final_report_and_marks_terminal_budget(self) -> None:
@@ -855,16 +855,16 @@ class OpenAIToolLimitTests(unittest.TestCase):
                 return "", "", [make_tool_call(f"call-{len(calls)}", f"file-{len(calls)}.txt")]
             return "Repair completed; final verification remains.", "", []
 
-        oa._stream_completion = stream
-        oa.tools.execute_tool = mock.AsyncMock(return_value="read evidence")
+        openai_agent._stream_completion = stream
+        openai_agent.tools.execute_tool = mock.AsyncMock(return_value="read evidence")
         backend = _ToolLimitBackend(auto_continue=True)
         with mock.patch.object(backend, "_max_segments", return_value=2):
-            proc = EventCaptureProcess()
+            process = EventCaptureProcess()
             asyncio.run(backend._run_agent(
-                proc, "/tmp", "work", None, "full", False, 100,
+                process, "/tmp", "work", None, "full", False, 100,
             ))
         result = AgentResult()
-        for event in proc.events:
+        for event in process.events:
             backend.parse_event(event, result)
         self.assertEqual(len(calls), 3)
         self.assertNotIn("tools", calls[-1])
@@ -893,17 +893,17 @@ class OpenAIToolLimitTests(unittest.TestCase):
             calls.append(copy.deepcopy(args[1]))
             return "done", "", []
 
-        oa._stream_completion = stream
-        proc = EventCaptureProcess()
+        openai_agent._stream_completion = stream
+        process = EventCaptureProcess()
         asyncio.run(_NoToolBackend(auto_continue=False)._run_agent(
-            proc, "/tmp", "work", None, "auto", False, 0,
+            process, "/tmp", "work", None, "auto", False, 0,
         ))
 
         self.assertEqual(len(calls), 1)
         self.assertNotIn("tools", calls[0])
         self.assertNotIn("tool_choice", calls[0])
         self.assertEqual(
-            [event["text"] for event in proc.events
+            [event["text"] for event in process.events
              if event.get("type") == "assistant_text"],
             ["done"],
         )
@@ -926,7 +926,7 @@ class OpenAIToolLimitTests(unittest.TestCase):
         async def execute_tool(name, args, workspace_path, approval, emit):
             return f"{name} result"
 
-        proc = _run_tool_fixture(stream, execute_tool, _ReasoningToolBackend(auto_continue=False))
+        process = _run_tool_fixture(stream, execute_tool, _ReasoningToolBackend(auto_continue=False))
 
         self.assertEqual(calls[0]["thinking"], {
             "type": "enabled", "clear_thinking": False,
@@ -948,7 +948,7 @@ class OpenAIToolLimitTests(unittest.TestCase):
             "content": "read_file result",
         })
         self.assertEqual(
-            [event["text"] for event in proc.events
+            [event["text"] for event in process.events
              if event.get("type") == "assistant_text"],
             ["Checking the file.", "Done."],
         )
@@ -966,16 +966,16 @@ class OpenAIToolLimitTests(unittest.TestCase):
             executed = True
             return "unexpected"
 
-        oa._stream_completion = stream
-        oa.tools.execute_tool = execute_tool
+        openai_agent._stream_completion = stream
+        openai_agent.tools.execute_tool = execute_tool
 
-        proc = EventCaptureProcess()
+        process = EventCaptureProcess()
         with (
-            mock.patch.object(oa, "_MAX_AGENT_MESSAGE_BYTES", 9_000),
+            mock.patch.object(openai_agent, "_MAX_AGENT_MESSAGE_BYTES", 9_000),
             mock.patch.object(skills, "current_catalog", return_value=skills.SkillCatalog("/tmp", (), ())),
         ):
             asyncio.run(_ToolLimitBackend(auto_continue=False)._run_agent(
-                proc, "/tmp", "work", None, "auto", False, 0,
+                process, "/tmp", "work", None, "auto", False, 0,
             ))
 
         self.assertEqual(len(calls), 1)
@@ -983,22 +983,22 @@ class OpenAIToolLimitTests(unittest.TestCase):
         self.assertTrue(any(
             event.get("type") == "error"
             and "conversation exceeded" in event.get("message", "")
-            for event in proc.events
+            for event in process.events
         ))
 
 
-class OpenAIParallelToolTests(unittest.TestCase):
+class OpenAIRepeatedToolCallTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._orig_stream = oa._stream_completion
-        self._orig_execute = oa.tools.execute_tool
+        self._original_stream = openai_agent._stream_completion
+        self._original_execute = openai_agent.tools.execute_tool
 
     def tearDown(self) -> None:
-        oa._stream_completion = self._orig_stream
-        oa.tools.execute_tool = self._orig_execute
+        openai_agent._stream_completion = self._original_stream
+        openai_agent.tools.execute_tool = self._original_execute
 
     def test_repeat_skipped_without_execution(self) -> None:
         payloads: list[dict] = []
-        ran = 0
+        execution_count = 0
 
         async def stream(*args, **kwargs):
             payloads.append(copy.deepcopy(args[1]))
@@ -1006,22 +1006,22 @@ class OpenAIParallelToolTests(unittest.TestCase):
                 duplicate_call = make_tool_call("c-base", "x.txt")
                 batch = []
                 for attempt in range(4):
-                    one = copy.deepcopy(duplicate_call)
-                    one["id"] = f"c{attempt}"
-                    batch.append(one)
+                    call_item = copy.deepcopy(duplicate_call)
+                    call_item["id"] = f"c{attempt}"
+                    batch.append(call_item)
                 return "", "", batch
             return "done", "", []
 
         async def execute_tool(name, args, workspace_path, approval, emit):
-            nonlocal ran
-            ran += 1
+            nonlocal execution_count
+            execution_count += 1
             return f"{name} ok"
 
         _run_tool_fixture(stream, execute_tool)
 
-        self.assertEqual(ran, 3)
+        self.assertEqual(execution_count, 3)
         tool_messages = [
-            msg for msg in payloads[1]["messages"] if msg.get("role") == "tool"
+            message for message in payloads[1]["messages"] if message.get("role") == "tool"
         ]
         self.assertEqual(len(tool_messages), 4)
         self.assertIn("Skipped", tool_messages[3].get("content", ""))
@@ -1029,7 +1029,7 @@ class OpenAIParallelToolTests(unittest.TestCase):
 
 class OpenAIToolPermissionTests(unittest.TestCase):
     def test_tool_schema_fails_closed_for_unknown_permission(self) -> None:
-        self.assertIsNone(oa._tools_for_approval("unexpected", False))
+        self.assertIsNone(openai_agent._tools_for_approval("unexpected", False))
 
 
 if __name__ == "__main__":

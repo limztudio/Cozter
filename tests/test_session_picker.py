@@ -54,9 +54,9 @@ class SessionPickerTests(unittest.TestCase):
         self.assertIn("truncated previews", router.ROUTER_PROMPT)
 
     def test_router_tiny_budget_keeps_visible_cut(self) -> None:
-        out = router._truncate_router_text("N" * 5_000, 10)
-        self.assertLessEqual(len(out), 10)
-        self.assertIn("…", out)
+        output = router._truncate_router_text("N" * 5_000, 10)
+        self.assertLessEqual(len(output), 10)
+        self.assertIn("…", output)
 
     def test_router_long_term_overflow_is_marked(self) -> None:
         block = router._build_session_block({

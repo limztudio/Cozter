@@ -14,7 +14,7 @@ from Cozter.utils import close_subprocess_pipe, kill_and_wait
 
 class BashProgressTests(unittest.IsolatedAsyncioTestCase):
     async def test_heartbeat_is_not_reported_as_useful_output(self):
-        proc = await create_python_script_process(
+        process = await create_python_script_process(
             'import time;time.sleep(.18);print("completed output",flush=True)'
         )
         try:
@@ -24,7 +24,7 @@ class BashProgressTests(unittest.IsolatedAsyncioTestCase):
                 self.assertLogs("Cozter.performance", level="INFO") as capture,
             ):
                 result, truncated, incomplete = await asyncio.wait_for(
-                    bash._read_command_output(proc, 4096), 3,
+                    bash._read_command_output(process, 4096), 3,
                 )
             self.assertGreaterEqual(len(capture.output), 2)
             self.assertTrue(all("outcome=running" in line for line in capture.output))
@@ -34,9 +34,9 @@ class BashProgressTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(truncated)
             self.assertFalse(incomplete)
         finally:
-            await kill_and_wait(proc)
-            close_subprocess_pipe(proc, 1)
-            close_subprocess_pipe(proc, 2)
+            await kill_and_wait(process)
+            close_subprocess_pipe(process, 1)
+            close_subprocess_pipe(process, 2)
 
     async def test_unconfigured_quiet_tool_keeps_running_without_diagnosis(self):
         started, release = asyncio.Event(), asyncio.Event()
@@ -66,19 +66,19 @@ class BashProgressTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_heartbeat_wait_does_not_delay_tool_cancellation(self):
         tool = bash.BashTool()
-        proc = await create_python_script_process('import time;time.sleep(30)')
+        process = await create_python_script_process('import time;time.sleep(30)')
         try:
-            with tempfile.TemporaryDirectory() as ws:
+            with tempfile.TemporaryDirectory() as workspace_path:
                 with (mock.patch.object(bash, "_BASH_PROGRESS_INTERVAL_SEC", .02),
-                      mock.patch.object(bash, "_spawn_command", return_value=proc) as spawn):
-                    command = asyncio.create_task(tool.run(ws, {"command": "owned quiet child"}))
+                      mock.patch.object(bash, "_spawn_command", return_value=process) as spawn):
+                    command = asyncio.create_task(tool.run(workspace_path, {"command": "owned quiet child"}))
                     await asyncio.sleep(.05)
                     spawn.assert_awaited_once()
                     command.cancel()
                     with self.assertRaises(asyncio.CancelledError):
                         await asyncio.wait_for(command, 3)
-                    self.assertIsNotNone(proc.returncode)
+                    self.assertIsNotNone(process.returncode)
         finally:
-            await kill_and_wait(proc)
-            close_subprocess_pipe(proc, 1)
-            close_subprocess_pipe(proc, 2)
+            await kill_and_wait(process)
+            close_subprocess_pipe(process, 1)
+            close_subprocess_pipe(process, 2)

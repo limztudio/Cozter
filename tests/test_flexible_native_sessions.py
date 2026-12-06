@@ -17,16 +17,11 @@ CASES = native_turns.CASES
 _SERIAL_PLAN = "[PLAN]\n1. [low] Inspect the requested target.\n2. [high] Repair and verify it.\n[/PLAN]"
 
 
-class FlexibleNativeSessionsTests(unittest.IsolatedAsyncioTestCase):
-    _started = staticmethod(native_turns.NativeSessionTurnsTests._started)
-    _answer = staticmethod(native_turns.NativeSessionTurnsTests._answer)
-    _missing = staticmethod(native_turns.NativeSessionTurnsTests._missing)
-    _turn = native_turns.NativeSessionTurnsTests._turn
-
+class FlexibleNativeSessionsMixin(native_turns.NativeSessionTurnsMixin):
     async def asyncSetUp(self):
         # Reuse the direct-turn fixture's offline boundaries, not its tests.
         # Real agent.run, native record selection, launch argv and events stay active.
-        await native_turns.NativeSessionTurnsTests.asyncSetUp(self)
+        await super().asyncSetUp()
         self.backends[flexible.BACKEND_NAME] = SimpleNamespace(name=flexible.BACKEND_NAME)
         self.models[flexible.BACKEND_NAME] = "unused-flexible-model"
         self.tiers = {tier: ("codex", self.models["codex"]) for tier in flexible.TIERS}
@@ -36,7 +31,7 @@ class FlexibleNativeSessionsTests(unittest.IsolatedAsyncioTestCase):
         self.parallel_barrier = None
         self.parallel_started = 0
         self.enterContext(mock.patch.object(
-            agent.workspace_mod, "get_flexible_run_config", side_effect=lambda _ws: self.tiers,
+            agent.workspace_module, "get_flexible_run_config", side_effect=lambda _workspace_path: self.tiers,
         ))
         self.enterContext(mock.patch.object(
             agent.config, "get_flexible_max_parallel_workers", return_value=3,
@@ -45,17 +40,17 @@ class FlexibleNativeSessionsTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(mock.patch.object(agent.colony, "get_items", return_value=["COLONY-CONTEXT-MARKER"]))
 
     def _conversation(self):
-        sid = native_turns.NativeSessionTurnsTests._conversation(self)
-        data = session.load_session(self.ws, sid)
+        session_id = super()._conversation()
+        data = session.load_session(self.workspace_path, session_id)
         data["summary"] = "SUMMARY-CONTEXT-MARKER"
         data["long_term"] = ["MEMORY-CONTEXT-MARKER"]
-        session.save_session(self.ws, sid, data)
-        return sid
+        session.save_session(self.workspace_path, session_id, data)
+        return session_id
 
     def _select_workers(self, name):
         self.tiers = {tier: (name, self.models[name]) for tier in flexible.TIERS}
 
-    async def _internal(self, _backend, _ws, prompt, _model, *, label, **_kwargs):
+    async def _internal(self, _backend, _workspace_path, prompt, _model, *, label, **_kwargs):
         self.assertIsNone(execution_state.current_run())
         if label == "Flexible planner":
             self.planner_prompts.append(prompt)
@@ -109,14 +104,15 @@ class FlexibleNativeSessionsTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await backend.cleanup_process(process)
 
+class FlexibleNativeSessionsTests(FlexibleNativeSessionsMixin, unittest.IsolatedAsyncioTestCase):
     async def test_all_four_reuse_native_writer_across_roles_and_completed_flexible_jobs(self):
-        for module, cls, _model in CASES:
-            with self.subTest(backend=cls.name):
-                self._select_workers(cls.name)
+        for module, backend_class, _model in CASES:
+            with self.subTest(backend=backend_class.name):
+                self._select_workers(backend_class.name)
                 self.plan = _SERIAL_PLAN
-                sid = self._conversation()
+                session_id = self._conversation()
                 start = len(self.attempts)
-                first = await self._turn("flexible", "FIRST-FLEXIBLE-REQUEST", sid=sid)
+                first = await self._turn("flexible", "FIRST-FLEXIBLE-REQUEST", session_id=session_id)
                 first_attempt, second_attempt = self.attempts[start:]
                 native_id = first_attempt["native_id"]
                 self.assertEqual(second_attempt["previous_id"], native_id)
@@ -124,11 +120,11 @@ class FlexibleNativeSessionsTests(unittest.IsolatedAsyncioTestCase):
                                "SUMMARY-CONTEXT-MARKER", "MEMORY-CONTEXT-MARKER", "COLONY-CONTEXT-MARKER"):
                     self.assertIn(marker, first_attempt["prompt"])
                     self.assertNotIn(marker, second_attempt["prompt"])
-                self.assertIn(first.text, session.load_session(self.ws, sid)["messages"][-1]["content"])
+                self.assertIn(first.text, session.load_session(self.workspace_path, session_id)["messages"][-1]["content"])
                 self.plan = "[PLAN]\n1. [mid] Handle a different follow-up role and verify.\n[/PLAN]"
-                second = await self._turn("flexible", "SECOND-FLEXIBLE-REQUEST", sid=sid)
+                second = await self._turn("flexible", "SECOND-FLEXIBLE-REQUEST", session_id=session_id)
                 returned = self.attempts[-1]
-                self.assertEqual(second.session_id, sid)
+                self.assertEqual(second.session_id, session_id)
                 self.assertEqual(returned["previous_id"], native_id)
                 self.assertEqual(returned["prompt"].count(first.text), 1)
                 self.assertIn("SECOND-FLEXIBLE-REQUEST", returned["prompt"])
@@ -136,20 +132,20 @@ class FlexibleNativeSessionsTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("SUMMARY-CONTEXT-MARKER", returned["prompt"])
                 flag = "resume" if module is codex else "--resume"
                 command = next(launch["command"] for launch in reversed(self.launches)
-                               if launch["backend"] == cls.name)
+                               if launch["backend"] == backend_class.name)
                 self.assertEqual(command[command.index(flag) + 1], native_id)
                 if module is copilot:
                     self.assertEqual(first_attempt["home"], returned["home"])
 
     async def test_direct_flexible_and_backend_switches_deliver_merged_context_once(self):
-        sid = self._conversation()
-        await self._turn("codex", "DIRECT-INITIAL-REQUEST", sid=sid)
+        session_id = self._conversation()
+        await self._turn("codex", "DIRECT-INITIAL-REQUEST", session_id=session_id)
         native_id = self.attempts[-1]["native_id"]
-        merged = await self._turn("flexible", "FLEXIBLE-MERGED-REQUEST", sid=sid)
+        merged = await self._turn("flexible", "FLEXIBLE-MERGED-REQUEST", session_id=session_id)
         self.assertTrue(all(attempt["previous_id"] == native_id for attempt in self.attempts[1:]))
-        claude = await self._turn("claude_code", "OTHER-BACKEND-REQUEST", sid=sid)
+        claude = await self._turn("claude_code", "OTHER-BACKEND-REQUEST", session_id=session_id)
         self.plan = "[PLAN]\n1. [high] Continue the shared conversation.\n[/PLAN]"
-        await self._turn("flexible", "FLEXIBLE-RETURN-REQUEST", sid=sid)
+        await self._turn("flexible", "FLEXIBLE-RETURN-REQUEST", session_id=session_id)
         returned = self.attempts[-1]
         self.assertEqual(returned["previous_id"], native_id)
         for marker in (merged.text, "OTHER-BACKEND-REQUEST", claude.text):
@@ -157,24 +153,24 @@ class FlexibleNativeSessionsTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(marker, self.planner_prompts[-1])
         self.assertNotIn("HISTORICAL-REQUEST-MARKER", returned["prompt"])
         self.assertNotIn("WORKER-ANSWER-MARKER-2", self.planner_prompts[-1])
-        await self._turn("flexible", "NEXT-FLEXIBLE-REQUEST", sid=sid)
+        await self._turn("flexible", "NEXT-FLEXIBLE-REQUEST", session_id=session_id)
         later = self.attempts[-1]
         for marker in (merged.text, "OTHER-BACKEND-REQUEST", claude.text):
             self.assertNotIn(marker, later["prompt"])
         last_flexible_answer = later["native_id"], f"WORKER-ANSWER-MARKER-{len(self.attempts)}"
-        await self._turn("codex", "DIRECT-RETURN-REQUEST", sid=sid)
+        await self._turn("codex", "DIRECT-RETURN-REQUEST", session_id=session_id)
         direct = self.attempts[-1]
         self.assertEqual(direct["previous_id"], last_flexible_answer[0])
         self.assertNotIn(last_flexible_answer[1], direct["prompt"])
         self.assertNotIn("HISTORICAL-REQUEST-MARKER", direct["prompt"])
 
     async def test_parallel_readers_keep_distinct_native_histories_and_writer_barrier(self):
-        sid = self._conversation()
+        session_id = self._conversation()
         self.plan = ("[PLAN]\n1. [low] [parallel-read] Inspect target A.\n"
                      "2. [low] [parallel-read] Inspect target B.\n"
                      "3. [high] Repair and verify the combined findings.\n[/PLAN]")
         self.parallel_barrier = asyncio.Event()
-        await self._turn("flexible", "PARALLEL-REQUEST", sid=sid)
+        await self._turn("flexible", "PARALLEL-REQUEST", session_id=session_id)
         first, second, writer = self.attempts
         self.assertEqual(self.parallel_started, 2)
         self.assertNotEqual(first["native_id"], second["native_id"])
@@ -189,7 +185,7 @@ class FlexibleNativeSessionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("WORKER-ANSWER-MARKER-2", writer["prompt"])
         self.parallel_started = 0
         self.parallel_barrier = asyncio.Event()
-        await self._turn("flexible", "NEXT-PARALLEL-REQUEST", sid=sid)
+        await self._turn("flexible", "NEXT-PARALLEL-REQUEST", session_id=session_id)
         # Readers may start in either order, so match each one by its lane.
         lanes = {attempt["directory"]: attempt for attempt in (first, second, writer)}
         later_attempts = self.attempts[3:]
@@ -202,17 +198,17 @@ class FlexibleNativeSessionsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(later["prompt"].count("MERGED-ANSWER-MARKER-1"), 1)
 
     async def test_confirmed_missing_writer_restores_shared_context_for_all_four(self):
-        for _module, cls, _model in CASES:
-            with self.subTest(backend=cls.name):
-                self._select_workers(cls.name)
+        for _module, backend_class, _model in CASES:
+            with self.subTest(backend=backend_class.name):
+                self._select_workers(backend_class.name)
                 self.plan = _SERIAL_PLAN
-                sid = self._conversation()
-                merged = await self._turn("flexible", "BEFORE-MISSING-REQUEST", sid=sid)
+                session_id = self._conversation()
+                merged = await self._turn("flexible", "BEFORE-MISSING-REQUEST", session_id=session_id)
                 native_id = self.attempts[-1]["native_id"]
                 self.plan = "[PLAN]\n1. [mid] Finish recovery and verify.\n[/PLAN]"
                 self.missing_provider = True
                 start = len(self.attempts)
-                await self._turn("flexible", "AFTER-MISSING-REQUEST", sid=sid)
+                await self._turn("flexible", "AFTER-MISSING-REQUEST", session_id=session_id)
                 attempts = self.attempts[start:]
                 self.assertEqual(len(attempts), 2)
                 self.assertEqual(attempts[0]["previous_id"], native_id)

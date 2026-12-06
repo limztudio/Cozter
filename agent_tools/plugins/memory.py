@@ -151,11 +151,11 @@ def _load_session_file(path: str, session_id: str, *, capture_signature: bool = 
     raw_long_term = raw.get("long_term")
     messages: list[dict] = []
     if isinstance(raw_messages, list):
-        for msg in raw_messages:
-            if not isinstance(msg, dict):
+        for message in raw_messages:
+            if not isinstance(message, dict):
                 continue
-            role = msg.get("role")
-            content = msg.get("content")
+            role = message.get("role")
+            content = message.get("content")
             messages.append({
                 "role": role if isinstance(role, str) and role else "?",
                 "content": content if isinstance(content, str) else "",
@@ -258,8 +258,8 @@ def _iter_search_texts(data: dict):
         yield "Summary:", data["summary"]
     for item in data["long_term"]:
         yield "Long-term:", item
-    for msg in data["messages"]:
-        yield f"{msg['role'].capitalize()}:", msg["content"]
+    for message in data["messages"]:
+        yield f"{message['role'].capitalize()}:", message["content"]
 
 
 def _page_offset(args: dict) -> int | None:
@@ -526,11 +526,11 @@ class MemoryTool(AgentTool):
         window = data["messages"][max(0, end - count):end]
         shown_from = end - len(window) + 1
         lines: list[str] = []
-        for index, msg in enumerate(window):
-            content = msg["content"]
+        for index, message in enumerate(window):
+            content = message["content"]
             if len(content) > _LINE_CAP:
                 content = content[:_LINE_CAP] + "… [line clipped]"
-            lines.append(f"{shown_from + index}. {msg['role'].capitalize()}: {content}")
+            lines.append(f"{shown_from + index}. {message['role'].capitalize()}: {content}")
         while True:
             shown = len(lines)
             shown_text = (

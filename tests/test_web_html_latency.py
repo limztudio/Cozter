@@ -142,7 +142,7 @@ class WebHtmlOffloadTests(unittest.IsolatedAsyncioTestCase):
         finished = threading.Event()
         closed = set()
 
-        class Response:
+        class _OkHtmlResponse:
             status = 200
 
         @asynccontextmanager
@@ -150,7 +150,7 @@ class WebHtmlOffloadTests(unittest.IsolatedAsyncioTestCase):
             try:
                 if "lite.duckduckgo.com" in url:
                     await asyncio.Event().wait()
-                yield Response()
+                yield _OkHtmlResponse()
             finally:
                 closed.add(url)
 

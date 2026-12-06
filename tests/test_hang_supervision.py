@@ -16,11 +16,11 @@ def decision(verdict="confirmed_hang"):
             "repair": "Correct the participant count, rebuild, and resume the failed test.", "progress_paths": []}
 
 
-def snapshot(*, cpu=1.0, io=0, child_io=0):
+def snapshot(*, cpu=1.0, process_io=0, child_io=0):
     root = process_observation.ProcessIdentity(10, "windows:100")
     child = process_observation.ProcessIdentity(11, "windows:200")
     return process_observation.ProcessSnapshot(root, (
-        process_observation.ProcessSample(root, 1, "worker", cpu, io, io, io, io),
+        process_observation.ProcessSample(root, 1, "worker", cpu, process_io, process_io, process_io, process_io),
         process_observation.ProcessSample(child, 10, "test", cpu, child_io, child_io, child_io, child_io),
     ))
 
@@ -84,7 +84,7 @@ class HangSupervisionPolicyTests(unittest.TestCase):
 
 class HangSupervisionAsyncTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
         self.tasks = []
         self.releases = []
         self.enterContext(mock.patch.object(config, "get_hang_check_interval_seconds", return_value=0.001))
@@ -116,7 +116,7 @@ class HangSupervisionAsyncTests(unittest.IsolatedAsyncioTestCase):
         return task
 
     def ticket(self, kind="bash"):
-        value = supervision.Operation(supervision.Worker(self.ws, "meta", "doctor-model"), kind)
+        value = supervision.Operation(supervision.Worker(self.workspace_path, "meta", "doctor-model"), kind)
         value.progress_at -= 60
         value.last_review -= 60
         return value
@@ -303,8 +303,8 @@ class HangSupervisionAsyncTests(unittest.IsolatedAsyncioTestCase):
                 ticket.snapshot = snapshot()
                 quiet_at, version = ticket.progress_at, ticket.version
                 cpu_only = snapshot(cpu=100)
-                root_io = snapshot(cpu=100, io=500)
-                child_io = snapshot(cpu=100, io=500, child_io=500)
+                root_io = snapshot(cpu=100, process_io=500)
+                child_io = snapshot(cpu=100, process_io=500, child_io=500)
                 changed_tree = process_observation.ProcessSnapshot(child_io.root, child_io.processes[:1])
                 for sample in (cpu_only, root_io, child_io, changed_tree):
                     with (mock.patch.object(process_observation, "snapshot_process_tree", return_value=sample),

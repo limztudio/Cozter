@@ -13,9 +13,9 @@ from Cozter.backends_bot.signal import SignalBot, SignalCliError
 
 
 class _RecoverySignalBot(SignalBot):
-    def __init__(self, ws):
+    def __init__(self, workspace_path):
         super().__init__([], jsonrpc_socket="tcp://127.0.0.1:7583")
-        self.ws = ws
+        self.workspace_path = workspace_path
         self._group_ids = {"group"}
         self.status_initial_timeout_sec = .06
         self.status_recovery_interval_sec = .04
@@ -32,8 +32,8 @@ class _RecoverySignalBot(SignalBot):
         self.fail_first_handle_edits = False
         self.initial_cancelled = False
 
-    async def _current_workspace_for_turn(self, _uid, _chat):
-        return self.ws
+    async def _current_workspace_for_turn(self, _user_id, _chat):
+        return self.workspace_path
 
     async def _rpc_request(self, method, params=None, *, timeout=60):
         self.calls.append((method, dict(params)))
@@ -68,8 +68,8 @@ class _RecoverySignalBot(SignalBot):
 
 class SignalStatusRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.ws))
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.workspace_path))
         self.enterContext(mock.patch.object(workspace, "get_run_config", return_value=(
             "codex", "auto", "auto", "auto", "codex",
         )))
@@ -77,7 +77,7 @@ class SignalStatusRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(mock.patch.object(signal, "_SIGNAL_SEND_MIN_INTERVAL_SEC", 0))
         self.enterContext(mock.patch.object(base, "_STATUS_OPERATION_TIMEOUT_SEC", .01))
         self.enterContext(mock.patch.object(base, "_STATUS_EDIT_INTERVAL_SEC", 0))
-        self.bot = _RecoverySignalBot(self.ws)
+        self.bot = _RecoverySignalBot(self.workspace_path)
 
     async def asyncTearDown(self):
         await self.bot._flush_outbound_journal()
@@ -122,7 +122,7 @@ class SignalStatusRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_actual_initial_failure_recovers_latest_activity_after_bounded_backoff(self):
         for behavior in ("error", "missing_timestamp", "stall"):
             with self.subTest(behavior=behavior):
-                self.bot = _RecoverySignalBot(self.ws)
+                self.bot = _RecoverySignalBot(self.workspace_path)
                 self.bot.initial_behavior = behavior
 
                 async def run(*_args, on_event, **_kwargs):
@@ -174,7 +174,7 @@ class SignalStatusRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_final_or_stop_during_pending_initial_creation_cannot_send_a_late_status(self):
         for cancel in (False, True):
             with self.subTest(cancel=cancel):
-                self.bot = _RecoverySignalBot(self.ws)
+                self.bot = _RecoverySignalBot(self.workspace_path)
                 await self.bot._send_lock.acquire()
                 started, finish = asyncio.Event(), asyncio.Event()
 

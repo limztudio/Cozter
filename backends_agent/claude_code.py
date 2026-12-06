@@ -429,12 +429,12 @@ async def _read_capped_command_stream(
 
 
 async def _abandon_command_readers(
-    proc: asyncio.subprocess.Process,
+    process: asyncio.subprocess.Process,
     readers: tuple[asyncio.Task[None], asyncio.Task[None]],
 ) -> None:
     """Release output readers that a supervisor descendant kept open."""
-    close_subprocess_pipe(proc, 1)
-    close_subprocess_pipe(proc, 2)
+    close_subprocess_pipe(process, 1)
+    close_subprocess_pipe(process, 2)
     for reader in readers:
         if not reader.done():
             reader.cancel()
@@ -442,21 +442,21 @@ async def _abandon_command_readers(
 
 
 async def _capture_claude_command_output(
-    proc: asyncio.subprocess.Process,
+    process: asyncio.subprocess.Process,
 ) -> tuple[tuple[bytes, bool], tuple[bytes, bool]]:
     """Drain both command streams without waiting on inherited pipes."""
     stdout = _CappedCommandOutput()
     stderr = _CappedCommandOutput()
     stdout_task = asyncio.create_task(
-        _read_capped_command_stream(proc.stdout, stdout),
+        _read_capped_command_stream(process.stdout, stdout),
     )
     stderr_task = asyncio.create_task(
-        _read_capped_command_stream(proc.stderr, stderr),
+        _read_capped_command_stream(process.stderr, stderr),
     )
     readers = (stdout_task, stderr_task)
     try:
         # Unlike wait(): don't wait for pipe EOF.
-        await wait_for_process_exit(proc)
+        await wait_for_process_exit(process)
         _done, pending = await asyncio.wait(
             readers, timeout=_DETACHED_COMMAND_STREAM_DRAIN_TIMEOUT_SEC,
         )
@@ -465,7 +465,7 @@ async def _capture_claude_command_output(
                 "Claude Code control launcher exited with output pipes "
                 "still open; using bounded partial output",
             )
-            await _abandon_command_readers(proc, readers)
+            await _abandon_command_readers(process, readers)
         else:
             # Propagate read failures; don't parse partial responses.
             await asyncio.gather(*readers)
@@ -475,27 +475,27 @@ async def _capture_claude_command_output(
         )
     except BaseException:
         # wait_for cancels on timeout; abandon readers on held pipes.
-        await _abandon_command_readers(proc, readers)
+        await _abandon_command_readers(process, readers)
         raise
 
 
 async def _run_claude_command(
-    cmd: list[str], *, cwd: str,
+    command: list[str], *, cwd: str,
 ) -> tuple[int, str, str]:
     """Run a short Claude control command without owning its worker tree."""
-    proc = await create_captured_subprocess(
-        cmd, cwd=cwd, cancel_cleanup=_stop_claude_command_launcher,
+    process = await create_captured_subprocess(
+        command, cwd=cwd, cancel_cleanup=_stop_claude_command_launcher,
     )
     try:
         stdout_result, stderr_result = await asyncio.wait_for(
-            _capture_claude_command_output(proc),
+            _capture_claude_command_output(process),
             timeout=_DETACHED_COMMAND_TIMEOUT_SEC,
         )
     except asyncio.CancelledError:
-        await _stop_claude_command_launcher(proc)
+        await _stop_claude_command_launcher(process)
         raise
     except TimeoutError as exc:
-        await _stop_claude_command_launcher(proc)
+        await _stop_claude_command_launcher(process)
         raise RuntimeError("Claude Code detached-task command timed out") from exc
     stdout, stdout_truncated = stdout_result
     stderr, stderr_truncated = stderr_result
@@ -504,22 +504,22 @@ async def _run_claude_command(
             "Claude Code detached-task command output exceeded the "
             f"{_MAX_DETACHED_COMMAND_OUTPUT_BYTES} byte limit",
         )
-    return proc.returncode or 0, _decode_cli_output(stdout), _decode_cli_output(stderr)
+    return process.returncode or 0, _decode_cli_output(stdout), _decode_cli_output(stderr)
 
 
-async def _stop_claude_command_launcher(proc: asyncio.subprocess.Process) -> None:
+async def _stop_claude_command_launcher(process: asyncio.subprocess.Process) -> None:
     """Reap a cancelled/timed-out control launcher, preserving its workers."""
-    if proc.returncode is None:
+    if process.returncode is None:
         try:
-            proc.kill()
+            process.kill()
         except ProcessLookupError:
             # Launcher may exit between check and kill; cleanup still observes it.
             pass
-    close_subprocess_pipe(proc, 1)
-    close_subprocess_pipe(proc, 2)
+    close_subprocess_pipe(process, 1)
+    close_subprocess_pipe(process, 2)
     try:
         await asyncio.wait_for(
-            wait_for_process_exit(proc),
+            wait_for_process_exit(process),
             timeout=_DETACHED_COMMAND_EXIT_CLEANUP_TIMEOUT_SEC,
         )
     except TimeoutError:
@@ -623,7 +623,7 @@ class ClaudeCodeBackend(Backend):
 
         record = None if compaction else execution_state.current_run()
         native_id = native_session_id(record.get("native_session_id")) if record else None
-        cmd: list[str] = [
+        command: list[str] = [
             *prefix,
             "--print",
             "--output-format", "stream-json",
@@ -631,14 +631,14 @@ class ClaudeCodeBackend(Backend):
             "--settings", _background_guard_settings(),
         ]
         if record is None:
-            cmd.append("--no-session-persistence")
+            command.append("--no-session-persistence")
         elif native_id is not None:
-            cmd += ["--resume", native_id]
+            command += ["--resume", native_id]
         if record is not None:
             await record.save(native_session_id=native_id, native_resume_supported=True,
                               native_resume_attempted=native_id is not None,
                               native_tools_started=False, native_resume_unavailable=False)
-        self.append_launch_options(cmd, model, effort, approval)
+        self.append_launch_options(command, model, effort, approval)
 
         if self.supports_vision and not compaction:
             vision_hint_paths = attachment_image_paths(prompt, workspace_path)
@@ -650,7 +650,7 @@ class ClaudeCodeBackend(Backend):
                     " pixels before answering about image content.]"
                 )
 
-        return await create_prompt_subprocess(cmd, prompt, cwd=workspace_path)
+        return await create_prompt_subprocess(command, prompt, cwd=workspace_path)
 
     async def launch_detached(
         self,
@@ -667,16 +667,16 @@ class ClaudeCodeBackend(Backend):
         Claude Code rejects that combination because its supervisor needs a
         persistent interactive-session transcript to host the detached worker.
         """
-        cmd: list[str] = [
+        command: list[str] = [
             *executable_command(self.executable),
             "--bg",
             "--settings", _background_guard_settings(),
         ]
-        self.append_launch_options(cmd, model, effort, approval)
-        cmd.append(prompt)
+        self.append_launch_options(command, model, effort, approval)
+        command.append(prompt)
 
         returncode, stdout, stderr = await _run_claude_command(
-            cmd, cwd=workspace_path,
+            command, cwd=workspace_path,
         )
         combined = "\n".join(part for part in (stdout, stderr) if part)
         if returncode != 0:
@@ -698,12 +698,12 @@ class ClaudeCodeBackend(Backend):
         task_id: str,
     ) -> DetachedTaskStatus | None:
         """Inspect one Claude supervisor job through its JSON task list."""
-        cmd = [
+        command = [
             *executable_command(self.executable),
             "agents", "--json", "--all", "--cwd", workspace_path,
         ]
         returncode, stdout, stderr = await _run_claude_command(
-            cmd, cwd=workspace_path,
+            command, cwd=workspace_path,
         )
         if returncode != 0:
             logger.warning(
@@ -777,9 +777,9 @@ class ClaudeCodeBackend(Backend):
             return local
 
         # Fall back to claude logs when local output is empty.
-        cmd = [*executable_command(self.executable), "logs", task_id]
+        command = [*executable_command(self.executable), "logs", task_id]
         returncode, stdout, stderr = await _run_claude_command(
-            cmd, cwd=workspace_path,
+            command, cwd=workspace_path,
         )
         if returncode != 0:
             raise RuntimeError(
@@ -794,9 +794,9 @@ class ClaudeCodeBackend(Backend):
         task_id: str,
     ) -> bool:
         """Ask Claude's supervisor to stop a detached session."""
-        cmd = [*executable_command(self.executable), "stop", task_id]
+        command = [*executable_command(self.executable), "stop", task_id]
         returncode, stdout, stderr = await _run_claude_command(
-            cmd, cwd=workspace_path,
+            command, cwd=workspace_path,
         )
         if returncode != 0:
             logger.warning(
@@ -813,11 +813,11 @@ class ClaudeCodeBackend(Backend):
         track_messages_stream_session(event, event_type)
 
         if event_type == "assistant":
-            msg = event.get("message", {}) or {}
-            if not isinstance(msg, dict):
+            message = event.get("message", {}) or {}
+            if not isinstance(message, dict):
                 return
             apply_messages_assistant_content(
-                msg.get("content"),
+                message.get("content"),
                 result,
                 on_tool_use=lambda block: self._emit_tool_event(block, result),
             )
@@ -911,17 +911,17 @@ class ClaudeCodeBackend(Backend):
             return
 
         if tool == "Bash":
-            cmd = tool_input.get("command") or "?"
+            command = tool_input.get("command") or "?"
             tool_use_id = block.get("id")
             if (
-                isinstance(cmd, str)
+                isinstance(command, str)
                 and isinstance(tool_use_id, str)
-                and _is_background_bash(cmd)
+                and _is_background_bash(command)
             ):
                 result.detached_task_tool_use_ids.add(tool_use_id)
             result.events.append(ChatEvent(
                 kind="tool",
-                content=f"$ {truncate_status_text(cmd)}",
+                content=f"$ {truncate_status_text(command)}",
             ))
             return
 

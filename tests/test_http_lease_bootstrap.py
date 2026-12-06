@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.tests.helpers import OfflineHttpBackend, OfflineRecord
 
 
@@ -20,25 +20,25 @@ class _MutableEndpointBackend(OfflineHttpBackend):
 
 class HttpLeaseBootstrapTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
         self.record = OfflineRecord()
         self.requests = []
         self.backend = _MutableEndpointBackend()
-        self.enterContext(mock.patch.object(oa, "current_run", return_value=self.record))
-        self.enterContext(mock.patch.object(oa, "_system_prompt", return_value="Current policy"))
-        self.enterContext(mock.patch.object(oa, "_tools_for_approval", return_value=None))
-        self.enterContext(mock.patch.object(oa, "_stream_completion", side_effect=self.stream))
+        self.enterContext(mock.patch.object(openai_agent, "current_run", return_value=self.record))
+        self.enterContext(mock.patch.object(openai_agent, "_system_prompt", return_value="Current policy"))
+        self.enterContext(mock.patch.object(openai_agent, "_tools_for_approval", return_value=None))
+        self.enterContext(mock.patch.object(openai_agent, "_stream_completion", side_effect=self.stream))
 
     async def stream(self, _endpoint, payload, *_args, **_kwargs):
-        self.assertIsNone(oa._HTTP_CONTINUATION_BOOTSTRAP.get())
+        self.assertIsNone(openai_agent._HTTP_CONTINUATION_BOOTSTRAP.get())
         self.requests.append(copy.deepcopy(payload))
         return "Segment finished.", "", []
 
     async def run_segment(self, prompt, *, bootstrap=None, model="model-a", approval="full"):
-        with oa.http_continuation_scope(bootstrap):
-            proc = await self.backend.launch(self.ws, prompt, model, approval)
-            self.assertEqual(await proc.wait(), 0)
-        self.assertIsNone(oa._HTTP_CONTINUATION_BOOTSTRAP.get())
+        with openai_agent.http_continuation_scope(bootstrap):
+            process = await self.backend.launch(self.workspace_path, prompt, model, approval)
+            self.assertEqual(await process.wait(), 0)
+        self.assertIsNone(openai_agent._HTTP_CONTINUATION_BOOTSTRAP.get())
         return self.requests[-1]["messages"]
 
     async def test_matching_parent_history_appends_only_new_helper_result(self):
@@ -68,9 +68,9 @@ class HttpLeaseBootstrapTests(unittest.IsolatedAsyncioTestCase):
                 bootstrap = "ORIGINAL-SCOPE + HELPER-RESULT; attachment saved to: bootstrap.png"
                 content = [{"type": "text", "text": bootstrap},
                            {"type": "image_url", "image_url": {"url": "data:image/png;base64,fixture"}}]
-                with mock.patch.object(oa, "_vision_parts_for_prompt", return_value=content) as vision:
+                with mock.patch.object(openai_agent, "_vision_parts_for_prompt", return_value=content) as vision:
                     messages = await self.run_segment("HELPER-ONLY-DELTA", bootstrap=bootstrap, **options)
-                vision.assert_called_once_with(bootstrap, self.ws)
+                vision.assert_called_once_with(bootstrap, self.workspace_path)
                 self.assertEqual([row["content"] for row in messages if row["role"] == "user"], [content])
                 self.assertEqual(self.record.values["http_prompt_digest"],
                                  hashlib.sha256(bootstrap.encode()).hexdigest())

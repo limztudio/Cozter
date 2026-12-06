@@ -24,14 +24,14 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_compaction_does_not_overwrite_history_or_memory_edited_mid_call(self):
         for changed_field in ("messages", "summary", "long_term"):
-            with self.subTest(changed_field=changed_field), tempfile.TemporaryDirectory() as ws:
-                data = await asyncio.to_thread(session.create_session, ws, name="Manual")
+            with self.subTest(changed_field=changed_field), tempfile.TemporaryDirectory() as workspace_path:
+                data = await asyncio.to_thread(session.create_session, workspace_path, name="Manual")
                 data["messages"] = [
                     {"role": "user", "content": f"original {index}"}
                     for index in range(6)
                 ]
                 data["long_term"] = ["Original fact."]
-                await asyncio.to_thread(session.save_session, ws, data["id"], data)
+                await asyncio.to_thread(session.save_session, workspace_path, data["id"], data)
                 started, release = asyncio.Event(), asyncio.Event()
 
                 async def delayed_compact(*_args, **_kwargs):
@@ -45,20 +45,20 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
                     mock.patch.object(colony, "bump_compact_count") as bump,
                     mock.patch.object(colony, "maybe_trigger"),
                 ):
-                    compacting = asyncio.create_task(compaction.maybe_compact(ws, data["id"]))
+                    compacting = asyncio.create_task(compaction.maybe_compact(workspace_path, data["id"]))
                     try:
                         await asyncio.wait_for(started.wait(), timeout=1)
-                        latest = session.load_session(ws, data["id"])
+                        latest = session.load_session(workspace_path, data["id"])
                         if changed_field == "messages":
                             latest["messages"][0]["content"] = "Edited unsummarized content."
                         elif changed_field == "summary":
                             latest["summary"] = "Newer summary."
                         else:
                             latest["long_term"] = ["Newer fact."]
-                        await asyncio.to_thread(session.save_session, ws, data["id"], latest)
+                        await asyncio.to_thread(session.save_session, workspace_path, data["id"], latest)
                         release.set()
                         await compacting
-                        self.assertEqual(session.load_session(ws, data["id"]), latest)
+                        self.assertEqual(session.load_session(workspace_path, data["id"]), latest)
                         bump.assert_not_called()
                     finally:
                         release.set()
@@ -66,51 +66,51 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_known_capacity_below_threshold_does_not_use_message_fallback(self) -> None:
         backend = SimpleNamespace(context_window_tokens=lambda _model: 1_000_000)
-        with tempfile.TemporaryDirectory() as ws:
-            data = await asyncio.to_thread(session.create_session, ws)
-            await asyncio.to_thread(session.append_messages, ws, data["id"], [
+        with tempfile.TemporaryDirectory() as workspace_path:
+            data = await asyncio.to_thread(session.create_session, workspace_path)
+            await asyncio.to_thread(session.append_messages, workspace_path, data["id"], [
                 {"role": "user", "content": "tiny message"} for _ in range(12)
             ])
             with (
                 mock.patch.object(compaction.config, "get_model_context_window", return_value=None),
                 mock.patch.object(compaction.backends_agent, "get_backend", return_value=backend),
-                mock.patch.object(compaction.workspace_mod, "get_compact_interval", return_value=1),
+                mock.patch.object(compaction.workspace_module, "get_compact_interval", return_value=1),
                 mock.patch.object(compaction, "compact_session", new=mock.AsyncMock()) as compact,
             ):
-                await compaction.maybe_compact(ws, data["id"], context_targets=(("known", "model"),))
+                await compaction.maybe_compact(workspace_path, data["id"], context_targets=(("known", "model"),))
             compact.assert_not_awaited()
-            self.assertEqual(len(session.load_session(ws, data["id"])["messages"]), 12)
+            self.assertEqual(len(session.load_session(workspace_path, data["id"])["messages"]), 12)
 
     async def test_compaction_preserves_long_term_items_omitted_from_prompt(self) -> None:
-        with tempfile.TemporaryDirectory() as ws:
-            data = await asyncio.to_thread(session.create_session, ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            data = await asyncio.to_thread(session.create_session, workspace_path)
             original = ["Unseen stable fact.", "x" * compaction.MAX_SUMMARY_CHARS]
             data["long_term"] = original
             data["messages"] = [{"role": "user", "content": "hello"} for _ in range(6)]
-            await asyncio.to_thread(session.save_session, ws, data["id"], data)
+            await asyncio.to_thread(session.save_session, workspace_path, data["id"], data)
             output = "[SUMMARY]" + "s" * 100 + "[/SUMMARY][LONG_TERM]- New fact.[/LONG_TERM]"
             with (
-                mock.patch.object(compaction.workspace_mod, "get_compact_interval", return_value=1),
+                mock.patch.object(compaction.workspace_module, "get_compact_interval", return_value=1),
                 mock.patch.object(compaction, "run_internal_backend", new=mock.AsyncMock(return_value=output)) as summarize,
                 mock.patch.object(compaction.colony, "maybe_trigger"),
             ):
-                await compaction.maybe_compact(ws, data["id"], backend_name="codex")
-            saved = session.load_session(ws, data["id"])
+                await compaction.maybe_compact(workspace_path, data["id"], backend_name="codex")
+            saved = session.load_session(workspace_path, data["id"])
             self.assertEqual(saved["long_term"], [*original, "New fact."])
             self.assertNotIn(original[0], summarize.await_args.args[2])
 
     async def test_colony_partial_session_preserves_unseen_local_and_shared_facts(self) -> None:
-        with tempfile.TemporaryDirectory() as ws:
-            data = await asyncio.to_thread(session.create_session, ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            data = await asyncio.to_thread(session.create_session, workspace_path)
             original = ["x" * colony.CONSOLIDATE_MAX_INPUT_CHARS * 2, "Unseen local fact."]
             data["long_term"] = original
-            await asyncio.to_thread(session.save_session, ws, data["id"], data)
-            await asyncio.to_thread(colony.set_items, ws, ["Shared fact with unseen evidence."])
+            await asyncio.to_thread(session.save_session, workspace_path, data["id"], data)
+            await asyncio.to_thread(colony.set_items, workspace_path, ["Shared fact with unseen evidence."])
             output = f"[COLONY][/COLONY][SESSION:{data['id']}]\n- New local fact.\n[/SESSION]"
             with mock.patch.object(colony, "run_internal_backend", new=mock.AsyncMock(return_value=output)):
-                self.assertTrue(await colony.consolidate(ws, backend_name="codex"))
-            self.assertEqual(colony.get_items(ws), ["Shared fact with unseen evidence."])
-            self.assertEqual(session.load_session(ws, data["id"])["long_term"], [*original, "New local fact."])
+                self.assertTrue(await colony.consolidate(workspace_path, backend_name="codex"))
+            self.assertEqual(colony.get_items(workspace_path), ["Shared fact with unseen evidence."])
+            self.assertEqual(session.load_session(workspace_path, data["id"])["long_term"], [*original, "New local fact."])
 
     def test_oversized_prefix_keeps_exact_unseen_suffix_with_tight_budget(self) -> None:
         data = {"messages": [{"role": "user", "content": "0123456789" * 30}]}
@@ -121,19 +121,19 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(original[:shown], prefix)
 
     async def test_oversized_role_label_cannot_discard_unseen_message_content(self) -> None:
-        with tempfile.TemporaryDirectory() as ws:
-            data = await asyncio.to_thread(session.create_session, ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            data = await asyncio.to_thread(session.create_session, workspace_path)
             original = {"role": "r" * compaction.MAX_SUMMARY_CHARS, "content": "Unseen body"}
             data["messages"] = [original]
-            await asyncio.to_thread(session.save_session, ws, data["id"], data)
+            await asyncio.to_thread(session.save_session, workspace_path, data["id"], data)
             with (
-                mock.patch.object(compaction.workspace_mod, "get_compact_interval", return_value=1),
+                mock.patch.object(compaction.workspace_module, "get_compact_interval", return_value=1),
                 mock.patch.object(compaction, "compact_session", new=mock.AsyncMock()) as compact,
                 self.assertLogs(compaction.logger, level="WARNING"),
             ):
-                await compaction.maybe_compact(ws, data["id"], backend_name="codex")
+                await compaction.maybe_compact(workspace_path, data["id"], backend_name="codex")
             compact.assert_not_awaited()
-            self.assertEqual(session.load_session(ws, data["id"])["messages"], [original])
+            self.assertEqual(session.load_session(workspace_path, data["id"])["messages"], [original])
 
     async def test_stale_compaction_title_does_not_overwrite_manual_rename(
         self,
@@ -154,7 +154,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
             ])
             with (
                 mock.patch.object(
-                    compaction.workspace_mod, "get_compact_interval", return_value=1,
+                    compaction.workspace_module, "get_compact_interval", return_value=1,
                 ),
                 mock.patch.object(
                     compaction, "compact_session", side_effect=delayed_compact,
@@ -194,7 +194,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.to_thread(session.append_messages, workspace_path, data["id"], messages)
             with (
                 mock.patch.object(
-                    compaction.workspace_mod, "get_compact_interval",
+                    compaction.workspace_module, "get_compact_interval",
                     return_value=1,
                 ),
                 mock.patch.object(
@@ -236,7 +236,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
             }])
             with (
                 mock.patch.object(
-                    compaction.workspace_mod, "get_compact_interval", return_value=1,
+                    compaction.workspace_module, "get_compact_interval", return_value=1,
                 ),
                 mock.patch.object(
                     compaction, "compact_session", side_effect=slow_compact,
@@ -285,7 +285,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
             }])
             with (
                 mock.patch.object(
-                    compaction.workspace_mod, "get_compact_interval", return_value=1,
+                    compaction.workspace_module, "get_compact_interval", return_value=1,
                 ),
                 mock.patch.object(
                     compaction, "compact_session", side_effect=slow_compact,
@@ -339,7 +339,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
                     colony, "_consolidate_inner", side_effect=slow_consolidate,
                 ),
                 mock.patch.object(
-                    compaction.workspace_mod, "get_compact_interval", return_value=1,
+                    compaction.workspace_module, "get_compact_interval", return_value=1,
                 ),
                 mock.patch.object(
                     compaction, "compact_session", side_effect=slow_compact,
@@ -391,7 +391,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
                     compaction.backends_agent, "get_backend", return_value=backend,
                 ),
                 mock.patch.object(
-                    compaction.workspace_mod,
+                    compaction.workspace_module,
                     "get_compact_interval",
                     return_value=99,
                 ),
@@ -436,7 +436,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
                     compaction.backends_agent, "get_backend", return_value=backend,
                 ),
                 mock.patch.object(
-                    compaction.workspace_mod,
+                    compaction.workspace_module,
                     "get_compact_interval",
                     return_value=7,
                 ),
@@ -497,7 +497,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
                     compaction.backends_agent, "get_backend", return_value=backend,
                 ),
                 mock.patch.object(
-                    compaction.workspace_mod,
+                    compaction.workspace_module,
                     "get_history_budget",
                     return_value=1_000,
                 ),
@@ -526,7 +526,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.to_thread(session.append_messages, workspace_path, data["id"], messages)
             with (
                 mock.patch.object(
-                    compaction.workspace_mod, "get_compact_interval", return_value=1,
+                    compaction.workspace_module, "get_compact_interval", return_value=1,
                 ),
                 mock.patch.object(compaction, "MAX_SUMMARY_CHARS", 17_000),
                 mock.patch.object(
@@ -618,7 +618,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
             ])
             with (
                 mock.patch.object(
-                    compaction.workspace_mod,
+                    compaction.workspace_module,
                     "get_compact_interval",
                     return_value=1,
                 ),
@@ -707,7 +707,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
             }])
             with (
                 mock.patch.object(
-                    compaction.workspace_mod,
+                    compaction.workspace_module,
                     "get_compact_interval",
                     return_value=1,
                 ),
@@ -767,7 +767,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
 
             with (
                 mock.patch.object(
-                    compaction.workspace_mod, "get_compact_interval", return_value=1,
+                    compaction.workspace_module, "get_compact_interval", return_value=1,
                 ),
                 mock.patch.object(
                     compaction, "run_internal_backend", side_effect=fake_summary,

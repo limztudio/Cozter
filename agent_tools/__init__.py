@@ -553,12 +553,12 @@ def cli_plugin_prelude() -> str:
         "",
     ]
     for tool in plugins:
-        props = tool.parameters.get("properties", {})
+        properties = tool.parameters.get("properties", {})
         required = set(tool.parameters.get("required", []))
         args_summary = (
             ", ".join(
-                f"{prop_key}{'' if prop_key in required else '?'}"
-                for prop_key in props
+                f"{property_key}{'' if property_key in required else '?'}"
+                for property_key in properties
             )
             or "no args"
         )

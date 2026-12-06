@@ -62,9 +62,9 @@ _STASH_RE = re.compile(r"^stash@\{\d+\}$")
 
 
 def _require_ref(value: object, what: str) -> str:
-    cleaned, err = _clean_ref(value, what=what)
-    if err is not None:
-        raise ValueError(err)
+    cleaned, error_message = _clean_ref(value, what=what)
+    if error_message is not None:
+        raise ValueError(error_message)
     assert cleaned is not None
     return cleaned
 
@@ -271,8 +271,8 @@ class GitOpsTool(AgentTool):
             argv.append(branch)
             return argv
         if action == "rebase":
-            upstream, err = _clean_ref(args.get("branch"), what="branch")
-            if err is not None:
+            upstream, error_message = _clean_ref(args.get("branch"), what="branch")
+            if error_message is not None:
                 upstream = _require_ref(args.get("ref"), what="ref")
             assert upstream is not None
             return base + ["rebase", upstream]

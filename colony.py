@@ -27,7 +27,7 @@ import logging
 import re
 
 from . import backends_agent, session
-from . import workspace as workspace_mod
+from . import workspace as workspace_module
 from .agent_tools.owned_worker import run_owned_worker
 from .utils import (
     create_background_task,
@@ -49,7 +49,7 @@ COLONY_CAP = 100  # hard cap so the prompt stays bounded
 
 
 def _path(workspace: str) -> str:
-    return workspace_mod.workspace_state_path(workspace, COLONY_FILE)
+    return workspace_module.workspace_state_path(workspace, COLONY_FILE)
 
 
 def _cap_to_newest(items: list[str]) -> tuple[list[str], int]:
@@ -222,8 +222,8 @@ def _parse_consolidate_output(
         close = text.find("[/SESSION]", delimiter.end())
         if close < 0:
             break
-        sid = text[id_start:id_end].strip()
-        per_session[sid] = parse_bullets(text[delimiter.end():close])
+        session_id = text[id_start:id_end].strip()
+        per_session[session_id] = parse_bullets(text[delimiter.end():close])
         position = close + len("[/SESSION]")
 
     return new_colony, per_session
@@ -339,7 +339,7 @@ def maybe_trigger(
     the user-visible reply isn't gated on it, and a shutdown mid-pass
     just leaves the colony unchanged for the next interval hit.
     """
-    interval = workspace_mod.get_colony_interval(workspace_path)
+    interval = workspace_module.get_colony_interval(workspace_path)
     if compact_count % interval != 0:
         return
     logger.info(
@@ -368,7 +368,7 @@ async def consolidate(
     list, and rewrites each session's ``long_term`` with the promoted
     items removed. Returns True on a successful apply.
     """
-    workspace_key = workspace_mod.canonicalize_workspace_path(workspace_path)
+    workspace_key = workspace_module.canonicalize_workspace_path(workspace_path)
     if workspace_key in _CONSOLIDATE_IN_FLIGHT:
         logger.info(
             "Colony pass already in flight for %s, skipping",
@@ -377,7 +377,7 @@ async def consolidate(
         return False
     _CONSOLIDATE_IN_FLIGHT.add(workspace_key)
     try:
-        async with workspace_mod.get_memory_maintenance_lock(workspace_path):
+        async with workspace_module.get_memory_maintenance_lock(workspace_path):
             return await _consolidate_inner(
                 workspace_path, summary_model, backend_name=backend_name,
             )
@@ -400,7 +400,7 @@ async def _consolidate_inner(
         if not existing_colony:
             logger.info("Colony pass: no sessions in %s", workspace_path)
             return False
-        async with workspace_mod.get_lock(workspace_path):
+        async with workspace_module.get_lock(workspace_path):
             if not await run_owned_worker(
                 _clear_empty_colony, workspace_path, existing_colony,
             ):
@@ -430,9 +430,9 @@ async def _consolidate_inner(
     used = sum(len(part) + 1 for part in parts)
     included: list[str] = []
     fully_shown: set[str] = set()
-    for sid, name, long_term in inputs:
+    for session_id, name, long_term in inputs:
         block, complete = _session_block_with_coverage(
-            sid, name, long_term, CONSOLIDATE_MAX_INPUT_CHARS - used - 1,
+            session_id, name, long_term, CONSOLIDATE_MAX_INPUT_CHARS - used - 1,
         )
         if not block:
             logger.warning(
@@ -443,9 +443,9 @@ async def _consolidate_inner(
             break
         parts.append(block)
         used += len(block) + 1
-        included.append(sid)
+        included.append(session_id)
         if complete:
-            fully_shown.add(sid)
+            fully_shown.add(session_id)
 
     if not included:
         logger.info("Colony pass: no sessions fit in budget, skipping")
@@ -481,7 +481,9 @@ async def _consolidate_inner(
 
     included_set = set(included)
     per_session = {
-        sid: long_term for sid, long_term in per_session.items() if sid in included_set
+        session_id: long_term
+        for session_id, long_term in per_session.items()
+        if session_id in included_set
     }
     if colony_truncated or len(fully_shown) != len(inputs):
         # Partial evidence cannot retire unseen shared facts reliably.
@@ -495,7 +497,7 @@ async def _consolidate_inner(
         new_colony = merged
 
     # Re-check under the writer lock; edits/deletes since make this stale.
-    async with workspace_mod.get_lock(workspace_path):
+    async with workspace_module.get_lock(workspace_path):
         if not await run_owned_worker(
             _apply_consolidation, workspace_path, existing_colony, inputs,
             new_colony, per_session, fully_shown,
@@ -541,7 +543,7 @@ def _apply_consolidation(
         data["id"]: data["long_term"]
         for data in session.list_session_memory(workspace_path)
     }
-    snapshot_memory = {sid: long_term for sid, _name, long_term in inputs}
+    snapshot_memory = {session_id: long_term for session_id, _name, long_term in inputs}
     if get_items(workspace_path) != existing_colony or latest_memory != snapshot_memory:
         logger.warning(
             "Skipping stale colony consolidation for %s; memory or sessions changed",
@@ -550,11 +552,11 @@ def _apply_consolidation(
         return False
     if new_colony != existing_colony:
         set_items(workspace_path, new_colony)
-    for sid, new_long_term in per_session.items():
-        current_memory = latest_memory.get(sid)
+    for session_id, new_long_term in per_session.items():
+        current_memory = latest_memory.get(session_id)
         if current_memory is None:
             continue
-        if sid not in fully_shown:
+        if session_id not in fully_shown:
             cleaned = session.merge_partial_memory(
                 current_memory, new_long_term, session.LONG_TERM_CAP,
             )
@@ -565,9 +567,9 @@ def _apply_consolidation(
         # Reload changed sessions inside the writer transaction so appended
         # messages and renames survive. Unchanged lists need no transcript
         # reread or write after their projected memory passed the stale guard.
-        session_data = session.load_session(workspace_path, sid)
+        session_data = session.load_session(workspace_path, session_id)
         if session_data is None:
             continue
         session_data["long_term"] = cleaned
-        session.save_session(workspace_path, sid, session_data)
+        session.save_session(workspace_path, session_id, session_data)
     return True

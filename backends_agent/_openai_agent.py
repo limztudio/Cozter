@@ -34,7 +34,7 @@ from typing import Any
 
 import aiohttp
 
-from .. import agent_tools as tools, config as cfg, supervision
+from .. import agent_tools as tools, config as config_module, supervision
 from ..agent_tools.base import public_http_pool_scope
 from ..agent_tools.builtin.bash import shell_context
 from ..execution_state import current_run
@@ -602,15 +602,15 @@ class OpenAIChatBackend(Backend):
         compaction: bool = False,
         effort: int = 0,
     ) -> HttpAgentProcess:
-        proc = HttpAgentProcess(f"{self.name} agent")
-        proc.start(self._run_agent(
-            proc, workspace_path, prompt, model, approval, compaction, effort,
+        process = HttpAgentProcess(f"{self.name} agent")
+        process.start(self._run_agent(
+            process, workspace_path, prompt, model, approval, compaction, effort,
         ))
-        return proc
+        return process
 
     async def _run_agent(
         self,
-        proc: HttpAgentProcess,
+        process: HttpAgentProcess,
         workspace_path: str,
         prompt: str,
         model: str | None,
@@ -624,13 +624,13 @@ class OpenAIChatBackend(Backend):
         with http_continuation_scope(None):
             async with public_http_pool_scope():
                 await self._run_agent_impl(
-                    proc, workspace_path, prompt, model, approval, compaction, effort,
+                    process, workspace_path, prompt, model, approval, compaction, effort,
                     bootstrap_prompt=bootstrap_prompt,
                 )
 
     async def _run_agent_impl(
         self,
-        proc: HttpAgentProcess,
+        process: HttpAgentProcess,
         workspace_path: str,
         prompt: str,
         model: str | None,
@@ -657,7 +657,7 @@ class OpenAIChatBackend(Backend):
             if request_model is not None
             else (model or self.default_model or None)
         )
-        context_window = cfg.get_model_context_window(self.name, window_model)
+        context_window = config_module.get_model_context_window(self.name, window_model)
         if context_window is None:
             context_window = self.context_window_tokens(window_model)
         input_budget = (
@@ -785,7 +785,7 @@ class OpenAIChatBackend(Backend):
             return True
 
         def emit_message_limit_error() -> None:
-            proc.emit({
+            process.emit({
                 "type": "error",
                 "message": (
                     f"{self.name} conversation exceeded the "
@@ -943,7 +943,7 @@ class OpenAIChatBackend(Backend):
                             clip_status_value(str(request_model or "default"), 120),
                         )
                 message = "Repeated confirmed generation hangs; the original task remains unfinished."
-                proc.emit({
+                process.emit({
                     "type": "generation_recovery_deferred", "message": message,
                     "continue_instruction": (
                         "Continue the SAME task automatically from its retained HTTP transcript and"
@@ -964,25 +964,25 @@ class OpenAIChatBackend(Backend):
                     validated_calls = _validate_tool_call_batch(tool_calls)
 
                     # OpenAI wants content null with tool_calls.
-                    assistant_msg: dict[str, Any] = {
+                    assistant_message: dict[str, Any] = {
                         "role": "assistant",
                         "content": assistant_text if assistant_text else None,
                     }
                     if tool_calls:
-                        assistant_msg["tool_calls"] = tool_calls
+                        assistant_message["tool_calls"] = tool_calls
                         if preserve_reasoning and reasoning_content:
-                            assistant_msg["reasoning_content"] = (
+                            assistant_message["reasoning_content"] = (
                                 reasoning_content
                             )
                             has_preserved_reasoning = True
                     if assistant_text:
-                        proc.emit({
+                        process.emit({
                             "type": "assistant_text",
                             "text": assistant_text,
                         })
 
                     if not tool_calls:
-                        if not append_message(assistant_msg):
+                        if not append_message(assistant_message):
                             emit_message_limit_error()
                             return
                         await save_transcript()
@@ -990,7 +990,7 @@ class OpenAIChatBackend(Backend):
                     tool_rounds += 1
 
                     # Stop before running tools if history hits the cap.
-                    if not append_message(assistant_msg):
+                    if not append_message(assistant_message):
                         emit_message_limit_error()
                         return
                     pending_results.clear()
@@ -1016,7 +1016,7 @@ class OpenAIChatBackend(Backend):
                         tool_name = batch_names[run_index]
                         result = await tools.execute_tool(
                             tool_name, batch_args[run_index], workspace_path, effective_approval,
-                            proc.emit,
+                            process.emit,
                         )
                         call_results[run_index] = result
                         pending_results[str(run_index)] = result
@@ -1087,7 +1087,7 @@ class OpenAIChatBackend(Backend):
                                 f" >{tool_repeat_limit}x. Answer"
                                 " from info so far."
                             )
-                            proc.emit({
+                            process.emit({
                                 "type": "tool_result",
                                 "name": name,
                                 "output": result,
@@ -1184,18 +1184,18 @@ class OpenAIChatBackend(Backend):
                     emit_message_limit_error()
                     return
                 await save_transcript()
-                proc.emit({"type": "assistant_text", "text": assistant_text})
+                process.emit({"type": "assistant_text", "text": assistant_text})
                 if stopped_on_budget:
                     # The final report survives, but another judge must not
                     # restart the same work with a fresh tool allowance.
-                    proc.emit({
+                    process.emit({
                         "type": "error",
                         "message": f"Tool budget exhausted after {tool_rounds} tool rounds.",
                     })
                 if stopped_on_refusals:
                     # Preserve the report but prevent judge/auto-chain from
                     # retrying a scope that permissions/tool availability block.
-                    proc.emit({
+                    process.emit({
                         "type": "error",
                         "message": (
                             f"{self.name} stopped after {_BLOCKED_TOOL_ROUND_LIMIT}"
@@ -1220,13 +1220,13 @@ class OpenAIChatBackend(Backend):
                         f"{self.name} agent exceeded {max_agent_turns} "
                         "tool-call turns and failed to produce a final answer."
                     )
-                proc.emit({"type": "error", "message": error_message})
+                process.emit({"type": "error", "message": error_message})
 
     async def cleanup_process(
-        self, proc: asyncio.subprocess.Process,
+        self, process: asyncio.subprocess.Process,
     ) -> None:
-        if isinstance(proc, HttpAgentProcess):
-            await proc.wait()
+        if isinstance(process, HttpAgentProcess):
+            await process.wait()
 
     def parse_event(self, event: dict, result: AgentResult) -> None:
         if not isinstance(event, dict):

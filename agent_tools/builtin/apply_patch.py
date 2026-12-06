@@ -383,16 +383,16 @@ def _apply_file_patch(workspace_path: str, file_patch: _FilePatch) -> str:
         new_lines: list[str] = []
         for hunk in file_patch.hunks:
             new_lines.extend(hunk.new)
-        out = "\n".join(new_lines)
+        output_text = "\n".join(new_lines)
         if new_lines and _new_file_ends_with_newline(file_patch.hunks, default=True):
-            out += "\n"
+            output_text += "\n"
         output_error = _output_limit_error(
-            out, len(new_lines), uses_crlf=False,
+            output_text, len(new_lines), uses_crlf=False,
         )
         if output_error is not None:
             return f"{file_patch.new_path}: skipped ({output_error})"
         ensure_parent_dir(target)
-        if not create_text_file_atomically(target, out, uses_crlf=False):
+        if not create_text_file_atomically(target, output_text, uses_crlf=False):
             return f"{file_patch.new_path}: skipped (file already exists)"
         return f"{file_patch.new_path}: created ({len(new_lines)} lines)"
 
@@ -409,17 +409,17 @@ def _apply_file_patch(workspace_path: str, file_patch: _FilePatch) -> str:
     if isinstance(applied, str):
         return f"{file_patch.new_path}: {applied}"
 
-    out = "\n".join(applied)
+    output_text = "\n".join(applied)
     if applied and _new_file_ends_with_newline(
         file_patch.hunks, default=had_final_newline or not file_lines,
     ):
-        out += "\n"
+        output_text += "\n"
     output_error = _output_limit_error(
-        out, len(applied), uses_crlf=uses_crlf,
+        output_text, len(applied), uses_crlf=uses_crlf,
     )
     if output_error is not None:
         return f"{file_patch.new_path}: skipped ({output_error})"
-    write_text_after_edit(target, out, uses_crlf=uses_crlf)
+    write_text_after_edit(target, output_text, uses_crlf=uses_crlf)
     return f"{file_patch.new_path}: applied {len(file_patch.hunks)} hunk(s)"
 
 

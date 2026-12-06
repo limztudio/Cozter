@@ -9,11 +9,11 @@ import unittest
 from unittest import mock
 
 from Cozter import agent_tools, skills
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.tests.helpers import OfflineRecord
 
 
-class _SkillBackend(oa.OpenAIChatBackend):
+class _SkillBackend(openai_agent.OpenAIChatBackend):
     name = "offline-skill-workflow"
     supports_vision = False
 
@@ -37,9 +37,9 @@ def _call(identifier: str, tool_name: str, **args) -> dict:
 
 class HttpSkillWorkflowTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(skills, "_native_roots", return_value=[]))
-        self.skill_file = Path(self.ws, ".cozter", "skills", "build.md")
+        self.skill_file = Path(self.workspace_path, ".cozter", "skills", "build.md")
         self.skill_file.parent.mkdir(parents=True)
         self.skill_file.write_text(
             "---\nname: build\ndescription: Fixture build workflow.\n---\n"
@@ -50,7 +50,7 @@ class HttpSkillWorkflowTests(unittest.IsolatedAsyncioTestCase):
     async def _run(self, *, approval="auto", compaction=False, prompt="Complete the fixture checks", backend=None):
         events = []
         await (backend or _SkillBackend())._run_agent(
-            SimpleNamespace(emit=events.append), self.ws, prompt, "fixture-model", approval, compaction, 50,
+            SimpleNamespace(emit=events.append), self.workspace_path, prompt, "fixture-model", approval, compaction, 50,
         )
         return events
 
@@ -80,7 +80,7 @@ class HttpSkillWorkflowTests(unittest.IsolatedAsyncioTestCase):
                         )]
                     return "Skill loaded and used.", "", []
 
-                with mock.patch.object(oa, "_stream_completion", side_effect=stream):
+                with mock.patch.object(openai_agent, "_stream_completion", side_effect=stream):
                     events = await self._run(approval=approval)
                 self.assertEqual("".join(pages), self.skill_file.read_bytes().decode("utf-8"))
                 self.assertTrue(any(event.get("text") == "Skill loaded and used." for event in events))
@@ -90,7 +90,7 @@ class HttpSkillWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_planner_scope_exposes_only_skills_and_blocks_hallucinated_host_tools(self) -> None:
         requests = []
-        secret = Path(self.ws, "secret.txt")
+        secret = Path(self.workspace_path, "secret.txt")
         secret.write_text("private-workspace-marker", encoding="utf-8")
 
         async def stream(*args, **_kwargs):
@@ -108,7 +108,7 @@ class HttpSkillWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             agent_tools.skill_planning_scope(),
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
         ):
             events = await self._run(approval="deny", compaction=True)
         self.assertEqual(len(requests), 2)
@@ -120,12 +120,12 @@ class HttpSkillWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum("skill-only planning" in result for result in outputs), 3)
         self.assertTrue(any("body-instructions-marker" in result for result in outputs))
         self.assertFalse(any("private-workspace-marker" in result for result in outputs))
-        self.assertFalse(Path(self.ws, "forbidden.txt").exists())
+        self.assertFalse(Path(self.workspace_path, "forbidden.txt").exists())
         self.assertFalse(agent_tools.skill_planning_active())
 
     async def test_chat_only_planner_receives_metadata_and_delegates_reading_without_host_tools(self) -> None:
         requests = []
-        secret = Path(self.ws, "secret.txt")
+        secret = Path(self.workspace_path, "secret.txt")
         secret.write_text("private-workspace-marker", encoding="utf-8")
 
         async def stream(*args, **_kwargs):
@@ -140,7 +140,7 @@ class HttpSkillWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             agent_tools.skill_planning_scope(),
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
         ):
             events = await self._run(approval="deny", compaction=True, backend=_ChatOnlySkillBackend())
         self.assertEqual(len(requests), 2)
@@ -155,7 +155,7 @@ class HttpSkillWorkflowTests(unittest.IsolatedAsyncioTestCase):
         outputs = [event["output"] for event in events if event.get("type") == "tool_result"]
         self.assertEqual(sum("skill-only planning" in result for result in outputs), 3)
         self.assertFalse(any("private-workspace-marker" in result for result in outputs))
-        self.assertFalse(Path(self.ws, "forbidden.txt").exists())
+        self.assertFalse(Path(self.workspace_path, "forbidden.txt").exists())
         self.assertFalse(agent_tools.skill_planning_active())
 
     async def test_ordinary_compaction_and_deny_stay_tool_free_without_catalog(self) -> None:
@@ -170,7 +170,7 @@ class HttpSkillWorkflowTests(unittest.IsolatedAsyncioTestCase):
                     return "No tool access.", "", []
 
                 with (
-                    mock.patch.object(oa, "_stream_completion", side_effect=stream),
+                    mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
                     mock.patch.object(skills, "current_catalog") as catalog,
                 ):
                     events = await self._run(approval=approval, compaction=compaction)
@@ -190,10 +190,10 @@ class HttpSkillWorkflowTests(unittest.IsolatedAsyncioTestCase):
                 return "", "", [_call("skill", "read_skill", name="build")]
             return "Original skill inspected.", "", []
 
-        async with skills.scope(self.ws):
+        async with skills.scope(self.workspace_path):
             with (
-                mock.patch.object(oa, "current_run", return_value=record),
-                mock.patch.object(oa, "_stream_completion", side_effect=first_stream),
+                mock.patch.object(openai_agent, "current_run", return_value=record),
+                mock.patch.object(openai_agent, "_stream_completion", side_effect=first_stream),
             ):
                 await self._run()
         previous_identity = record.get("http_identity")
@@ -209,10 +209,10 @@ class HttpSkillWorkflowTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("new revision marker", json.loads(args[1]["messages"][-1]["content"])["content"])
             return "Retained evidence and refreshed catalog.", "", []
 
-        async with skills.scope(self.ws):
+        async with skills.scope(self.workspace_path):
             with (
-                mock.patch.object(oa, "current_run", return_value=record),
-                mock.patch.object(oa, "_stream_completion", side_effect=resumed_stream),
+                mock.patch.object(openai_agent, "current_run", return_value=record),
+                mock.patch.object(openai_agent, "_stream_completion", side_effect=resumed_stream),
             ):
                 await self._run(prompt="Follow the current build skill for this next request")
         self.assertEqual(record.get("http_identity"), previous_identity)
@@ -234,9 +234,9 @@ class HttpSkillWorkflowTests(unittest.IsolatedAsyncioTestCase):
                 return "", "", [_call("old-skill", "read_skill", name="build")]
             return "Earlier workflow used.", "", []
 
-        async with skills.scope(self.ws):
-            with (mock.patch.object(oa, "current_run", return_value=record),
-                  mock.patch.object(oa, "_stream_completion", side_effect=first_stream)):
+        async with skills.scope(self.workspace_path):
+            with (mock.patch.object(openai_agent, "current_run", return_value=record),
+                  mock.patch.object(openai_agent, "_stream_completion", side_effect=first_stream)):
                 await self._run()
         self.skill_file.unlink()
         resumed_requests = []
@@ -255,8 +255,8 @@ class HttpSkillWorkflowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.loads(payload["messages"][-1]["content"])["error"], "Skill not found")
             return "The removed workflow is unavailable.", "", []
 
-        async with skills.scope(self.ws):
-            with (mock.patch.object(oa, "current_run", return_value=record),
-                  mock.patch.object(oa, "_stream_completion", side_effect=next_stream)):
+        async with skills.scope(self.workspace_path):
+            with (mock.patch.object(openai_agent, "current_run", return_value=record),
+                  mock.patch.object(openai_agent, "_stream_completion", side_effect=next_stream)):
                 await self._run(prompt="Use current instructions for the next request")
         self.assertEqual(len(resumed_requests), 2)

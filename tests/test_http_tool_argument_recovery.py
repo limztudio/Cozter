@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 from Cozter import execution_state
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.tests import test_openai_agent as sse_fixture
 from Cozter.tests.helpers import OfflineHttpBackend
 
@@ -37,7 +37,7 @@ def _completion(calls=(), text=""):
 def _response(events):
     wire = b"".join(f"data: {json.dumps(event)}\n\n".encode() for event in events)
     wire += b"data: [DONE]\n\n"
-    return sse_fixture.SseResponse([wire[:13], wire[13:31], wire[31:]])
+    return sse_fixture.FakeSseResponse([wire[:13], wire[13:31], wire[31:]])
 
 
 def _strict_object(raw):
@@ -79,7 +79,7 @@ class _StrictMetaSession:
                     _strict_object(call["function"]["arguments"])
         except (KeyError, TypeError, ValueError):
             self.rejected += 1
-            error = sse_fixture.SseResponse([b'{"error":{"message":"Tool arguments must be valid JSON objects"}}'])
+            error = sse_fixture.FakeSseResponse([b'{"error":{"message":"Tool arguments must be valid JSON objects"}}'])
             error.status = 400
             return error
         if not self.responses:
@@ -89,25 +89,25 @@ class _StrictMetaSession:
 
 class HttpToolArgumentRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
-        await self.enterAsyncContext(execution_state.execution_scope(self.ws, "tool-json-job", "Repair requested work"))
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
+        await self.enterAsyncContext(execution_state.execution_scope(self.workspace_path, "tool-json-job", "Repair requested work"))
         self.record = await execution_state.record("http-tool-json")
         self.events = []
-        self.enterContext(mock.patch.object(oa, "_backoff_delay", return_value=0))
-        self.enterContext(mock.patch.object(oa, "_system_prompt", return_value="Fresh execution policy"))
-        self.enterContext(mock.patch.object(oa, "_tools_for_approval", return_value=[
+        self.enterContext(mock.patch.object(openai_agent, "_backoff_delay", return_value=0))
+        self.enterContext(mock.patch.object(openai_agent, "_system_prompt", return_value="Fresh execution policy"))
+        self.enterContext(mock.patch.object(openai_agent, "_tools_for_approval", return_value=[
             {"type": "function", "function": {"name": "write_file", "parameters": {"type": "object"}}},
         ]))
 
     async def run_backend(self, provider, *, prompt="Repair requested work"):
-        with (mock.patch.object(oa, "current_run", return_value=self.record),
-              mock.patch.object(oa.aiohttp, "ClientSession", return_value=provider)):
+        with (mock.patch.object(openai_agent, "current_run", return_value=self.record),
+              mock.patch.object(openai_agent.aiohttp, "ClientSession", return_value=provider)):
             await OfflineHttpBackend()._run_agent(
-                SimpleNamespace(emit=self.events.append), self.ws, prompt, "model-a", "full", False, 50,
+                SimpleNamespace(emit=self.events.append), self.workspace_path, prompt, "model-a", "full", False, 50,
             )
 
     async def seed_record(self, history, pending=None):
-        with mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
+        with mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock,
                                return_value=("Initial saved response", "", [])):
             await self.run_backend(_StrictMetaSession([]))
         await self.record.save(http_messages=history, http_pending_results=pending or {})
@@ -130,7 +130,7 @@ class HttpToolArgumentRecoveryTests(unittest.IsolatedAsyncioTestCase):
             mutations.append((name, arguments))
             return "Mutation saved once"
 
-        with mock.patch.object(oa.tools, "execute_tool", side_effect=execute):
+        with mock.patch.object(openai_agent.tools, "execute_tool", side_effect=execute):
             await self.run_backend(provider)
 
         self.assertEqual(provider.requests[0], provider.requests[1])
@@ -145,7 +145,7 @@ class HttpToolArgumentRecoveryTests(unittest.IsolatedAsyncioTestCase):
         provider = _StrictMetaSession([
             _response(_completion([_call(f"bad-{index}", "write_file", "[]")])) for index in range(3)
         ])
-        with mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute:
+        with mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute:
             with self.assertRaises(RuntimeError):
                 await self.run_backend(provider)
         execute.assert_not_awaited()
@@ -163,8 +163,8 @@ class HttpToolArgumentRecoveryTests(unittest.IsolatedAsyncioTestCase):
                     _call("valid-sibling", "write_file", '{"path":"never.txt"}'),
                     _call("invalid-sibling", arguments=arguments),
                 ]))])
-                with self.assertRaises(oa._RetryableError):
-                    await oa._stream_completion("http://offline.invalid", {}, {}, 0, "Meta", session=provider)
+                with self.assertRaises(openai_agent._RetryableError):
+                    await openai_agent._stream_completion("http://offline.invalid", {}, {}, 0, "Meta", session=provider)
                 self.assertEqual(len(provider.requests), 1)
 
     async def test_interleaved_fragmented_json_validates_only_after_both_calls_are_complete(self):
@@ -179,7 +179,7 @@ class HttpToolArgumentRecoveryTests(unittest.IsolatedAsyncioTestCase):
             ]}, "finish_reason": "tool_calls"}]},
         ]
         provider = _StrictMetaSession([_response(events)])
-        _text, _reasoning, calls = await oa._stream_completion(
+        _text, _reasoning, calls = await openai_agent._stream_completion(
             "http://offline.invalid", {}, {}, 0, "Meta", session=provider,
         )
         self.assertEqual([call["id"] for call in calls], ["first", "second"])
@@ -189,9 +189,9 @@ class HttpToolArgumentRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_agent_boundary_rejects_malformed_injected_completion_before_saving_or_executing(self):
         malformed = [_call("valid", "write_file", '{"path":"never.txt"}'), _call("bad", arguments="")]
-        with (mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
+        with (mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock,
                                 return_value=("Partial answer", "", malformed)),
-              mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute):
+              mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute):
             with self.assertRaises(RuntimeError):
                 await self.run_backend(_StrictMetaSession([]))
         execute.assert_not_awaited()
@@ -213,10 +213,10 @@ class HttpToolArgumentRecoveryTests(unittest.IsolatedAsyncioTestCase):
         ])
         rejected = _StrictMetaSession([])
         with self.assertRaisesRegex(RuntimeError, "HTTP 400"):
-            await oa._stream_completion("http://offline.invalid", {"messages": history}, {}, 0,
+            await openai_agent._stream_completion("http://offline.invalid", {"messages": history}, {}, 0,
                                         "Meta", session=rejected)
         self.assertEqual(rejected.rejected, 1)
-        Path(self.ws, "already-written.txt").write_text("Previous completed mutation", encoding="utf-8")
+        Path(self.workspace_path, "already-written.txt").write_text("Previous completed mutation", encoding="utf-8")
         await self.seed_record(history)
         new_call = _call("new-write", "write_file", '{"path":"new-obligation.txt"}')
         durable_requests = []
@@ -235,15 +235,15 @@ class HttpToolArgumentRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
         async def execute(name, arguments, *_args):
             mutations.append((name, arguments))
-            Path(self.ws, arguments["path"]).write_text("New obligation completed", encoding="utf-8")
+            Path(self.workspace_path, arguments["path"]).write_text("New obligation completed", encoding="utf-8")
             return "New mutation completed once"
 
-        with mock.patch.object(oa.tools, "execute_tool", side_effect=execute):
+        with mock.patch.object(openai_agent.tools, "execute_tool", side_effect=execute):
             await self.run_backend(provider)
 
         self.assertEqual(provider.rejected, 0)
         self.assertEqual(mutations, [("write_file", {"path": "new-obligation.txt"})])
-        self.assertEqual(Path(self.ws, "already-written.txt").read_text(encoding="utf-8"), "Previous completed mutation")
+        self.assertEqual(Path(self.workspace_path, "already-written.txt").read_text(encoding="utf-8"), "Previous completed mutation")
         sent = provider.requests[0]["messages"]
         self.assertEqual([message for message in sent if message["role"] == "tool"],
                          old_outcomes + [history[-2]])
@@ -259,7 +259,7 @@ class HttpToolArgumentRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row["call_index"] for row in audit], [0, 1, 2])
         resumed = _StrictMetaSession([_response(_completion(text="Retained work verified again"))],
                                      before_request=before_request)
-        with mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute:
+        with mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute:
             await self.run_backend(resumed)
         execute.assert_not_awaited()
         self.assertEqual(self.record.get("http_argument_repairs"), audit)
@@ -273,7 +273,7 @@ class HttpToolArgumentRecoveryTests(unittest.IsolatedAsyncioTestCase):
                    {"role": "assistant", "content": None, "tool_calls": calls}]
         await self.seed_record(history, {"0": "Saved skill failure", "2": "Saved full log evidence"})
         provider = _StrictMetaSession([_response(_completion(text="Saved outcomes inspected"))])
-        with mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute:
+        with mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute:
             await self.run_backend(provider)
         execute.assert_not_awaited()
         self.assertEqual(provider.rejected, 0)
@@ -299,7 +299,7 @@ class HttpToolArgumentRecoveryTests(unittest.IsolatedAsyncioTestCase):
         history.extend(outcomes)
         await self.seed_record(history)
         provider = _StrictMetaSession([_response(_completion(text="All old outcomes retained"))])
-        with mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute:
+        with mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute:
             await self.run_backend(provider)
         execute.assert_not_awaited()
         self.assertEqual(provider.rejected, 0)
@@ -326,7 +326,7 @@ class HttpToolArgumentRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
         provider = _StrictMetaSession([_response(_completion(text="Saved object arguments retained"))],
                                       before_request=before_request)
-        with mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute:
+        with mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute:
             await self.run_backend(provider)
         execute.assert_not_awaited()
         self.assertEqual(provider.rejected, 0)
@@ -359,7 +359,7 @@ class HttpToolArgumentRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
         provider = _StrictMetaSession([_response(_completion(text="Should not be requested before save settles"))])
         with (mock.patch.object(execution_state, "_write_snapshot", side_effect=block_repair),
-              mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute):
+              mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute):
             owner = asyncio.create_task(self.run_backend(provider))
             try:
                 self.assertTrue(await asyncio.to_thread(entered.wait, 3))
@@ -384,7 +384,7 @@ class HttpToolArgumentRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(disk["http_argument_repairs"][0]["original_arguments"], "")
         audit = copy.deepcopy(disk["http_argument_repairs"])
         resumed = _StrictMetaSession([_response(_completion(text="Repaired saved outcomes verified"))])
-        with mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute:
+        with mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute:
             await self.run_backend(resumed)
         execute.assert_not_awaited()
         self.assertEqual(resumed.rejected, 0)

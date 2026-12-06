@@ -42,9 +42,9 @@ def load_main_module():
     ):
         import importlib
         with contextlib.redirect_stderr(io.StringIO()):
-            import Cozter.__main__ as main_mod
-            importlib.reload(main_mod)  # in case an earlier import cached deps
-        return main_mod
+            import Cozter.__main__ as main_module
+            importlib.reload(main_module)  # in case an earlier import cached deps
+        return main_module
 
 
 class _StubBot:
@@ -120,8 +120,8 @@ class VenvBootstrapTests(unittest.TestCase):
 
     def test_dependency_check_detects_an_outdated_declared_version(self) -> None:
         main = load_main_module()
-        with tempfile.TemporaryDirectory() as tmp:
-            req_path = os.path.join(tmp, "requirements.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            req_path = os.path.join(temp_dir, "requirements.txt")
             with open(req_path, "w", encoding="utf-8") as req_file:
                 req_file.write("aiohttp>=3.14.3,<4\n")
             with (
@@ -247,11 +247,11 @@ class DumpRuntimeDiagnosticsTests(unittest.TestCase):
             sleeps += 1
             bot._active = False
 
-        old_timeout = self._main.cfg.get_update_idle_timeout
+        old_timeout = self._main.config_module.get_update_idle_timeout
         old_dump = self._main.dump_runtime_diagnostics
         old_sleep = self._main.asyncio.sleep
         old_warning = self._main.logger.warning
-        self._main.cfg.get_update_idle_timeout = lambda: 0
+        self._main.config_module.get_update_idle_timeout = lambda: 0
         self._main.dump_runtime_diagnostics = (
             lambda _bots, *, reason: reasons.append(reason)
         )
@@ -264,7 +264,7 @@ class DumpRuntimeDiagnosticsTests(unittest.TestCase):
                 )
             )
         finally:
-            self._main.cfg.get_update_idle_timeout = old_timeout
+            self._main.config_module.get_update_idle_timeout = old_timeout
             self._main.dump_runtime_diagnostics = old_dump
             self._main.asyncio.sleep = old_sleep
             self._main.logger.warning = old_warning
@@ -281,7 +281,7 @@ class UpdateLoopTests(unittest.IsolatedAsyncioTestCase):
         wait_started = asyncio.Event()
         events: list[str] = []
 
-        class _Bot:
+        class _ActiveReplyUpdateBot:
             platform_id = "test:active-reply"
 
             async def begin_update_restart(self):
@@ -304,7 +304,7 @@ class UpdateLoopTests(unittest.IsolatedAsyncioTestCase):
             async def stop(self):
                 events.append("stop")
 
-        bot = _Bot()
+        bot = _ActiveReplyUpdateBot()
 
         def fetch_and_pull() -> bool:
             self.assertTrue(
@@ -597,13 +597,13 @@ class UpdateHandoffTests(unittest.IsolatedAsyncioTestCase):
         active_started, active_release, queued_ran = asyncio.Event(), asyncio.Event(), asyncio.Event()
         cancelled = []
 
-        async def turn(uid, _chat_id, _text, **_kwargs):
-            if uid == "active":
+        async def turn(user_id, _chat_id, _text, **_kwargs):
+            if user_id == "active":
                 active_started.set()
                 try:
                     await active_release.wait()
                 except asyncio.CancelledError:
-                    cancelled.append(uid)
+                    cancelled.append(user_id)
                     raise
             else:
                 queued_ran.set()
@@ -663,7 +663,7 @@ class UpdateHandoffTests(unittest.IsolatedAsyncioTestCase):
         first_started = asyncio.Event()
         release_first = asyncio.Event()
 
-        async def run_turn(_prompt, _ws, *, session_id=None, **_kwargs):
+        async def run_turn(_prompt, _workspace_path, *, session_id=None, **_kwargs):
             nonlocal calls
             calls += 1
             if calls == 1:
@@ -754,7 +754,7 @@ class PlatformLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             mock.patch.object(main, "_cli_mode_requested", return_value=False),
-            mock.patch.object(main.cfg, "load_config", return_value={"update_check_interval": 300}),
+            mock.patch.object(main.config_module, "load_config", return_value={"update_check_interval": 300}),
             mock.patch.object(main, "create_platforms", return_value=bots),
             mock.patch.object(main.updater, "init_startup_commit"),
             mock.patch.object(main.updater, "get_current_version", return_value="test"),
@@ -1087,7 +1087,7 @@ class SharedDaemonLifecycleTests(unittest.IsolatedAsyncioTestCase):
         accepted = []
         loop = asyncio.get_running_loop()
 
-        def admit(uid, entry, occurrence):
+        def admit(user_id, entry, occurrence):
             loop.call_soon_threadsafe(entered.set)
             self.assertTrue(release.wait(2))
             accepted.append(entry)
@@ -1118,7 +1118,7 @@ class SharedDaemonLifecycleTests(unittest.IsolatedAsyncioTestCase):
             asyncio.Event(), asyncio.Event(), asyncio.Event(), asyncio.Event()
         )
 
-        async def drain(_uid):
+        async def drain(_user_id):
             entered.set()
             try:
                 await asyncio.Future()
@@ -1150,7 +1150,7 @@ class SharedDaemonLifecycleTests(unittest.IsolatedAsyncioTestCase):
         )
         calls = 0
 
-        async def drain(_uid):
+        async def drain(_user_id):
             nonlocal calls
             calls += 1
             if calls == 1:

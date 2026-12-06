@@ -20,10 +20,10 @@ from Cozter.tests.test_reply_delivery import ReplyDeliveryBot
 
 class InteractiveContinuationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.ws))
-        workspace.set_interaction_style(self.ws, "collaborative")
-        self.sid = session.create_session(self.ws, name="Interactive")['id']
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.workspace_path))
+        workspace.set_interaction_style(self.workspace_path, "collaborative")
+        self.session_id = session.create_session(self.workspace_path, name="Interactive")['id']
 
     async def test_pinned_session_preserves_policy_through_public_agent_run(self):
         for scheduled in (False, True):
@@ -39,16 +39,16 @@ class InteractiveContinuationTests(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(agent, "_run_post_turn_maintenance", new=mock.AsyncMock()),
                 mock.patch.object(agent, "_build_backend_prompt", wraps=agent._build_backend_prompt) as build,
             ):
-                await agent.run("Finish work", self.ws, "u1", session_id=self.sid,
+                await agent.run("Finish work", self.workspace_path, "u1", session_id=self.session_id,
                                 is_scheduled=scheduled)
                 self.assertEqual(build.call_args.kwargs['collaborative'], not scheduled)
                 self.assertEqual(build.call_args.kwargs['allow_detached_requests'], not scheduled)
                 await asyncio.sleep(0)
 
     async def test_pinned_bot_turn_preserves_background_and_delivery_ownership(self):
-        bot = ReplyDeliveryBot(self.ws, fail_final=False)
+        bot = ReplyDeliveryBot(self.workspace_path, fail_final=False)
         for scheduled in (False, True):
-            result = AgentResult(text="Completed", session_id=self.sid)
+            result = AgentResult(text="Completed", session_id=self.session_id)
             with (
                 self.subTest(scheduled=scheduled),
                 mock.patch.object(agent, "run", new=mock.AsyncMock(return_value=result)) as run,
@@ -58,35 +58,35 @@ class InteractiveContinuationTests(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(bot, "_deliver_staged_reply", new=mock.AsyncMock()) as deliver,
             ):
                 await bot._run_turn_with_budget(
-                    "u1", "chat", "Finish work", workspace_path=self.ws,
-                    session_id=self.sid, queue_entry_id="entry", is_scheduled=scheduled,
+                    "u1", "chat", "Finish work", workspace_path=self.workspace_path,
+                    session_id=self.session_id, queue_entry_id="entry", is_scheduled=scheduled,
                 )
                 self.assertEqual(run.call_args.kwargs['is_scheduled'], scheduled)
                 self.assertEqual(launch.await_count, 0 if scheduled else 1)
-                self.assertEqual(register.call_args.kwargs['session_id'], None if scheduled else self.sid)
+                self.assertEqual(register.call_args.kwargs['session_id'], None if scheduled else self.session_id)
                 self.assertEqual(stage.call_args.kwargs['allow_await'], not scheduled)
-                self.assertEqual(deliver.call_args.kwargs['awaiting_uid'], None if scheduled else "u1")
+                self.assertEqual(deliver.call_args.kwargs['awaiting_user_id'], None if scheduled else "u1")
 
     async def test_checkpoint_continuation_retains_interactive_flag(self):
-        bot = ReplyDeliveryBot(self.ws, fail_final=False)
+        bot = ReplyDeliveryBot(self.workspace_path, fail_final=False)
         flags = []
         sessions = []
 
-        async def run(_prompt, _ws, **kwargs):
+        async def run(_prompt, _workspace_path, **kwargs):
             flags.append(kwargs['is_scheduled'])
             sessions.append(kwargs['session_id'])
-            await kwargs['on_session'](self.sid)
+            await kwargs['on_session'](self.session_id)
             if len(flags) == 1:
                 return AgentResult(
-                    text="PARTIAL: verification remains", session_id=self.sid,
+                    text="PARTIAL: verification remains", session_id=self.session_id,
                     continuation_reason="worker_budget", continue_instruction="Verify remaining work",
                 )
-            return AgentResult(text="Completed", session_id=self.sid)
+            return AgentResult(text="Completed", session_id=self.session_id)
 
         with mock.patch.object(agent, "run", side_effect=run):
             self.assertTrue(await bot._run_turn("u1", "chat", "Finish work"))
         self.assertEqual(flags, [False, False])
-        self.assertEqual(sessions, [None, self.sid])
+        self.assertEqual(sessions, [None, self.session_id])
 
 
 class ScheduleWorkspaceTests(unittest.IsolatedAsyncioTestCase):
@@ -116,7 +116,7 @@ class ScheduleWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         restarted = ReplyDeliveryBot(self.other, fail_final=False)
         calls = []
 
-        async def run(_uid, _chat, _text, **kwargs):
+        async def run(_user_id, _chat, _text, **kwargs):
             checkpoint = await restarted._load_job_checkpoint("u1", entry['id'])
             calls.append((checkpoint['workspace_path'], kwargs['is_scheduled']))
             self.assertIsNotNone(session.load_session(self.origin, kwargs['session_id']))
@@ -156,27 +156,27 @@ class ScheduleWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Restore the scheduled job's workspace", saved['instruction'])
 
 
-class RefreshTests(unittest.IsolatedAsyncioTestCase):
+class CommandModelRefreshTests(unittest.IsolatedAsyncioTestCase):
     async def test_refresh_preserves_project_and_job_state_for_every_backend(self):
-        with tempfile.TemporaryDirectory() as ws:
-            config = Path(ws, '.codex', 'config.toml')
+        with tempfile.TemporaryDirectory() as workspace_path:
+            config = Path(workspace_path, '.codex', 'config.toml')
             config.parent.mkdir()
             config.write_text('project-specific configuration', encoding='utf-8')
-            state = Path(ws, '.cozter', 'executions', 'job', 'state.json')
+            state = Path(workspace_path, '.cozter', 'executions', 'job', 'state.json')
             state.parent.mkdir(parents=True)
             state.write_text('job-owned continuation', encoding='utf-8')
             bot = OfflineBot([])
-            ctx = bot.make_context("u1", "chat")
+            context = bot.make_context("u1", "chat")
             with (
-                mock.patch.object(bot, "_require_ws", new=mock.AsyncMock(return_value=ws)),
+                mock.patch.object(bot, "_require_workspace", new=mock.AsyncMock(return_value=workspace_path)),
                 mock.patch.object(workspace, "refresh_available_models_for_backend", return_value=["model"]) as refresh,
                 mock.patch.object(bot, "send_text", new=mock.AsyncMock()) as send,
             ):
-                await bot.cmd_refresh(ctx)
+                await bot.cmd_refresh(context)
                 response = send.call_args.args[1]
                 self.assertCountEqual(
                     refresh.call_args_list,
-                    [mock.call(name, ws) for name in workspace.DIRECT_BACKENDS],
+                    [mock.call(name, workspace_path) for name in workspace.DIRECT_BACKENDS],
                 )
                 for name in workspace.DIRECT_BACKENDS:
                     self.assertIn(f"{name}: 1 model(s)", response)
@@ -189,7 +189,7 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         release = threading.Event()
         sibling_done = threading.Event()
 
-        def refresh(name, _ws):
+        def refresh(name, _workspace_path):
             if name == "codex":
                 started.set()
                 if not release.wait(5):
@@ -200,13 +200,13 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
             return ["model"]
 
         bot = OfflineBot([])
-        ctx = bot.make_context("u1", "chat")
+        context = bot.make_context("u1", "chat")
         with (
-            mock.patch.object(bot, "_require_ws", new=mock.AsyncMock(return_value="/workspace")),
+            mock.patch.object(bot, "_require_workspace", new=mock.AsyncMock(return_value="/workspace")),
             mock.patch.object(workspace, "refresh_available_models_for_backend", side_effect=refresh),
             mock.patch.object(bot, "send_text", new=mock.AsyncMock()) as send,
         ):
-            task = asyncio.create_task(bot.cmd_refresh(ctx))
+            task = asyncio.create_task(bot.cmd_refresh(context))
             try:
                 self.assertTrue(await asyncio.to_thread(started.wait, 2))
                 self.assertTrue(await asyncio.to_thread(sibling_done.wait, 2))
@@ -232,10 +232,10 @@ class DetachedLoggingAndStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('step 0', status.pending)
 
     async def test_slow_detached_completion_does_not_block_loop_and_cancel_settles_write(self):
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             started = threading.Event()
             release = threading.Event()
-            lock = workspace.get_lock(ws)
+            lock = workspace.get_lock(workspace_path)
 
             def append(*_args):
                 started.set()
@@ -244,7 +244,7 @@ class DetachedLoggingAndStatusTests(unittest.IsolatedAsyncioTestCase):
                 return 1
 
             with mock.patch.object(session, 'append_messages', side_effect=append):
-                task = asyncio.create_task(agent.log_detached_task_completion(ws, 'session', 'Complete'))
+                task = asyncio.create_task(agent.log_detached_task_completion(workspace_path, 'session', 'Complete'))
                 try:
                     self.assertTrue(await asyncio.to_thread(started.wait, 2))
                     await asyncio.wait_for(asyncio.sleep(0.01), timeout=.5)
@@ -259,12 +259,12 @@ class DetachedLoggingAndStatusTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(lock.locked())
 
     async def test_live_status_retains_five_lines_and_full_omitted_count(self):
-        class StatusBot(ReplyDeliveryBot):
+        class ScheduleRefreshStatusBot(ReplyDeliveryBot):
             async def send_text(self, chat_id, _text, *, rich=False):
                 return MessageHandle(chat_id=chat_id, message_id='thinking')
 
-        with tempfile.TemporaryDirectory() as ws:
-            bot = StatusBot(ws, fail_final=False)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            bot = ScheduleRefreshStatusBot(workspace_path, fail_final=False)
             snapshots = []
             original = BotPlatform._compose_thinking_display
 
@@ -282,7 +282,7 @@ class DetachedLoggingAndStatusTests(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(agent, 'run', side_effect=run),
                 mock.patch.object(bot, '_compose_thinking_display', side_effect=compose),
             ):
-                await bot._run_turn_with_budget('u1', 'chat', 'Finish', workspace_path=ws)
+                await bot._run_turn_with_budget('u1', 'chat', 'Finish', workspace_path=workspace_path)
                 await asyncio.sleep(0)
             self.assertEqual(snapshots[-1], (5, 30))
             self.assertLessEqual(max(length for length, _total in snapshots), 5)

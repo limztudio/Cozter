@@ -14,25 +14,12 @@ from Cozter.tests import test_native_delta_sync as delta
 from Cozter.tests import test_native_session_turns as turns
 
 
-class NativeHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
-    _started = staticmethod(turns.NativeSessionTurnsTests._started)
-    _answer = staticmethod(turns.NativeSessionTurnsTests._answer)
-    _missing = staticmethod(turns.NativeSessionTurnsTests._missing)
-    _activity = staticmethod(delta.NativeDeltaSyncTests._activity)
-    _disk_values = staticmethod(delta.NativeDeltaSyncTests._disk_values)
-    _conversation = turns.NativeSessionTurnsTests._conversation
-    _turn = turns.NativeSessionTurnsTests._turn
-    _drive = turns.NativeSessionTurnsTests._drive
-    _create_process = delta.NativeDeltaSyncTests._create_process
-    _events = delta.NativeDeltaSyncTests._events
-    _kill = delta.NativeDeltaSyncTests._kill
-    _internal = delta.NativeDeltaSyncTests._internal
-
+class NativeHangRecoveryTests(delta.NativeDeltaSyncMixin, unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        await delta.NativeDeltaSyncTests.asyncSetUp(self)
+        await super().asyncSetUp()
         self.enterContext(mock.patch.object(agent.skills, "catalog_prompt", return_value="OFFLINE-SKILLS-CATALOG"))
         self.operations = self.enterContext(mock.patch.object(
-            supervision, "new_operation", side_effect=lambda _ws, kind, details="", approval="confirm":
+            supervision, "new_operation", side_effect=lambda _workspace_path, kind, details="", approval="confirm":
             SimpleNamespace(kind=kind, details=details, approval=approval),
         ))
         self.enterContext(mock.patch.object(supervision, "operation_scope", side_effect=lambda _ticket: nullcontext()))
@@ -44,12 +31,12 @@ class NativeHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
         return None
 
     async def asyncTearDown(self):
-        await agent._wait_for_pending_session_writes(self.ws)
+        await agent._wait_for_pending_session_writes(self.workspace_path)
 
     async def test_all_native_backends_recover_in_same_job_without_history_replay(self):
-        for module, cls, _model in turns.CASES:
-            with self.subTest(backend=cls.name):
-                sid = self._conversation()
+        for module, backend_class, _model in turns.CASES:
+            with self.subTest(backend=backend_class.name):
+                session_id = self._conversation()
                 self.mode = "hold-after-activity"
                 self.receipt_ready = asyncio.Event()
                 calls = 0
@@ -68,7 +55,7 @@ class NativeHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
                 start = len(self.launches)
                 with mock.patch.object(supervision, "wait_owned", side_effect=diagnose):
-                    result = await self._turn(cls.name, "PRIVATE-CURRENT-REQUEST", sid=sid)
+                    result = await self._turn(backend_class.name, "PRIVATE-CURRENT-REQUEST", session_id=session_id)
                 first, recovered = self.launches[start:]
                 self.assertEqual(result.text, "COMPLETED-NATIVE-ANSWER")
                 self.assertIsNone(result.error)
@@ -118,7 +105,7 @@ class NativeHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(planner_calls), 1)
 
     async def test_repeated_hangs_back_off_automatically_without_changing_native_id(self):
-        sid = self._conversation()
+        session_id = self._conversation()
         self.mode = "hold-after-activity"
 
         async def diagnose(task, _ticket):
@@ -130,27 +117,27 @@ class NativeHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(supervision, "wait_owned", side_effect=diagnose):
             result = await agent.run(
-                "Finish the requested work", self.ws, 7, model=self.models["codex"], approval="full",
+                "Finish the requested work", self.workspace_path, 7, model=self.models["codex"], approval="full",
                 backend_name="codex", summary_backend_name="codex", summary_model="offline-summary",
-                session_id=sid, execution_id="same-durable-job",
+                session_id=session_id, execution_id="same-durable-job",
             )
         self.assertEqual(len(self.launches), 3)
         self.assertEqual(len({launch["native_id"] for launch in self.launches}), 1)
         self.assertEqual(result.continuation_reason, "prerequisite")
         self.assertIn("diagnose and repair the cause", result.continue_instruction)
         self.assertTrue(result.error)
-        async with execution_state.execution_scope(self.ws, "same-durable-job", "Finish the requested work"):
+        async with execution_state.execution_scope(self.workspace_path, "same-durable-job", "Finish the requested work"):
             async with execution_state.backend_scope("codex", self.models["codex"], "full", 0, native=True) as record:
                 self.assertEqual(record.get("native_record_id"), self.launches[-1]["record"].get("native_record_id"))
 
     async def test_external_cancel_reaps_native_worker_and_does_not_retry(self):
-        sid = self._conversation()
+        session_id = self._conversation()
         self.mode = "hold-after-activity"
         with mock.patch.object(supervision, "wait_owned", side_effect=self._wait):
             task = asyncio.create_task(agent.run(
-                "Finish the requested work", self.ws, 7, model=self.models["codex"], approval="full",
+                "Finish the requested work", self.workspace_path, 7, model=self.models["codex"], approval="full",
                 backend_name="codex", summary_backend_name="codex", summary_model="offline-summary",
-                session_id=sid, execution_id="cancel-durable-job",
+                session_id=session_id, execution_id="cancel-durable-job",
             ))
             await self.receipt_ready.wait()
             task.cancel()
@@ -161,7 +148,7 @@ class NativeHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self._disk_values(self.launches[0]["record"]).get("native_prompt_ledger"))
 
     async def test_repeated_cancel_waits_for_owned_native_cleanup(self):
-        sid = self._conversation()
+        session_id = self._conversation()
         self.mode = "hold-after-activity"
         cleanup_entered = asyncio.Event()
         release_cleanup = asyncio.Event()
@@ -176,9 +163,9 @@ class NativeHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(agent, "kill_and_wait", side_effect=cleanup),
         ):
             task = asyncio.create_task(agent.run(
-                "Keep repairing", self.ws, 7, model=self.models["codex"], approval="full",
+                "Keep repairing", self.workspace_path, 7, model=self.models["codex"], approval="full",
                 backend_name="codex", summary_backend_name="codex", summary_model="offline-summary",
-                session_id=sid, execution_id="repeated-cancel-job",
+                session_id=session_id, execution_id="repeated-cancel-job",
             ))
             await self.receipt_ready.wait()
             task.cancel()
@@ -252,7 +239,7 @@ class NativeHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.launches), 3)
 
     async def test_flexible_recurring_hang_keeps_cursor_and_resumes_remaining_worker(self):
-        sid = self._conversation()
+        session_id = self._conversation()
         calls = 0
 
         async def diagnose(task, ticket):
@@ -270,9 +257,9 @@ class NativeHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
         async def run_job():
             return await agent.run(
-                "Finish both assigned tasks", self.ws, 7, model="unused-flexible-model", approval="full",
+                "Finish both assigned tasks", self.workspace_path, 7, model="unused-flexible-model", approval="full",
                 backend_name="flexible", summary_backend_name="codex", summary_model="offline-summary",
-                session_id=sid, execution_id="flexible-recurring-job",
+                session_id=session_id, execution_id="flexible-recurring-job",
             )
 
         with mock.patch.object(supervision, "wait_owned", side_effect=diagnose):
@@ -281,7 +268,7 @@ class NativeHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.merges, 0)
             self.assertEqual(len(self.launches), 4)
             completed = self.launches[0]["record"]
-            async with execution_state.execution_scope(self.ws, "flexible-recurring-job", "Finish both assigned tasks"):
+            async with execution_state.execution_scope(self.workspace_path, "flexible-recurring-job", "Finish both assigned tasks"):
                 plan = await execution_state.record("flexible_plan")
                 self.assertTrue(plan.get("active"))
                 self.assertEqual(plan.get("cursor"), 1)
@@ -294,29 +281,29 @@ class NativeHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(planners), 1)
 
     def test_raw_native_tool_starts_are_visible_without_counting_heartbeats(self):
-        proc = SimpleNamespace(pid=123)
-        agent._note_native_progress(proc, {"type": "item.started", "item": {
+        process = SimpleNamespace(pid=123)
+        agent._note_native_progress(process, {"type": "item.started", "item": {
             "type": "command_execution", "command": "fixture-tests", "id": "cmd-1",
         }})
-        supervision.attach_process.assert_called_with(proc, command="fixture-tests")
+        supervision.attach_process.assert_called_with(process, command="fixture-tests")
         supervision.note_output.assert_not_called()
-        agent._note_native_progress(proc, {"type": "turn.started"})
-        agent._note_native_progress(proc, {"type": "heartbeat"})
-        agent._note_native_progress(proc, {"type": "assistant", "message": {"content": [
+        agent._note_native_progress(process, {"type": "turn.started"})
+        agent._note_native_progress(process, {"type": "heartbeat"})
+        agent._note_native_progress(process, {"type": "assistant", "message": {"content": [
             {"type": "thinking", "thinking": "Still thinking"},
         ]}})
         supervision.note_output.assert_not_called()
-        agent._note_native_progress(proc, {"type": "item.completed", "item": {
+        agent._note_native_progress(process, {"type": "item.completed", "item": {
             "type": "command_execution", "command": "fixture-tests", "id": "cmd-1", "aggregated_output": "OK",
         }})
         self.assertIn(mock.call("OK"), supervision.note_output.call_args_list)
         count = supervision.note_output.call_count
         for _ in range(3):
-            agent._note_native_progress(proc, {"type": "item.updated", "item": {
+            agent._note_native_progress(process, {"type": "item.updated", "item": {
                 "type": "command_execution", "command": "fixture-tests", "id": "cmd-1", "aggregated_output": "OK",
             }})
         self.assertEqual(supervision.note_output.call_count, count)
-        agent._note_native_progress(proc, {"type": "user", "message": {"content": [
+        agent._note_native_progress(process, {"type": "user", "message": {"content": [
             {"type": "tool_result", "tool_use_id": "x", "content": "verified"},
         ]}})
         supervision.note_output.assert_called_with("verified")
@@ -328,8 +315,8 @@ class InternalHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
         settled = asyncio.Event()
         calls = 0
         backend = SimpleNamespace(name="offline-summary", executable="offline", launch=mock.AsyncMock())
-        proc = SimpleNamespace(pid=-1)
-        backend.launch.return_value = proc
+        process = SimpleNamespace(pid=-1)
+        backend.launch.return_value = process
 
         async def drain(*_args, **_kwargs):
             nonlocal calls

@@ -62,32 +62,32 @@ class BashTool(AgentTool):
             return "Error: no shell available to run bash commands"
 
         try:
-            proc = await _spawn_command(shell, command, workspace_path)
+            process = await _spawn_command(shell, command, workspace_path)
         except FileNotFoundError:
             return "Error: shell not found"
 
-        if proc.stdout is None:
-            await _kill_command_tree(proc)
+        if process.stdout is None:
+            await _kill_command_tree(process)
             return "Error: could not capture command output"
 
         try:
-            supervision.attach_process(proc, command=command)
+            supervision.attach_process(process, command=command)
             stdout, truncated, incomplete = await _read_command_output(
-                proc, _BASH_MAX_OUTPUT_BYTES,
+                process, _BASH_MAX_OUTPUT_BYTES,
             )
             if truncated or incomplete:
                 # Reap the owned tree on excess output or an inherited pipe.
-                await _kill_command_tree(proc)
+                await _kill_command_tree(process)
             else:
-                await wait_for_process_exit(proc)
+                await wait_for_process_exit(process)
         except BaseException:
             await settle_task(
-                asyncio.create_task(_kill_command_tree(proc)),
+                asyncio.create_task(_kill_command_tree(process)),
                 reraise_cancel=False,
             )
             raise
         finally:
-            close_subprocess_pipe(proc, 1)
+            close_subprocess_pipe(process, 1)
 
         output = stdout.decode("utf-8", errors="replace")
         if truncated:
@@ -102,16 +102,16 @@ class BashTool(AgentTool):
                 "\n… [output capture stopped after the shell exited while a"
                 " child kept its output pipe open; output may be incomplete]"
             )
-        returncode = proc.returncode
+        returncode = process.returncode
         if returncode == 0:
             return output or "(no output)"
         return f"$ exit {returncode}\n{output}"
 
     def summarize(self, args: dict) -> str:
-        cmd = args.get("command", "")
-        if not isinstance(cmd, str):
-            cmd = str(cmd)
-        return f"$ {clip_status_value(cmd)}"
+        command = args.get("command", "")
+        if not isinstance(command, str):
+            command = str(command)
+        return f"$ {clip_status_value(command)}"
 
 
 def _find_shell() -> list[str] | None:
@@ -127,8 +127,8 @@ def _find_shell() -> list[str] | None:
             return [
                 powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
             ]
-        cmd = shutil.which("cmd.exe") or "cmd.exe"
-        return [cmd, "/d", "/c"]
+        cmd_executable = shutil.which("cmd.exe") or "cmd.exe"
+        return [cmd_executable, "/d", "/c"]
     shell_path = shutil.which("bash") or shutil.which("sh")
     if shell_path:
         return [shell_path, "-c"]
@@ -140,7 +140,7 @@ async def _spawn_command(
 ) -> asyncio.subprocess.Process:
     """Retain process ownership when cancellation races shell creation."""
     async def create() -> asyncio.subprocess.Process:
-        proc = await asyncio.create_subprocess_exec(
+        process = await asyncio.create_subprocess_exec(
             *shell, command,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
@@ -149,18 +149,18 @@ async def _spawn_command(
             start_new_session=os.name != "nt",
         )
         if os.name != "nt":
-            mark_process_group_leader(proc)
-        return proc
+            mark_process_group_leader(process)
+        return process
 
     launch = asyncio.create_task(create())
     return await await_process_launch(launch, _reap_command_process)
 
 
-async def _reap_command_process(proc: asyncio.subprocess.Process) -> None:
+async def _reap_command_process(process: asyncio.subprocess.Process) -> None:
     try:
-        await _kill_command_tree(proc)
+        await _kill_command_tree(process)
     finally:
-        close_subprocess_pipe(proc, 1)
+        close_subprocess_pipe(process, 1)
 
 
 def _is_windows_bash_launcher(path: str) -> bool:
@@ -186,7 +186,7 @@ def shell_context() -> str:
 
 
 async def _read_command_output(
-    proc: asyncio.subprocess.Process, limit: int,
+    process: asyncio.subprocess.Process, limit: int,
 ) -> tuple[bytes, bool, bool]:
     """Capture output until EOF, the byte cap, or an exited parent's grace.
 
@@ -194,14 +194,14 @@ async def _read_command_output(
     Watch the shell's exit independently of its pipes and allow a fixed drain
     grace for buffered output. Keep captured bytes when abandoning that pipe.
     """
-    stream = proc.stdout
+    stream = process.stdout
     assert stream is not None
     chunks: list[bytes] = []
     total = 0
     truncated = False
     incomplete = False
     read_task = asyncio.create_task(stream.read(64 * 1024))
-    exit_task = asyncio.create_task(wait_for_process_exit(proc))
+    exit_task = asyncio.create_task(wait_for_process_exit(process))
     loop = asyncio.get_running_loop()
     started = loop.time()
     deadline: float | None = None
@@ -219,7 +219,7 @@ async def _read_command_output(
                 if not done:
                     performance_logger.info(
                         "stage=tool_wait tool=bash pid=%s seconds=%.3f outcome=running",
-                        getattr(proc, "pid", "?"), loop.time() - started,
+                        getattr(process, "pid", "?"), loop.time() - started,
                     )
                 if not read_task.done():
                     continue
@@ -255,8 +255,8 @@ async def _read_command_output(
     return (data[:limit] if truncated else data), truncated, incomplete
 
 
-async def _kill_command_tree(proc: asyncio.subprocess.Process) -> None:
+async def _kill_command_tree(process: asyncio.subprocess.Process) -> None:
     """Terminate the shell and any children it spawned."""
-    if proc.returncode is not None and not has_managed_process_group(proc):
+    if process.returncode is not None and not has_managed_process_group(process):
         return
-    await kill_and_wait(proc)
+    await kill_and_wait(process)

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 
-from .. import config as cfg
+from .. import config as config_module
 from ._openai_agent import CachedOpenAIChatBackend, fetch_model_ids
 
 logger = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ class LlamaBackend(CachedOpenAIChatBackend):
     default_summary_model = "auto"
 
     def _models_url(self) -> str:
-        return cfg.get_llama_server_url().rstrip("/") + "/v1/models"
+        return config_module.get_llama_server_url().rstrip("/") + "/v1/models"
 
     def _model_catalog_key(self) -> object:
         return self._models_url()
@@ -55,17 +55,17 @@ class LlamaBackend(CachedOpenAIChatBackend):
         return True, f"server up at {url} (no models listed)"
 
     def _chat_endpoint(self) -> str:
-        return cfg.get_llama_server_url().rstrip("/") + "/v1/chat/completions"
+        return config_module.get_llama_server_url().rstrip("/") + "/v1/chat/completions"
 
     def _request_model(self, model: str | None) -> str | None:
         # Omit "auto" so the server picks the model.
         return None if not model or model == "auto" else model
 
     def _max_agent_turns(self) -> int:
-        return cfg.get_llama_max_agent_turns()
+        return config_module.get_llama_max_agent_turns()
 
     def _tool_repeat_limit(self) -> int:
-        return cfg.get_llama_tool_repeat_limit()
+        return config_module.get_llama_tool_repeat_limit()
 
     def _max_retries(self) -> int:
-        return cfg.get_llama_max_retries()
+        return config_module.get_llama_max_retries()

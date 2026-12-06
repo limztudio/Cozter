@@ -97,9 +97,9 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 finished.set()
 
-        with tempfile.TemporaryDirectory() as tmp:
-            source = os.path.join(tmp, "source.bin")
-            upload_dir = os.path.join(tmp, "uploads")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = os.path.join(temp_dir, "source.bin")
+            upload_dir = os.path.join(temp_dir, "uploads")
             os.mkdir(upload_dir)
             with open(source, "wb") as file_handle:
                 file_handle.write(b"attachment")
@@ -142,8 +142,8 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
         await self._assert_cancelled_local_copy_cleans_upload(transfer)
 
     async def test_outbound_uploads_are_checked_before_platform_io(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "large.bin")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "large.bin")
             with open(path, "wb") as file_handle:
                 file_handle.write(b"four")
 
@@ -166,14 +166,14 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
         bot = SignalBot(
             ["https://signal.group/#test"], jsonrpc_socket="/tmp/signal.sock",
         )
-        bot._require_ws = mock.AsyncMock(return_value="/workspace")
+        bot._require_workspace = mock.AsyncMock(return_value="/workspace")
         bot._dispatch_ai = mock.AsyncMock()
         attachment = AttachmentInfo(
             local_path="/workspace/large.txt",
             filename="large.txt",
             kind="document",
         )
-        ctx = BotContext(
+        context = BotContext(
             user_id="u1",
             chat_id="chat",
             text="",
@@ -187,7 +187,7 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
         )
 
         with mock.patch("builtins.open", opened):
-            await bot._ai_file(ctx)
+            await bot._ai_file(context)
 
         opened.assert_called_once_with(
             attachment.local_path, encoding="utf-8", errors="replace",
@@ -201,19 +201,19 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
         bot = SignalBot(
             ["https://signal.group/#test"], jsonrpc_socket="/tmp/signal.sock",
         )
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             png = (
                 base64.b64decode(
                     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlE"
                     "QVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
                 )
             )
-            upload_dir = os.path.join(ws, ".cozter", "uploads")
+            upload_dir = os.path.join(workspace_path, ".cozter", "uploads")
             os.makedirs(upload_dir)
             local_path = os.path.join(upload_dir, "photo.png")
             with open(local_path, "wb") as file_handle:
                 file_handle.write(png)
-            bot._require_ws = mock.AsyncMock(return_value=ws)
+            bot._require_workspace = mock.AsyncMock(return_value=workspace_path)
             bot._dispatch_ai = mock.AsyncMock()
             attachment = AttachmentInfo(
                 local_path=local_path,
@@ -221,7 +221,7 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
                 kind="photo",
                 caption="What is this",
             )
-            ctx = BotContext(
+            context = BotContext(
                 user_id="u1",
                 chat_id="chat",
                 text="",
@@ -230,7 +230,7 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
                 attachment=attachment,
                 platform=bot,
             )
-            await bot._ai_file(ctx)
+            await bot._ai_file(context)
             prompt = bot._dispatch_ai.await_args.args[1]
             self.assertIn("What is this", prompt)
             self.assertIn("[Photo attachment saved to:", prompt)
@@ -240,18 +240,18 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
         from Cozter.backends_agent._openai_agent import (
             _vision_parts_for_prompt,
         )
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             png = base64.b64decode(
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlE"
                 "QVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
             )
-            rel = os.path.join(".cozter", "uploads", "photo.png")
-            local_path = os.path.join(ws, rel)
+            relative_path = os.path.join(".cozter", "uploads", "photo.png")
+            local_path = os.path.join(workspace_path, relative_path)
             os.makedirs(os.path.dirname(local_path))
             with open(local_path, "wb") as file_handle:
                 file_handle.write(png)
-            prompt = f"What is this\n[Photo attachment saved to: {rel}]"
-            parts = _vision_parts_for_prompt(prompt, ws)
+            prompt = f"What is this\n[Photo attachment saved to: {relative_path}]"
+            parts = _vision_parts_for_prompt(prompt, workspace_path)
             assert parts is not None
             self.assertEqual(parts[0], {"type": "text", "text": prompt})
             self.assertEqual(parts[1]["type"], "image_url")
@@ -265,10 +265,10 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
         from Cozter.backends_agent._openai_agent import (
             _vision_parts_for_prompt,
         )
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             prompt = "x\n[Photo attachment saved to: ../../etc/passwd]"
-            self.assertIsNone(_vision_parts_for_prompt(prompt, ws))
-            self.assertIsNone(_vision_parts_for_prompt("hello", ws))
+            self.assertIsNone(_vision_parts_for_prompt(prompt, workspace_path))
+            self.assertIsNone(_vision_parts_for_prompt("hello", workspace_path))
 
     async def test_telegram_rejects_metadata_before_requesting_file(self) -> None:
         bot = TelegramBot("token", ["1"], max_upload_bytes=3)
@@ -294,9 +294,9 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
 
-        with tempfile.TemporaryDirectory() as ws, mock.patch(
+        with tempfile.TemporaryDirectory() as workspace_path, mock.patch(
             "Cozter.backends_bot.telegram.workspace.get_current",
-            return_value=ws,
+            return_value=workspace_path,
         ):
             await bot._on_file(update, None)
 
@@ -361,16 +361,16 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
 
-        with tempfile.TemporaryDirectory() as ws, mock.patch(
+        with tempfile.TemporaryDirectory() as workspace_path, mock.patch(
             "Cozter.backends_bot.telegram.workspace.get_current",
-            return_value=ws,
+            return_value=workspace_path,
         ), mock.patch(
             "Cozter.backends_bot.telegram._download_telegram_file",
             new=mock.AsyncMock(side_effect=UploadTooLargeError(3)),
         ) as download:
             await bot._on_file(update, None)
             self.assertFalse(os.path.exists(
-                os.path.join(ws, ".cozter", "uploads", "large.bin"),
+                os.path.join(workspace_path, ".cozter", "uploads", "large.bin"),
             ))
 
         download.assert_awaited_once()
@@ -380,28 +380,28 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_telegram_stream_limit_removes_partial_download(self) -> None:
-        file = SimpleNamespace(file_path="https://files.example/large")
-        with tempfile.TemporaryDirectory() as tmp:
-            destination = os.path.join(tmp, "large.bin")
+        telegram_file = SimpleNamespace(file_path="https://files.example/large")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            destination = os.path.join(temp_dir, "large.bin")
             download_session = _OversizeDownloadSession()
             with mock.patch(
                 "Cozter.backends_bot.base.aiohttp.ClientSession",
                 return_value=download_session,
             ), self.assertRaises(UploadTooLargeError):
-                await _download_telegram_file(file, destination, 3)
+                await _download_telegram_file(telegram_file, destination, 3)
 
             self.assertEqual(download_session.request_kwargs, {"headers": None})
             self.assertFalse(os.path.exists(destination))
-            self.assertEqual(os.listdir(tmp), [])
+            self.assertEqual(os.listdir(temp_dir), [])
 
     async def test_slack_metadata_rejection_skips_private_download(self) -> None:
         bot = SlackBot("bot-token", "app-token", ["C1"], max_upload_bytes=3)
         bot._bot_user_id = "B1"
         bot.send_text = mock.AsyncMock(return_value=None)
 
-        with tempfile.TemporaryDirectory() as ws, mock.patch(
+        with tempfile.TemporaryDirectory() as workspace_path, mock.patch(
             "Cozter.backends_bot.base.workspace.get_current",
-            return_value=ws,
+            return_value=workspace_path,
         ), mock.patch(
             "Cozter.backends_bot.slack._download_private",
             new=mock.AsyncMock(),
@@ -425,8 +425,8 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_slack_stream_limit_removes_partial_download(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            destination = os.path.join(tmp, "large.bin")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            destination = os.path.join(temp_dir, "large.bin")
             download_session = _OversizeDownloadSession()
             with mock.patch(
                 "Cozter.backends_bot.base.aiohttp.ClientSession",
@@ -443,12 +443,12 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
                 "headers": {"Authorization": "Bearer bot-token"},
             })
             self.assertFalse(os.path.exists(destination))
-            self.assertEqual(os.listdir(tmp), [])
+            self.assertEqual(os.listdir(temp_dir), [])
 
     async def test_signal_local_and_base64_attachments_are_bounded(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            source = os.path.join(tmp, "signal-source.bin")
-            upload_dir = os.path.join(tmp, "uploads")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = os.path.join(temp_dir, "signal-source.bin")
+            upload_dir = os.path.join(temp_dir, "uploads")
             os.mkdir(upload_dir)
             with open(source, "wb") as file_handle:
                 file_handle.write(b"four")
@@ -481,9 +481,9 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_signal_attachment_storage_writes_complete_files(self) -> None:
         """Both shared atomic writers preserve valid Signal attachments."""
-        with tempfile.TemporaryDirectory() as tmp:
-            source = os.path.join(tmp, "signal-source.bin")
-            upload_dir = os.path.join(tmp, "uploads")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = os.path.join(temp_dir, "signal-source.bin")
+            upload_dir = os.path.join(temp_dir, "uploads")
             os.mkdir(upload_dir)
             with open(source, "wb") as file_handle:
                 file_handle.write(b"abc")
@@ -558,7 +558,7 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
             write_bytes_atomically(local_path, url.encode())
 
         bot.dispatch_file = mock.AsyncMock(
-            side_effect=lambda ctx: attachments.append(ctx.attachment),
+            side_effect=lambda context: attachments.append(context.attachment),
         )
         files = [
             {
@@ -573,9 +573,9 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
             },
         ]
 
-        with tempfile.TemporaryDirectory() as ws, mock.patch(
+        with tempfile.TemporaryDirectory() as workspace_path, mock.patch(
             "Cozter.backends_bot.base.workspace.get_current",
-            return_value=ws,
+            return_value=workspace_path,
         ), mock.patch(
             "Cozter.backends_bot.slack._download_private",
             side_effect=fake_download,
@@ -634,11 +634,11 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
             )
 
         bot.dispatch_file = mock.AsyncMock(
-            side_effect=lambda ctx: attachments.append(ctx.attachment),
+            side_effect=lambda context: attachments.append(context.attachment),
         )
-        with tempfile.TemporaryDirectory() as ws, mock.patch(
+        with tempfile.TemporaryDirectory() as workspace_path, mock.patch(
             "Cozter.backends_bot.telegram.workspace.get_current",
-            return_value=ws,
+            return_value=workspace_path,
         ), mock.patch(
             "Cozter.backends_bot.telegram._download_telegram_file",
             side_effect=fake_download,
@@ -658,10 +658,10 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_signal_same_name_attachments_keep_original_names(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            source_one = os.path.join(tmp, "source-one.txt")
-            source_two = os.path.join(tmp, "source-two.txt")
-            upload_dir = os.path.join(tmp, "uploads")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_one = os.path.join(temp_dir, "source-one.txt")
+            source_two = os.path.join(temp_dir, "source-two.txt")
+            upload_dir = os.path.join(temp_dir, "uploads")
             os.mkdir(upload_dir)
             with open(source_one, "wb") as file_handle:
                 file_handle.write(b"first")
@@ -767,8 +767,8 @@ class AttachmentThrottleRetryTests(unittest.IsolatedAsyncioTestCase):
     async def test_telegram_retry_after_sleeps_then_succeeds(self) -> None:
         from telegram.error import RetryAfter
 
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "photo.png")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "photo.png")
             with open(path, "wb") as file_handle:
                 file_handle.write(b"fake-png-bytes")
             bot = TelegramBot("token", ["user"])
@@ -798,8 +798,8 @@ class AttachmentThrottleRetryTests(unittest.IsolatedAsyncioTestCase):
     async def test_slack_ratelimited_sleeps_then_succeeds(self) -> None:
         from slack_sdk.errors import SlackApiError
 
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "report.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "report.txt")
             with open(path, "wb") as file_handle:
                 file_handle.write(b"data")
             bot = SlackBot("bot-token", "app-token", ["C1"])
@@ -835,8 +835,8 @@ class AttachmentThrottleRetryTests(unittest.IsolatedAsyncioTestCase):
     async def test_slack_non_throttle_error_fails_fast(self) -> None:
         from slack_sdk.errors import SlackApiError
 
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "report.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "report.txt")
             with open(path, "wb") as file_handle:
                 file_handle.write(b"data")
             bot = SlackBot("bot-token", "app-token", ["C1"])

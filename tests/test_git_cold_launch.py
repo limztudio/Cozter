@@ -23,7 +23,7 @@ class GitColdImportTests(unittest.TestCase):
         pythonpath = os.pathsep.join(
             entry for entry in (package_parent, inherited_pythonpath) if entry
         )
-        env = os.environ.copy() | {
+        environment = os.environ.copy() | {
             "PYTHONPATH": pythonpath,
             "PYTHONIOENCODING": "utf-8",
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
@@ -39,11 +39,11 @@ class GitColdImportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as workspace:
             subprocess.run(
                 ["git", "init", "--quiet", "--initial-branch=fixture", workspace],
-                env=env, capture_output=True, check=True, timeout=10,
+                env=environment, capture_output=True, check=True, timeout=10,
             )
             Path(workspace, "untracked-한글.txt").write_text("synthetic fixture\n", encoding="utf-8")
             child = subprocess.run(
-                [sys.executable, "-B", "-c", source], cwd=workspace, env=env,
+                [sys.executable, "-B", "-c", source], cwd=workspace, env=environment,
                 capture_output=True, timeout=10,
             )
         self.assertEqual(child.returncode, 0, child.stderr.decode("utf-8", errors="replace"))
@@ -54,19 +54,19 @@ class GitColdImportTests(unittest.TestCase):
 
 class SharedProcessLaunchTests(unittest.IsolatedAsyncioTestCase):
     async def test_cleanup_closes_exited_managed_group_pipes(self):
-        proc = mock.Mock(returncode=0)
+        process = mock.Mock(returncode=0)
         with (
             mock.patch.object(process_launch, "has_managed_process_group", return_value=True) as has_group,
             mock.patch.object(process_launch, "kill_and_wait", new=mock.AsyncMock()) as kill,
             mock.patch.object(process_launch, "close_subprocess_pipe") as close_pipe,
         ):
-            await process_launch.reap_failed_subprocess(proc)
-        has_group.assert_called_once_with(proc)
-        kill.assert_awaited_once_with(proc)
-        self.assertEqual(close_pipe.call_args_list, [mock.call(proc, 1), mock.call(proc, 2)])
+            await process_launch.reap_failed_subprocess(process)
+        has_group.assert_called_once_with(process)
+        kill.assert_awaited_once_with(process)
+        self.assertEqual(close_pipe.call_args_list, [mock.call(process, 1), mock.call(process, 2)])
 
     async def test_shared_default_cleanup_closes_both_pipes_after_group_kill_failure(self):
-        proc = mock.Mock(returncode=0)
+        process = mock.Mock(returncode=0)
         with (
             mock.patch.object(process_launch, "has_managed_process_group", return_value=True) as has_group,
             mock.patch.object(process_launch, "kill_and_wait", new=mock.AsyncMock(
@@ -75,10 +75,10 @@ class SharedProcessLaunchTests(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(process_launch, "close_subprocess_pipe") as close_pipe,
         ):
             with self.assertRaisesRegex(RuntimeError, "synthetic cleanup failure"):
-                await process_launch.reap_failed_subprocess(proc)
-        has_group.assert_called_once_with(proc)
-        kill.assert_awaited_once_with(proc)
-        self.assertEqual(close_pipe.call_args_list, [mock.call(proc, 1), mock.call(proc, 2)])
+                await process_launch.reap_failed_subprocess(process)
+        has_group.assert_called_once_with(process)
+        kill.assert_awaited_once_with(process)
+        self.assertEqual(close_pipe.call_args_list, [mock.call(process, 1), mock.call(process, 2)])
 
 
 if __name__ == "__main__":

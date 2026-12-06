@@ -24,9 +24,9 @@ class NativeSkillLaunchTests(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(copilot, "create_prompt_subprocess", new=mock.AsyncMock(return_value=process)) as launch,
             ):
                 await backend.launch(temp, "offline task", "fixture-model", "full")
-                env = launch.call_args.kwargs["env"]
-                self.assertNotEqual(env["COPILOT_HOME"], str(home))
-                self.assertEqual(env["COPILOT_SKILLS_DIRS"].split(","), [str(existing), str(home / "skills")])
+                environment = launch.call_args.kwargs["env"]
+                self.assertNotEqual(environment["COPILOT_HOME"], str(home))
+                self.assertEqual(environment["COPILOT_SKILLS_DIRS"].split(","), [str(existing), str(home / "skills")])
                 self.assertIn("--yolo", launch.call_args.args[0])
                 self.assertIn("--sync-session=off", launch.call_args.args[0])
                 await backend.cleanup_process(process)
@@ -36,9 +36,9 @@ class NativeSkillLaunchTests(unittest.IsolatedAsyncioTestCase):
             skills_dir = Path(temp, "skills")
             skills_dir.mkdir()
             with mock.patch.dict(os.environ, {"COPILOT_HOME": temp}):
-                env = {"COPILOT_SKILLS_DIRS": str(skills_dir)}
-                copilot._preserve_personal_skill_roots(env)
-                self.assertEqual(env["COPILOT_SKILLS_DIRS"], str(skills_dir))
+                environment = {"COPILOT_SKILLS_DIRS": str(skills_dir)}
+                copilot._preserve_personal_skill_roots(environment)
+                self.assertEqual(environment["COPILOT_SKILLS_DIRS"], str(skills_dir))
 
     def test_native_copilot_home_refreshes_config_and_settings_across_launches(self):
         from types import SimpleNamespace

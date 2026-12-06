@@ -152,7 +152,7 @@ class SignalAccountStartupTests(unittest.IsolatedAsyncioTestCase):
         bot = self._bot(account="+12025550123")
         requests = []
 
-        class Writer:
+        class _RequestRecordingWriter:
             def write(self, data):
                 request = json.loads(data)
                 requests.append(request)
@@ -161,7 +161,7 @@ class SignalAccountStartupTests(unittest.IsolatedAsyncioTestCase):
             async def drain(self):
                 pass
 
-        bot._jsonrpc_writer = Writer()
+        bot._jsonrpc_writer = _RequestRecordingWriter()
         bot._jsonrpc_connected = lambda: True
         for method in (
             "listGroups", "joinGroup", "send", "sendReaction", "remoteDelete",
@@ -185,7 +185,7 @@ class SignalAccountStartupTests(unittest.IsolatedAsyncioTestCase):
     async def test_account_required_response_has_a_typed_error(self):
         bot = self._bot()
 
-        class Writer:
+        class _AccountErrorWriter:
             def write(self, data):
                 request = json.loads(data)
                 bot._jsonrpc_pending.pop(request["id"]).set_result({
@@ -195,7 +195,7 @@ class SignalAccountStartupTests(unittest.IsolatedAsyncioTestCase):
             async def drain(self):
                 pass
 
-        bot._jsonrpc_writer = Writer()
+        bot._jsonrpc_writer = _AccountErrorWriter()
         bot._jsonrpc_connected = lambda: True
         with self.assertRaises(SignalAccountError):
             await bot._rpc_request_once("listGroups")

@@ -14,7 +14,7 @@ from Cozter import agent, execution_state, flexible, session
 from Cozter.backends_agent.base import AgentResult
 
 
-class _Backend:
+class _MaintenanceContextBackend:
     name = "maintenance-context-test"
     supports_typed_plugins = True
     default_summary_model = "summary-model"
@@ -33,8 +33,8 @@ class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
         token = probe.set("foreground")
         original_background = agent.create_background_task
 
-        def capture(coro, *, name, log=None):
-            task = original_background(coro, name=name, log=log)
+        def capture(coroutine, *, name, log=None):
+            task = original_background(coroutine, name=name, log=log)
             # Retaining the normal session-write Task would itself retain
             # that task's deliberately inherited foreground context.
             if name.startswith("post-turn-maintenance:"):
@@ -50,7 +50,7 @@ class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(probe.get(), "foreground")
             execution_refs.append(weakref.ref(execution))
             budget_refs.append(weakref.ref(budget))
-            async with execution_state.backend_scope(_Backend.name, "worker-model", "full", 50) as record:
+            async with execution_state.backend_scope(_MaintenanceContextBackend.name, "worker-model", "full", 50) as record:
                 self.assertIs(execution_state.current_run(), record)
                 await record.save(native_session_id="saved-provider-session")
                 # The fixture mimics a large retained HTTP conversation,
@@ -83,7 +83,7 @@ class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
             with tempfile.TemporaryDirectory() as workspace:
                 data = session.create_session(workspace, name="Manual")
                 with (
-                    mock.patch.object(agent.backends_agent, "get_backend", return_value=_Backend()),
+                    mock.patch.object(agent.backends_agent, "get_backend", return_value=_MaintenanceContextBackend()),
                     # Plain functions avoid Mock call-history retaining the
                     # streamed-event closure and its normal-write Task.
                     mock.patch.object(agent, "_drive_backend", new=drive),
@@ -95,7 +95,7 @@ class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
                     try:
                         result = await agent.run(
                             "do the requested work", workspace, 1,
-                            backend_name=_Backend.name, session_id=data["id"],
+                            backend_name=_MaintenanceContextBackend.name, session_id=data["id"],
                             execution_id="durable-job", original_request="canonical request",
                         )
                         await asyncio.wait_for(started.wait(), 2)
@@ -104,8 +104,8 @@ class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
                         self.assertFalse(tasks[0].done())
                         self.assertEqual(maintenance[0][:4], (None, None, None, "default"))
                         self.assertEqual(maintenance[0][4:7], (workspace, data["id"], "summary-model"))
-                        self.assertEqual(maintenance[0][7]["backend_name"], _Backend.name)
-                        self.assertEqual(maintenance[0][7]["context_targets"], ((_Backend.name, None),))
+                        self.assertEqual(maintenance[0][7]["backend_name"], _MaintenanceContextBackend.name)
+                        self.assertEqual(maintenance[0][7]["context_targets"], ((_MaintenanceContextBackend.name, None),))
                         self.assertIsNone(execution_state.current_execution())
                         self.assertIsNone(execution_state.current_run())
                         self.assertIsNone(agent._TURN_BUDGET.get())

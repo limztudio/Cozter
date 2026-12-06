@@ -33,7 +33,7 @@ class LlamaCatalogRefreshTests(unittest.TestCase):
     def test_endpoint_edit_cannot_reuse_previous_server_catalog(self):
         backend = llama.LlamaBackend()
         with (
-            mock.patch.object(llama.cfg, "get_llama_server_url", return_value="http://first:8080") as url,
+            mock.patch.object(llama.config_module, "get_llama_server_url", return_value="http://first:8080") as url,
             mock.patch.object(llama, "fetch_model_ids", side_effect=[("first-model",), ("second-model",)]) as fetch,
         ):
             self.assertEqual(backend.available_models, ("first-model",))

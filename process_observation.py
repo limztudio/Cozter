@@ -177,55 +177,55 @@ def _windows_api() -> _WindowsApi:
 def _windows_process_table() -> tuple[dict[int, tuple[int, str]], list[str]]:
     import ctypes
 
-    api = _windows_api()
-    snapshot = api.kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    windows_api = _windows_api()
+    snapshot = windows_api.kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
     if snapshot is None or snapshot == ctypes.c_void_p(-1).value:
         raise OSError("Process enumeration unavailable")
     table: dict[int, tuple[int, str]] = {}
     errors: list[str] = []
     try:
-        entry = api.ProcessEntry()
+        entry = windows_api.ProcessEntry()
         entry.size = ctypes.sizeof(entry)
-        present = api.kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        present = windows_api.kernel.Process32FirstW(snapshot, ctypes.byref(entry))
         while present:
             if len(table) >= _MAX_TABLE_PROCESSES:
                 errors.append("Process enumeration limit reached")
                 break
             table[entry.pid] = (entry.parent_pid, entry.name)
-            present = api.kernel.Process32NextW(snapshot, ctypes.byref(entry))
+            present = windows_api.kernel.Process32NextW(snapshot, ctypes.byref(entry))
         if not present and getattr(ctypes, "get_last_error")() != 18:  # ERROR_NO_MORE_FILES
             errors.append("Process enumeration is incomplete")
     finally:
-        api.kernel.CloseHandle(snapshot)
+        windows_api.kernel.CloseHandle(snapshot)
     return table, errors
 
 
 def _windows_sample(pid: int) -> tuple[ProcessSample | None, str]:
     import ctypes
 
-    api = _windows_api()
-    handle = api.kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    windows_api = _windows_api()
+    handle = windows_api.kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:
         raise OSError("Process identity unavailable")
     try:
         code = ctypes.c_uint32()
-        if not api.kernel.GetExitCodeProcess(handle, ctypes.byref(code)):
+        if not windows_api.kernel.GetExitCodeProcess(handle, ctypes.byref(code)):
             raise OSError("Process state unavailable")
         if code.value != 259:  # STILL_ACTIVE
             return None, ""
-        created, exited, kernel, user = (api.FileTime() for _ in range(4))
-        if not api.kernel.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)):
+        created, exited, kernel, user = (windows_api.FileTime() for _ in range(4))
+        if not windows_api.kernel.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)):
             raise OSError("Process creation identity unavailable")
         started = (created.high << 32) | created.low
         cpu = (((kernel.high << 32) | kernel.low) + ((user.high << 32) | user.low)) / 10_000_000
         identity = ProcessIdentity(pid, f"windows:{started}")
-        counters = api.IoCounters()
-        if not api.kernel.GetProcessIoCounters(handle, ctypes.byref(counters)):
+        counters = windows_api.IoCounters()
+        if not windows_api.kernel.GetProcessIoCounters(handle, ctypes.byref(counters)):
             return ProcessSample(identity, -1, "", cpu, None, None, None, None), f"I/O counters unavailable for PID {pid}"
         return ProcessSample(identity, -1, "", cpu, counters.read_bytes, counters.write_bytes,
                              counters.read_ops, counters.write_ops), ""
     finally:
-        api.kernel.CloseHandle(handle)
+        windows_api.kernel.CloseHandle(handle)
 
 
 def _process_table() -> tuple[dict[int, tuple[int, str]], list[str]]:

@@ -22,7 +22,7 @@ from ..base import (
 from ._git_common import (
     GitFailedError as _GitFailedError,
     MAX_OUTPUT_CHARS,
-    clean_ref as _clean_name,
+    clean_ref as _clean_ref,
     finish_git_output as _finish_git_output,
     finish_git_run_error as _finish_git_run_error,
     run_git as _run_git,
@@ -84,15 +84,15 @@ class GitSyncTool(AgentTool):
         remote: str | None = None
         branch: str | None = None
         if isinstance(remote_raw, str) and remote_raw.strip():
-            cleaned, err = _clean_name(remote_raw.strip(), what="remote")
-            if err is not None:
-                return err
+            cleaned, error_message = _clean_ref(remote_raw.strip(), what="remote")
+            if error_message is not None:
+                return error_message
             assert cleaned is not None
             remote = cleaned
         if isinstance(branch_raw, str) and branch_raw.strip():
-            cleaned, err = _clean_name(branch_raw.strip(), what="branch")
-            if err is not None:
-                return err
+            cleaned, error_message = _clean_ref(branch_raw.strip(), what="branch")
+            if error_message is not None:
+                return error_message
             assert cleaned is not None
             branch = cleaned
 

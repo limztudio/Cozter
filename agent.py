@@ -25,7 +25,7 @@ from . import (
     agent_tools, backends_agent, colony, compaction, config, execution_state, flexible, router,
     native_prompt, session, skills, titling,
 )
-from . import workspace as workspace_mod
+from . import workspace as workspace_module
 from .agent_tools.base import copy_file_atomically
 from .agent_tools.owned_worker import run_owned_worker
 from .backends_agent.base import (
@@ -447,7 +447,7 @@ def _is_collaborative_turn(
     """Return whether this turn may pause for a live user answer."""
     return (
         not is_scheduled
-        and workspace_mod.get_interaction_style(workspace_path)
+        and workspace_module.get_interaction_style(workspace_path)
         == "collaborative"
     )
 
@@ -469,26 +469,26 @@ _SAVED_CHECKPOINT_MARKER = "\n[Saved progress checkpoint]:\n"
 
 def _strip_resume_envelope(text: str) -> str:
     """Drop outer continuation envelope/checkpoint suffixes from a base request."""
-    envelope_idx = text.find(_RESUME_ENVELOPE_MARKER)
-    if envelope_idx <= 0:
+    envelope_index = text.find(_RESUME_ENVELOPE_MARKER)
+    if envelope_index <= 0:
         return text
-    head = text[:envelope_idx]
-    tail = text[envelope_idx + len(_RESUME_ENVELOPE_MARKER):]
-    thinking_idx = tail.find(_THINKING_ADDED_MARKER)
-    return head + tail[thinking_idx:] if thinking_idx >= 0 else head
+    head = text[:envelope_index]
+    tail = text[envelope_index + len(_RESUME_ENVELOPE_MARKER):]
+    thinking_index = tail.find(_THINKING_ADDED_MARKER)
+    return head + tail[thinking_index:] if thinking_index >= 0 else head
 
 
 def _split_resume_checkpoint(text: str) -> tuple[str, str]:
     """Separate compact continuation instructions from the JSON checkpoint payload."""
-    idx = text.find(_SAVED_CHECKPOINT_MARKER)
-    if idx < 0:
+    checkpoint_index = text.find(_SAVED_CHECKPOINT_MARKER)
+    if checkpoint_index < 0:
         return text, ""
-    before = text[:idx]
-    after_marker = text[idx + len(_SAVED_CHECKPOINT_MARKER):]
-    thinking_idx = after_marker.find(_THINKING_ADDED_MARKER)
-    if thinking_idx >= 0:
-        checkpoint_body = after_marker[:thinking_idx]
-        compact = before + after_marker[thinking_idx:]
+    before = text[:checkpoint_index]
+    after_marker = text[checkpoint_index + len(_SAVED_CHECKPOINT_MARKER):]
+    thinking_index = after_marker.find(_THINKING_ADDED_MARKER)
+    if thinking_index >= 0:
+        checkpoint_body = after_marker[:thinking_index]
+        compact = before + after_marker[thinking_index:]
     else:
         checkpoint_body = after_marker
         compact = before
@@ -650,10 +650,10 @@ def extract_attachment_sources(text: str, workspace_path: str) -> tuple[str, lis
     seen_sources: set[str] = set()
 
     def _sub(capture: str) -> None:
-        rel = capture.strip()
-        if not rel:
+        relative_path = capture.strip()
+        if not relative_path:
             return
-        source = _resolve_attachment_source(rel, workspace_path)
+        source = _resolve_attachment_source(relative_path, workspace_path)
         if source is None:
             return
         source_path, _ = source
@@ -827,16 +827,16 @@ def _image_extension(path: str) -> str | None:
     sniffed = image_header_extension(head)
     if sniffed is not None:
         return sniffed
-    ext = os.path.splitext(path)[1].lower()
-    return ext if ext in IMAGE_EXTENSIONS else None
+    extension = os.path.splitext(path)[1].lower()
+    return extension if extension in IMAGE_EXTENSIONS else None
 
 
-def _safe_generated_image_name(source_path: str, ext: str) -> str:
+def _safe_generated_image_name(source_path: str, extension: str) -> str:
     parent = os.path.basename(os.path.dirname(source_path))
     stem = os.path.splitext(os.path.basename(source_path))[0]
     raw = f"{parent}-{stem}" if parent else stem
     safe = _SAFE_IMAGE_NAME_RE.sub("-", raw).strip(".-")
-    return f"{safe or 'generated-image'}{ext}"
+    return f"{safe or 'generated-image'}{extension}"
 
 
 def _copy_to_unique_path(source: str, directory: str, filename: str) -> str | None:
@@ -847,11 +847,11 @@ def _copy_to_unique_path(source: str, directory: str, filename: str) -> str | No
     a candidate is actually available: an ``exists()`` check followed by a
     normal copy could overwrite a file that appeared in between.
     """
-    stem, ext = os.path.splitext(filename)
+    stem, extension = os.path.splitext(filename)
     for index in range(1, 1_001):
         candidate = os.path.join(
             directory,
-            filename if index == 1 else f"{stem}-{index}{ext}",
+            filename if index == 1 else f"{stem}-{index}{extension}",
         )
         if os.path.lexists(candidate):
             continue
@@ -863,39 +863,39 @@ def _copy_to_unique_path(source: str, directory: str, filename: str) -> str | No
 def _copy_generated_image_into_workspace(
     source_path: str, workspace_path: str,
 ) -> str | None:
-    ext = _image_extension(source_path)
-    if ext is None:
+    extension = _image_extension(source_path)
+    if extension is None:
         logger.warning("Ignoring generated non-image attachment: %s", source_path)
         return None
 
     try:
         source_real = os.path.realpath(source_path)
-        ws_real = os.path.realpath(workspace_path)
+        resolved_workspace = os.path.realpath(workspace_path)
     except OSError:
         return None
 
-    if is_path_within(source_real, ws_real):
+    if is_path_within(source_real, resolved_workspace):
         return source_real
 
     try:
         # Re-resolve: symlinks must not escape the workspace.
-        dest_dir = workspace_mod.ensure_workspace_state_dir(
+        destination_dir = workspace_module.ensure_workspace_state_dir(
             workspace_path, "generated_images",
         )
-        if not is_path_within(dest_dir, ws_real):
+        if not is_path_within(destination_dir, resolved_workspace):
             logger.warning(
                 "Refusing generated-image destination outside workspace: %s",
-                dest_dir,
+                destination_dir,
             )
             return None
-        dest = _copy_to_unique_path(
-            source_real, dest_dir, _safe_generated_image_name(source_real, ext),
+        destination = _copy_to_unique_path(
+            source_real, destination_dir, _safe_generated_image_name(source_real, extension),
         )
-        if dest is None:
+        if destination is None:
             logger.warning(
                 "Could not reserve a generated-image destination after 1,000 attempts",
             )
-        return dest
+        return destination
     except (OSError, ValueError):
         logger.warning(
             "Failed to copy generated image into workspace: %s", source_path,
@@ -913,12 +913,12 @@ def _resolve_attachment_source(
     try:
         candidate = _workspace_candidate_path(path, workspace_path)
         real = os.path.realpath(candidate)
-        ws_real = os.path.realpath(workspace_path)
+        resolved_workspace = os.path.realpath(workspace_path)
     except (ValueError, OSError):
         return None
     if not os.path.isfile(real):
         return None
-    if is_path_within(real, ws_real):
+    if is_path_within(real, resolved_workspace):
         return real, False
     if _image_extension(real) is None:
         return None
@@ -984,8 +984,8 @@ def _iter_image_file_metadata(
                 dirname for dirname in dirnames if not _skip_automatic_image_directory(dirname)
             ]
             for filename in filenames:
-                ext = os.path.splitext(filename)[1].lower()
-                if ext not in IMAGE_EXTENSIONS:
+                extension = os.path.splitext(filename)[1].lower()
+                if extension not in IMAGE_EXTENSIONS:
                     continue
                 path = os.path.realpath(os.path.join(dirpath, filename))
                 # os.walk follows file symlinks; stay workspace-only.
@@ -1018,10 +1018,12 @@ def _snapshot_attachment_images(
     artifact into another chat.
     """
     snapshot: dict[str, tuple[int, int]] = {}
-    ws_real = os.path.realpath(workspace_path)
-    if not os.path.isdir(ws_real):
+    resolved_workspace = os.path.realpath(workspace_path)
+    if not os.path.isdir(resolved_workspace):
         return snapshot
-    for path, metadata in _iter_image_file_metadata(ws_real, resolved_root=ws_real):
+    for path, metadata in _iter_image_file_metadata(
+        resolved_workspace, resolved_root=resolved_workspace,
+    ):
         snapshot[path] = (metadata.st_mtime_ns, metadata.st_size)
     return snapshot
 
@@ -1063,11 +1065,11 @@ def _collect_new_attachment_images(
         if len(copied) >= max_files or size > max_bytes - chosen.total_bytes:
             chosen.omitted_sources.add(source_path)
             continue
-        dest = prepare_attachment_path(source_path, workspace_path)
-        if not dest or dest in seen_destinations:
+        destination = prepare_attachment_path(source_path, workspace_path)
+        if not destination or destination in seen_destinations:
             continue
-        seen_destinations.add(dest)
-        copied.append(dest)
+        seen_destinations.add(destination)
+        copied.append(destination)
         chosen.selected_sources.add(source_path)
         chosen.total_bytes += size
     return copied
@@ -1254,7 +1256,7 @@ def _relevance_last(items: list, keywords: set[str]) -> list:
     keyword_initials |= {char.swapcase() for char in keyword_initials}
     scored = []
     for index, item in enumerate(items):
-        text = item if isinstance(item, str) else session.format_msg_line(item)
+        text = item if isinstance(item, str) else session.format_message_line(item)
         if not any(char in text for char in keyword_initials):
             scored.append((0, index, item))
             continue
@@ -1320,7 +1322,7 @@ def _build_contextual_prompt(
     prompt: str,
     session_data: dict | None,
     colony_items: list[str] | None = None,
-    budget: int = workspace_mod.DEFAULT_HISTORY_BUDGET,
+    budget: int = workspace_module.DEFAULT_HISTORY_BUDGET,
 ) -> str:
     """Prepend colony + session history to the prompt for full context.
 
@@ -1391,10 +1393,10 @@ def _build_contextual_prompt(
             ),
             (
                 lambda limit: _bounded_context_list_block(
-                    "Recent Messages", messages, session.format_msg_line, limit,
+                    "Recent Messages", messages, session.format_message_line, limit,
                 ),
                 _bounded_context_list_block(
-                    "Recent Messages", messages, session.format_msg_line,
+                    "Recent Messages", messages, session.format_message_line,
                 ),
             ),
         ]
@@ -1559,14 +1561,14 @@ class _NativeRecoveryDeferredError(Exception):
         self.result = result
 
 
-def _note_native_progress(proc: Any, event: dict) -> None:
+def _note_native_progress(process: Any, event: dict) -> None:
     """Observe actual native work independently of the status presentation."""
     from . import supervision
 
-    cursors = getattr(proc, "_cozter_progress_cursors", None)
+    cursors = getattr(process, "_cozter_progress_cursors", None)
     if not isinstance(cursors, dict):
         cursors = {}
-        setattr(proc, "_cozter_progress_cursors", cursors)
+        setattr(process, "_cozter_progress_cursors", cursors)
 
     def note(key: str, value: object) -> None:
         if value is None:
@@ -1599,7 +1601,7 @@ def _note_native_progress(proc: Any, event: dict) -> None:
             command = parameters.get("CommandLine") if isinstance(parameters, dict) else None
             command = command if isinstance(command, str) and command.strip() else name
             if isinstance(command, str) and command.strip():
-                supervision.attach_process(proc, command=command[:4000])
+                supervision.attach_process(process, command=command[:4000])
             identity = f"{step.get('conversation_id', '')}:{step.get('step_index', '')}"
             error = info.get("error")
             output = error.get("message") if isinstance(error, dict) else info.get("output")
@@ -1615,7 +1617,7 @@ def _note_native_progress(proc: Any, event: dict) -> None:
         if item_type == "command_execution":
             command = item.get("command")
             if isinstance(command, str):
-                supervision.attach_process(proc, command=command[:4000])
+                supervision.attach_process(process, command=command[:4000])
             output = item.get("aggregated_output")
             if isinstance(output, str) and output.strip():
                 note(f"command-output:{item.get('id', '')}", output)
@@ -1638,7 +1640,7 @@ def _note_native_progress(proc: Any, event: dict) -> None:
                     tool_input = block.get("input")
                     command = tool_input.get("command") if isinstance(tool_input, dict) else None
                     tool = block.get("name", "tool")
-                    supervision.attach_process(proc, command=str(command or tool)[:4000])
+                    supervision.attach_process(process, command=str(command or tool)[:4000])
                 elif block_type in {"text", "tool_result"}:
                     value = block.get("text") if block_type == "text" else block.get("content")
                     if value:
@@ -1653,7 +1655,7 @@ def _note_native_progress(proc: Any, event: dict) -> None:
         if isinstance(arguments, dict):
             command = arguments.get("command") or arguments.get("fullCommandText") or command
         if command:
-            supervision.attach_process(proc, command=str(command)[:4000])
+            supervision.attach_process(process, command=str(command)[:4000])
         result = payload.get("result")
         output = result.get("content") if isinstance(result, dict) else None
         tool_id = payload.get("toolCallId") or ""
@@ -1706,11 +1708,11 @@ def _native_turn_prompt(
             continue
         coordinate = str(start + index)
         digest = marks[coordinate]
-        text = session.format_msg_line(message)
+        text = session.format_message_line(message)
         content = message.get("content")
         complete = (
-            isinstance(content, str) and len(content) <= session.MSG_CONTENT_MAX
-            or text == session.format_msg_line(message, cap=None)
+            isinstance(content, str) and len(content) <= session.MESSAGE_CONTENT_MAX
+            or text == session.format_message_line(message, cap=None)
         )
         if not native_prompt.message_is_known_from_ledger(
             ledger, coordinate, digest, text,
@@ -2146,7 +2148,7 @@ async def _drive_backend_process(
     from . import supervision
 
     try:
-        proc = await backend.launch(
+        process = await backend.launch(
             workspace_path, full_prompt, model, approval, effort=effort,
         )
     except FileNotFoundError as exc:
@@ -2162,57 +2164,57 @@ async def _drive_backend_process(
 
     if on_process is not None:
         try:
-            on_process(proc)
+            on_process(process)
         except Exception:
             logger.debug("on_process hook failed", exc_info=True)
 
     if backend.name in _NATIVE_BACKENDS:
-        supervision.attach_process(proc)
+        supervision.attach_process(process)
     result = partial
     restarting = False
     completed_stream = False
     cancelled = False
-    stderr_task = asyncio.create_task(drain_text_stream(proc.stderr))
+    stderr_task = asyncio.create_task(drain_text_stream(process.stderr))
 
     def _log_non_json_line(line: str) -> None:
         logger.debug("Non-JSON line: %s", line)
 
     async def _watch_inject(
-        active_proc: asyncio.subprocess.Process = proc,
+        active_process: asyncio.subprocess.Process = process,
     ) -> None:
         nonlocal restarting
         assert inject_queue is not None
-        msg = await inject_queue.get()
+        injected_text = await inject_queue.get()
         if injected is not None:
-            injected.append(msg)
+            injected.append(injected_text)
         restarting = True
         # Kill off-loop so taskkill never blocks this watcher.
-        await terminate_process_group_async(active_proc)
+        await terminate_process_group_async(active_process)
 
     inject_task: asyncio.Task | None = None
     if inject_queue is not None:
         inject_task = asyncio.create_task(_watch_inject())
 
-    assert proc.stdout is not None
+    assert process.stdout is not None
     try:
         async for event in iter_process_json_events(
-            proc,
+            process,
             on_invalid=_log_non_json_line,
             preserve_process_tree=lambda: bool(result.detached_tasks),
         ):
-            prev_count = len(result.events)
+            previous_count = len(result.events)
             backend.parse_event(event, result)
             if backend.name in _NATIVE_BACKENDS:
-                _note_native_progress(proc, event)
+                _note_native_progress(process, event)
 
             if on_native_activity is not None:
                 await on_native_activity()
 
             if on_event:
-                for new_event in result.events[prev_count:]:
+                for new_event in result.events[previous_count:]:
                     await on_event(new_event)
 
-        await wait_for_process_exit(proc)
+        await wait_for_process_exit(process)
         completed_stream = True
     except asyncio.CancelledError:
         cancelled = True
@@ -2221,30 +2223,30 @@ async def _drive_backend_process(
             budget.capture(result, workspace_path)
         logger.info(
             "%s run cancelled, killing subprocess %d",
-            backend.name, proc.pid,
+            backend.name, process.pid,
         )
         raise
     finally:
         try:
             if (
-                proc.returncode is None
+                process.returncode is None
                 or cancelled
                 or not completed_stream
                 or restarting
             ):
-                await kill_and_wait(proc)
+                await kill_and_wait(process)
             if inject_task and not inject_task.done():
                 inject_task.cancel()
                 await await_cancelled(inject_task)
             stderr = await finish_process_stderr(
-                proc,
+                process,
                 stderr_task,
                 preserve_process_tree=lambda: bool(result.detached_tasks),
             )
         except BaseException:
             # Stop leftover children if teardown fails.
-            if has_managed_process_group(proc):
-                await terminate_process_group_async(proc)
+            if has_managed_process_group(process):
+                await terminate_process_group_async(process)
             raise
         finally:
             # Cancel watchers even if teardown is cancelled.
@@ -2252,8 +2254,8 @@ async def _drive_backend_process(
                 inject_task.cancel()
                 await await_cancelled(inject_task)
             if not stderr_task.done():
-                await abandon_subprocess_stream_task(proc, 2, stderr_task)
-            await cleanup_backend_process(backend, proc, log=logger)
+                await abandon_subprocess_stream_task(process, 2, stderr_task)
+            await cleanup_backend_process(backend, process, log=logger)
     if stderr:
         logger.debug("%s stderr: %s", backend.name, stderr)
 
@@ -2265,32 +2267,32 @@ async def _drive_backend_process(
 
     if _take_pending_injections(inject_queue, injected):
         # Stop the process before rebuilding the prompt.
-        if has_managed_process_group(proc):
-            await terminate_process_group_async(proc)
+        if has_managed_process_group(process):
+            await terminate_process_group_async(process)
         return result, True
     if close_inject_on_completion:
         _close_inject_queue(inject_queue)
 
-    if has_managed_process_group(proc) and not result.detached_tasks:
-        await terminate_process_group_async(proc)
+    if has_managed_process_group(process) and not result.detached_tasks:
+        await terminate_process_group_async(process)
 
     # A partial reply never turns a failed run green.
     # Keep provider errors more specific than a generic exit status.
     stale_error = getattr(result, "_antigravity_stale_error", None)
     if (isinstance(stale_error, str) and stale_error.strip() and not result.error
-            and (proc.returncode != 0 or (stderr and "[AGENT_ERROR]" in stderr))):
+            and (process.returncode != 0 or (stderr and "[AGENT_ERROR]" in stderr))):
         record_backend_error(result, stale_error)
-    if proc.returncode != 0 and not result.error:
-        msg = f"{backend.name} exited with code {proc.returncode}"
+    if process.returncode != 0 and not result.error:
+        error_message = f"{backend.name} exited with code {process.returncode}"
         if stderr:
             if not result.events:
                 for line in stderr.splitlines():
                     execution_state.record_missing_native_session(line)
-            msg += f"\n{stderr}"
+            error_message += f"\n{stderr}"
         if result.text:
-            record_backend_error(result, msg)
+            record_backend_error(result, error_message)
         else:
-            set_error_result(result, msg, display_text=msg)
+            set_error_result(result, error_message, display_text=error_message)
 
     if completed_stream:
         finalize_result = getattr(backend, "finalize_result", None)
@@ -2301,13 +2303,13 @@ async def _drive_backend_process(
 
 
 async def _run_with_inject_watch(
-    coro: Awaitable[str | None],
+    coroutine: Awaitable[str | None],
     inject_queue: asyncio.Queue[str] | None,
     injected: list[str] | None,
     *,
     close_inject_on_completion: bool = False,
 ) -> tuple[str | None, bool]:
-    """Run *coro* (an internal-backend call) but abandon it if a message
+    """Run *coroutine* (an internal-backend call) but abandon it if a message
     arrives on *inject_queue* first.
 
     The flexible planner and merge steps call the summary backend directly
@@ -2321,7 +2323,7 @@ async def _run_with_inject_watch(
     Returns ``(text, restarting)``; *text* is None when *restarting* is True.
     When *inject_queue* is None the call runs unwatched (unchanged behavior).
     """
-    call_task: asyncio.Task[str | None] = asyncio.ensure_future(coro)
+    call_task: asyncio.Task[str | None] = asyncio.ensure_future(coroutine)
     if inject_queue is None:
         return await call_task, False
     watch_task: asyncio.Task[str] = asyncio.ensure_future(inject_queue.get())
@@ -2336,9 +2338,9 @@ async def _run_with_inject_watch(
         await await_cancelled(watch_task)
         raise
     if watch_task.done() and not watch_task.cancelled():
-        msg = watch_task.result()
+        injected_text = watch_task.result()
         if injected is not None:
-            injected.append(msg)
+            injected.append(injected_text)
         call_task.cancel()
         try:
             await call_task
@@ -2647,18 +2649,18 @@ def _prune_resolved_obligations(
     for worker_key, rows in obligations_by_worker.items():
         protected_ids = set(outputs.get(worker_key, {}).get("owner_obligation_ids", ()))
         prunable_positions = [
-            idx for idx, row in enumerate(rows)
+            index for index, row in enumerate(rows)
             if row.get("resolved") and row.get("id") not in protected_ids
         ]
         excess = len(prunable_positions) - max_resolved
         if excess <= 0:
             continue
         dropped = set(prunable_positions[:excess])
-        kept = [row for idx, row in enumerate(rows) if idx not in dropped]
+        kept = [row for index, row in enumerate(rows) if index not in dropped]
         obligations_by_worker[worker_key] = kept
         for delivery_key, delivered in list(delivery.items()):
             if delivery_key.partition(":")[0] == worker_key:
-                shifted = delivered - sum(1 for idx in dropped if idx < delivered)
+                shifted = delivered - sum(1 for index in dropped if index < delivered)
                 delivery[delivery_key] = max(0, min(len(kept), shifted))
 
 
@@ -2771,8 +2773,8 @@ async def _run_flexible(
     from .backends_agent.base import DetachedTaskRef
 
     summary_backend = backends_agent.get_backend(summary_backend_name)
-    tiers = workspace_mod.get_flexible_run_config(workspace_path)
-    tier_efforts = workspace_mod.get_flexible_reasoning_efforts(workspace_path, default=effort)
+    tiers = workspace_module.get_flexible_run_config(workspace_path)
+    tier_efforts = workspace_module.get_flexible_reasoning_efforts(workspace_path, default=effort)
     effort_policy: int | dict[str, int] = (next(iter(tier_efforts.values()))
                                          if len(set(tier_efforts.values())) == 1 else tier_efforts)
     native_skills_catalog = skills.catalog_prompt(
@@ -2781,7 +2783,7 @@ async def _run_flexible(
     shared_session = session_data if session_data is not None else {}
     shared_colony = colony_items if colony_items is not None else []
     shared_budget = (history_budget if history_budget is not None
-                     else workspace_mod.get_history_budget(workspace_path))
+                     else workspace_module.get_history_budget(workspace_path))
     execution = execution_state.current_execution()
     original_request = execution.original_request if execution is not None else request
     signature_context = {
@@ -2863,8 +2865,8 @@ async def _run_flexible(
                     if _suffix_matching_prefix(clean_owner, clean_original) is not None:
                         suffix = _suffix_matching_prefix(request, clean_original)
                 if suffix is None:
-                    envelope_idx = request.find(_RESUME_ENVELOPE_MARKER)
-                    resume_context = request[envelope_idx:] if envelope_idx > 0 else request
+                    envelope_index = request.find(_RESUME_ENVELOPE_MARKER)
+                    resume_context = request[envelope_index:] if envelope_index > 0 else request
                 else:
                     resume_context = suffix
             request = clean_owner
@@ -2874,8 +2876,8 @@ async def _run_flexible(
         clean_plan_request = _strip_resume_envelope(request)
         if clean_plan_request != request:
             resumed_owner_request = request
-            envelope_idx = request.find(_RESUME_ENVELOPE_MARKER)
-            resume_context = request[envelope_idx:] if envelope_idx > 0 else request
+            envelope_index = request.find(_RESUME_ENVELOPE_MARKER)
+            resume_context = request[envelope_index:] if envelope_index > 0 else request
             request = clean_plan_request
         await invalidate()
         await status(f"flexible: planning with {summary_backend.name}/{summary_model}")
@@ -4067,7 +4069,7 @@ async def run(
     *is_scheduled* controls unattended policy independently of a pinned session.
     """
     async with (
-        workspace_mod.get_run_lock(workspace_path),
+        workspace_module.get_run_lock(workspace_path),
         skills.scope(workspace_path),
         execution_state.execution_scope(
             workspace_path, execution_id, original_request if original_request is not None else prompt,
@@ -4238,7 +4240,7 @@ async def launch_detached(
     The backend must expose a durable task id; the bot persists that id before
     acknowledging the launch and later polls it through the same adapter.
     """
-    async with workspace_mod.get_run_lock(workspace_path), skills.scope(workspace_path):
+    async with workspace_module.get_run_lock(workspace_path), skills.scope(workspace_path):
         await _wait_for_pending_session_writes(workspace_path)
         backend = backends_agent.get_backend(backend_name)
         if not getattr(backend, "supports_detached_tasks", False):
@@ -4260,7 +4262,7 @@ async def launch_detached(
             prompt,
             session_data,
             colony.get_items(workspace_path),
-            budget=workspace_mod.get_history_budget(workspace_path),
+            budget=workspace_module.get_history_budget(workspace_path),
         )
         # Keep the handshake owned on cancel so we can still stop the provider task.
         handshake = asyncio.create_task(backend.launch_detached(
@@ -4274,7 +4276,7 @@ async def launch_detached(
             ),
             model,
             approval,
-            effort=workspace_mod.get_reasoning_effort(workspace_path),
+            effort=workspace_module.get_reasoning_effort(workspace_path),
         ), name=f"launch-detached:{backend.name}")
         try:
             await asyncio.wait((handshake,))
@@ -4343,7 +4345,7 @@ async def _persist_detached_session_write(
     Once admitted, cancellation must settle the worker while retaining the lock,
     before launch cleanup can stop the provider or another writer reads state.
     """
-    async with workspace_mod.get_lock(workspace_path):
+    async with workspace_module.get_lock(workspace_path):
         return await run_owned_worker(write)
 
 
@@ -4351,7 +4353,7 @@ def _track_session_write_task(
     workspace_path: str, task: asyncio.Task[Any],
 ) -> None:
     """Publish a write owner before another turn can read its session."""
-    lock = workspace_mod.get_lock(workspace_path)
+    lock = workspace_module.get_lock(workspace_path)
     owners = _PENDING_SESSION_WRITES.setdefault(lock, set())
     owners.add(task)
 
@@ -4365,7 +4367,7 @@ def _track_session_write_task(
 
 async def _wait_for_pending_session_writes(workspace_path: str) -> None:
     """Read the next turn's context only after stopped-turn writes settle."""
-    lock = workspace_mod.get_lock(workspace_path)
+    lock = workspace_module.get_lock(workspace_path)
     while owners := {
         task for task in _PENDING_SESSION_WRITES.get(lock, ())
         if not task.done()
@@ -4385,7 +4387,7 @@ async def _persist_session_write(
     alive until the thread stops, so the lock never exposes an in-flight
     read/modify/write to another session writer.
     """
-    lock = workspace_mod.get_lock(workspace_path)
+    lock = workspace_module.get_lock(workspace_path)
     while True:
         try:
             await lock.acquire()
@@ -4435,7 +4437,7 @@ def _compaction_context_targets(
     """
     if backend.name != flexible.BACKEND_NAME:
         return ((backend.name, model),)
-    tier_targets = tuple(workspace_mod.get_flexible_run_config(
+    tier_targets = tuple(workspace_module.get_flexible_run_config(
         workspace_path,
     ).values())
     return ((summary_backend, summary_model), *tier_targets)
@@ -4464,7 +4466,7 @@ async def _run_post_turn_maintenance(
     reload current session state after acquiring the lock.
     """
     key = (
-        workspace_mod.canonicalize_workspace_path(workspace_path), session_id,
+        workspace_module.canonicalize_workspace_path(workspace_path), session_id,
     )
     lock = _POST_TURN_MAINTENANCE_LOCKS.get(key)
     if lock is None:
@@ -4812,14 +4814,14 @@ async def _run_turn_impl(
         workspace_path, is_scheduled=is_scheduled,
     )
 
-    history_budget = workspace_mod.get_history_budget(workspace_path)
+    history_budget = workspace_module.get_history_budget(workspace_path)
     native_skills_catalog = skills.catalog_prompt(
         skills.current_catalog(workspace_path), cli=True,
     )
     phase_started = False
 
     injected = turn.injected
-    effort = workspace_mod.get_reasoning_effort(workspace_path)
+    effort = workspace_module.get_reasoning_effort(workspace_path)
 
     async def _stream_event(event: ChatEvent) -> None:
         """Forward backend events, retaining recent ones for /stop recovery."""
@@ -5191,7 +5193,7 @@ def _format_session_response(
         if cleaned:
             text_parts.append(cleaned)
     attachment_parts: list[str] = []
-    ws_real = os.path.realpath(workspace_path)
+    resolved_workspace = os.path.realpath(workspace_path)
     for event in result.events:
         if event.kind != "attachment":
             continue
@@ -5199,8 +5201,8 @@ def _format_session_response(
             path = os.path.realpath(
                 _workspace_candidate_path(event.content, workspace_path),
             )
-            if is_path_within(path, ws_real):
-                path = os.path.relpath(path, ws_real)
+            if is_path_within(path, resolved_workspace):
+                path = os.path.relpath(path, resolved_workspace)
         except (OSError, ValueError):
             path = event.content
         attachment_parts.append(f"[Attachment: {path}]")

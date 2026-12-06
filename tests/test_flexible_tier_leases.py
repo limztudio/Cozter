@@ -23,7 +23,7 @@ def lease(tier, tag="cache-inspection"):
 
 class FlexibleTierLeaseTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
         self.tiers = {
             "low": ("llama", "local-low"),
             "mid": ("zai", "glm-5.3"),
@@ -31,24 +31,24 @@ class FlexibleTierLeaseTests(unittest.IsolatedAsyncioTestCase):
         }
         self.enterContext(mock.patch.object(workspace, "get_flexible_run_config", return_value=self.tiers))
         for tier, effort in zip(flexible.TIERS, (10, 60, 100)):
-            workspace.set_flexible_reasoning_effort(self.ws, tier, effort)
+            workspace.set_flexible_reasoning_effort(self.workspace_path, tier, effort)
         self.plan = "[PLAN]\n1. [high] Repair and verify the original cache dependency\n[/PLAN]"
         self.internal_labels = []
         self.record = None
 
-    async def internal(self, _backend, _ws, _prompt, _model, *, label, **_kwargs):
+    async def internal(self, _backend, _workspace_path, _prompt, _model, *, label, **_kwargs):
         self.internal_labels.append(label)
         return self.plan if label == "Flexible planner" else "Requested work verified."
 
     async def invoke(self, drive, *, job="lease-job", approval="full"):
-        async with execution_state.execution_scope(self.ws, job, "Repair the original cache dependency"):
+        async with execution_state.execution_scope(self.workspace_path, job, "Repair the original cache dependency"):
             with (
                 mock.patch.object(agent, "run_internal_backend", self.internal),
                 mock.patch.object(agent, "_drive_backend", drive),
             ):
                 try:
                     return await agent._run_flexible(
-                        "Original request", "Original request", self.ws,
+                        "Original request", "Original request", self.workspace_path,
                         approval=approval, effort=30, collaborative=False,
                         summary_backend_name="meta", summary_model="summary",
                         on_event=None, inject_queue=None, injected=[],
@@ -60,7 +60,7 @@ class FlexibleTierLeaseTests(unittest.IsolatedAsyncioTestCase):
         calls = []
         roles = []
 
-        async def drive(backend, _ws, prompt, model, approval, *, effort, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, model, approval, *, effort, **_kwargs):
             calls.append((backend.name, model, approval, effort))
             roles.append((await execution_state.record("lease-role-probe")).key)
             if len(calls) == 1:
@@ -93,7 +93,7 @@ class FlexibleTierLeaseTests(unittest.IsolatedAsyncioTestCase):
         self.plan = "[PLAN]\n1. [low] Apply the specified cache rename and verify it\n[/PLAN]"
         calls = []
 
-        async def drive(backend, _ws, prompt, _model, approval, *, effort, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, _model, approval, *, effort, **_kwargs):
             calls.append((backend.name, approval, effort))
             if len(calls) == 1:
                 return AgentResult(text=lease("high", "ambiguous-lock-order")), False
@@ -115,7 +115,7 @@ class FlexibleTierLeaseTests(unittest.IsolatedAsyncioTestCase):
         calls = Counter()
         order = []
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             calls[backend.name] += 1
             order.append(backend.name)
             if backend.name == "meta" and calls["meta"] == 1:
@@ -142,7 +142,7 @@ class FlexibleTierLeaseTests(unittest.IsolatedAsyncioTestCase):
     async def test_completed_helper_is_not_repeated_when_parent_resume_is_interrupted(self):
         calls = Counter()
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             calls[backend.name] += 1
             if backend.name == "llama":
                 return AgentResult(text="Completed helper finding: source has exactly six gate participants."), False
@@ -197,7 +197,7 @@ class FlexibleTierLeaseTests(unittest.IsolatedAsyncioTestCase):
         calls = Counter()
         order = []
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             calls[backend.name] += 1
             order.append(backend.name)
             if backend.name == "llama" and calls["llama"] == 1:
@@ -226,7 +226,7 @@ class FlexibleTierLeaseTests(unittest.IsolatedAsyncioTestCase):
     async def test_lease_cannot_broaden_deny_permission(self):
         approvals = []
 
-        async def drive(backend, _ws, _prompt, _model, approval, **_kwargs):
+        async def drive(backend, _workspace_path, _prompt, _model, approval, **_kwargs):
             approvals.append(approval)
             if len(approvals) == 1:
                 return AgentResult(text=lease("low", "denied-tool-inspection")), False
@@ -249,7 +249,7 @@ class FlexibleTierLeaseTests(unittest.IsolatedAsyncioTestCase):
         release_helper = asyncio.Event()
         calls = Counter()
 
-        async def drive(backend, _ws, prompt, _model, approval, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, _model, approval, **_kwargs):
             if backend.name == "llama":
                 calls["helper"] += 1
                 saved = await execution_state.current_execution().record({
@@ -298,12 +298,12 @@ class FlexibleTierLeaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.internal_labels, ["Flexible planner", "Flexible merge"])
 
     async def test_partial_helper_usage_and_attachment_survive_prerequisite_resume(self):
-        artifact = Path(self.ws, "existing-helper-proof.txt")
+        artifact = Path(self.workspace_path, "existing-helper-proof.txt")
         artifact.write_text("Existing read-only inspection evidence", encoding="utf-8")
         marker = "[[attach: existing-helper-proof.txt]]"
         calls = Counter()
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             calls[backend.name] += 1
             if backend.name == "meta" and calls["meta"] == 1:
                 return AgentResult(text=lease("low", "partial-helper-evidence"), usage={"input_tokens": 2}), False
@@ -339,7 +339,7 @@ class FlexibleTierLeaseTests(unittest.IsolatedAsyncioTestCase):
         followup = "[followup:mid] Update the related cache fixture and verify it"
         calls = Counter()
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             calls[backend.name] += 1
             if backend.name == "meta":
                 if calls["meta"] == 1:
@@ -361,13 +361,13 @@ class FlexibleTierLeaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.internal_labels, ["Flexible planner", "Flexible merge"])
 
     async def test_fresh_identical_helper_question_rechecks_inputs_changed_by_parent(self):
-        source = Path(self.ws, "cache-state.txt")
+        source = Path(self.workspace_path, "cache-state.txt")
         source.write_text("before-parent-edit", encoding="utf-8")
         request = lease("low", "current-cache-state")
         parent_calls = 0
         helper_reads = []
 
-        async def drive(backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(backend, _workspace_path, prompt, *_args, **_kwargs):
             nonlocal parent_calls
             if backend.name == "llama":
                 current = source.read_text(encoding="utf-8")

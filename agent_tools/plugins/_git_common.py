@@ -161,13 +161,13 @@ def add_common_git_flags(argv: list[str]) -> list[str]:
 async def git_once(
     argv: list[str],
     workspace: str,
-    env: dict[str, str],
+    environment: dict[str, str],
     *,
     stdout_window: GitTextWindow | None = None,
 ) -> tuple[str, str, int]:
     """Run Git with bounded capture and an exited parent's drain grace."""
-    proc = await _spawn_git(argv, workspace, env)
-    assert proc.stdout is not None and proc.stderr is not None
+    process = await _spawn_git(argv, workspace, environment)
+    assert process.stdout is not None and process.stderr is not None
     stdout: _GitCapture | GitTextWindow
     if stdout_window is None:
         stdout = _GitCapture(_GIT_STDOUT_BYTES)
@@ -176,10 +176,10 @@ async def git_once(
         stdout = stdout_window
     stderr = _GitCapture(_GIT_STDERR_BYTES)
     readers = (
-        asyncio.create_task(stdout.drain(proc.stdout)),
-        asyncio.create_task(stderr.drain(proc.stderr)),
+        asyncio.create_task(stdout.drain(process.stdout)),
+        asyncio.create_task(stderr.drain(process.stderr)),
     )
-    exited = asyncio.create_task(wait_for_process_exit(proc))
+    exited = asyncio.create_task(wait_for_process_exit(process))
     incomplete = False
     try:
         pending_tasks: set[asyncio.Task] = {*readers, exited}
@@ -196,21 +196,21 @@ async def git_once(
             readers, timeout=_GIT_POST_EXIT_DRAIN_SECONDS,
         )
         incomplete = bool(pending)
-        if incomplete and has_managed_process_group(proc):
-            await kill_and_wait(proc)
+        if incomplete and has_managed_process_group(process):
+            await kill_and_wait(process)
         for reader in readers:
             if reader.done():
                 reader.result()
     except BaseException:
-        if proc.returncode is None or has_managed_process_group(proc):
+        if process.returncode is None or has_managed_process_group(process):
             await settle_task(
-                asyncio.create_task(kill_and_wait(proc)),
+                asyncio.create_task(kill_and_wait(process)),
                 reraise_cancel=False,
             )
         raise
     finally:
-        close_subprocess_pipe(proc, 1)
-        close_subprocess_pipe(proc, 2)
+        close_subprocess_pipe(process, 1)
+        close_subprocess_pipe(process, 2)
         for reader in (*readers, exited):
             if not reader.done():
                 reader.cancel()
@@ -227,16 +227,16 @@ async def git_once(
     return (
         output,
         stderr.text(),
-        proc.returncode if proc.returncode is not None else -1,
+        process.returncode if process.returncode is not None else -1,
     )
 
 
 async def _spawn_git(
-    argv: list[str], workspace: str, env: dict[str, str],
+    argv: list[str], workspace: str, environment: dict[str, str],
 ) -> asyncio.subprocess.Process:
     """Retain ownership when cancellation races process creation."""
     launch = asyncio.create_task(create_captured_subprocess(
-        argv, cwd=workspace, env=env, start_new_session=os.name != "nt",
+        argv, cwd=workspace, env=environment, start_new_session=os.name != "nt",
     ))
     return await await_process_launch(launch, reap_failed_subprocess)
 
@@ -271,25 +271,25 @@ def finish_git_output(
     return bounded(append_stderr_note(text, stderr))
 
 
-def finish_git_run_error(action: object, exc: BaseException) -> str:
+def finish_git_run_error(action: object, error: BaseException) -> str:
     """Map a git runner failure to the model-facing ``Error: ...`` string."""
-    if isinstance(exc, FileNotFoundError):
+    if isinstance(error, FileNotFoundError):
         return "Error: git is not installed or not on PATH"
-    if isinstance(exc, TimeoutError):
+    if isinstance(error, TimeoutError):
         return f"Error: git {action} timed out"
-    return f"Error: git {action}: {exc}"
+    return f"Error: git {action}: {error}"
 
 
 async def run_git(argv: list[str], workspace: str) -> tuple[str, str]:
     """Run a fixed git argv with prompts disabled; return decoded output."""
-    env = {
+    environment = {
         **os.environ,
         "GIT_TERMINAL_PROMPT": "0",
         "GCM_INTERACTIVE": "0",
         "GIT_OPTIONAL_LOCKS": "1",
     }
     argv = add_common_git_flags(argv)
-    stdout, stderr, returncode = await git_once(argv, workspace, env)
+    stdout, stderr, returncode = await git_once(argv, workspace, environment)
     if returncode != 0:
         raise GitFailedError(first_stderr_line(stderr))
     return stdout, stderr

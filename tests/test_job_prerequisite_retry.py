@@ -17,10 +17,10 @@ from Cozter.tests.test_reply_delivery import ReplyDeliveryBot
 
 class JobPrerequisiteRetryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.ws))
-        self.bot = ReplyDeliveryBot(self.ws, fail_final=False)
-        self.sid = session.create_session(self.ws, name="Preserved job")["id"]
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.workspace_path))
+        self.bot = ReplyDeliveryBot(self.workspace_path, fail_final=False)
+        self.session_id = session.create_session(self.workspace_path, name="Preserved job")["id"]
         self.original = "Repair every requested target, verify it, and commit the result"
 
     async def enqueue(self, text, *, bot=None):
@@ -32,7 +32,7 @@ class JobPrerequisiteRetryTests(unittest.IsolatedAsyncioTestCase):
     def blocked(self, number=1):
         return AgentResult(
             text="Verified source repairs are saved; desktop checks remain unfinished",
-            session_id=self.sid, completion_verified=False,
+            session_id=self.session_id, completion_verified=False,
             continuation_reason="prerequisite",
             blocked_reason=f"A visible desktop is unavailable (probe {number})",
             continue_instruction="Recover the desktop using authorized tools, then finish remaining checks",
@@ -40,7 +40,7 @@ class JobPrerequisiteRetryTests(unittest.IsolatedAsyncioTestCase):
                 "pending": ["Exercise the requested visible desktop"],
                 "reports": [{"instruction": "Repair sources", "report": "Repairs and tests passed"}],
             },
-            events=[ChatEvent(kind="attachment", content=os.path.join(self.ws, "proof.txt"))],
+            events=[ChatEvent(kind="attachment", content=os.path.join(self.workspace_path, "proof.txt"))],
             usage={"input_tokens": 7},
         )
 
@@ -49,7 +49,7 @@ class JobPrerequisiteRetryTests(unittest.IsolatedAsyncioTestCase):
         entry_id = await self.enqueue(self.original, bot=bot)
         await bot._save_job_checkpoint("u1", entry_id, {
             "state": "paused", "request": self.original,
-            "workspace_path": self.ws, "session_id": self.sid,
+            "workspace_path": self.workspace_path, "session_id": self.session_id,
             "next_retry_at": retry_at, "retry_count": 1,
             "retry_reason": "Visible desktop unavailable",
         })
@@ -69,10 +69,10 @@ class JobPrerequisiteRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["next_retry_at"], 1030)
         self.assertEqual(saved["retry_count"], 1)
         self.assertEqual(saved["request"], self.original)
-        self.assertEqual(saved["session_id"], self.sid)
+        self.assertEqual(saved["session_id"], self.session_id)
         self.assertIn("Repairs and tests passed", str(saved["checkpoint"]))
         self.assertEqual(saved["output"]["usage"], {"input_tokens": 7})
-        self.assertEqual(saved["output"]["attachments"], [os.path.join(self.ws, "proof.txt")])
+        self.assertEqual(saved["output"]["attachments"], [os.path.join(self.workspace_path, "proof.txt")])
         self.assertFalse(result.completion_verified)
         self.assertTrue(self.bot._job_result_is_incomplete(result))
         self.assertFalse(self.bot.has_active_turns())
@@ -101,7 +101,7 @@ class JobPrerequisiteRetryTests(unittest.IsolatedAsyncioTestCase):
     async def test_future_retry_survives_restart_and_due_head_wakes_once(self):
         entry = await self.waiting(retry_at=1200)
         later = await self.enqueue("Later work")
-        restarted = ReplyDeliveryBot(self.ws, fail_final=False)
+        restarted = ReplyDeliveryBot(self.workspace_path, fail_final=False)
         with mock.patch.object(restarted, "_drain_message_queue", mock.AsyncMock()) as drain:
             await restarted.restore_queues()
             await asyncio.sleep(0)
@@ -118,7 +118,7 @@ class JobPrerequisiteRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["state"], "running")
         self.assertNotIn("next_retry_at", saved)
         self.assertEqual(saved["retry_count"], 1)
-        self.assertEqual(saved["session_id"], self.sid)
+        self.assertEqual(saved["session_id"], self.session_id)
         self.assertNotIn("u1", restarted._paused_jobs)
         self.assertEqual([row[2] for row in restarted._message_queues["u1"]._queue], [entry, later])
 
@@ -130,13 +130,13 @@ class JobPrerequisiteRetryTests(unittest.IsolatedAsyncioTestCase):
             await self.bot._check_job_retries()
         calls = []
 
-        async def complete(_uid, _chat, prompt, **kwargs):
+        async def complete(_user_id, _chat, prompt, **kwargs):
             calls.append((prompt, kwargs.get("session_id"), kwargs.get("queue_entry_id")))
             return None  # The completed result has already been delivered.
 
         with mock.patch.object(self.bot, "_run_turn_with_budget", complete):
             await self.bot._drain_message_queue("u1")
-        self.assertEqual(calls[0], (self.original, self.sid, entry))
+        self.assertEqual(calls[0], (self.original, self.session_id, entry))
         self.assertEqual(calls[1][0], "Later work")
         self.assertEqual(self.bot._read_queue_file(), {})
 
@@ -244,7 +244,7 @@ class JobPrerequisiteRetryTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(asyncio.CancelledError):
                     await poll
             wake.assert_not_called()
-        restarted = ReplyDeliveryBot(self.ws, fail_final=False)
+        restarted = ReplyDeliveryBot(self.workspace_path, fail_final=False)
         with mock.patch.object(restarted, "_start_queue_drain") as wake:
             await restarted.restore_queues()
             wake.assert_called_once_with("u1")

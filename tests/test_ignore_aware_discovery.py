@@ -129,10 +129,10 @@ class IgnoreAwareDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         started = asyncio.Event()
 
         async def slow_git(*_args, **kwargs):
-            proc = await create(sys.executable, "-c", "import time; time.sleep(30)", **kwargs)
-            processes.append(proc)
+            process = await create(sys.executable, "-c", "import time; time.sleep(30)", **kwargs)
+            processes.append(process)
             started.set()
-            return proc
+            return process
 
         with mock.patch.object(base.asyncio, "create_subprocess_exec", side_effect=slow_git):
             with mock.patch.object(base, "_GIT_DISCOVERY_TIMEOUT_SECONDS", 0.01):
@@ -187,9 +187,9 @@ class IgnoreAwareDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         async def delayed_git(*_args, **kwargs):
             entered.set()
             await release.wait()
-            proc = await create(sys.executable, "-c", "import time; time.sleep(30)", **kwargs)
-            processes.append(proc)
-            return proc
+            process = await create(sys.executable, "-c", "import time; time.sleep(30)", **kwargs)
+            processes.append(process)
+            return process
 
         with mock.patch.object(base.asyncio, "create_subprocess_exec", side_effect=delayed_git):
             owner = asyncio.create_task(base.git_discovery_files(

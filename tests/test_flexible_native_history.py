@@ -15,7 +15,7 @@ from Cozter.backends_agent.base import AgentResult
 
 class FlexibleNativeHistoryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
         self.native = SimpleNamespace(
             name="codex", default_model="native-model", supports_read_only_workers=True,
             supports_typed_plugins=True, supports_plugin_prelude=False, supports_detached_tasks=False,
@@ -24,14 +24,14 @@ class FlexibleNativeHistoryTests(unittest.IsolatedAsyncioTestCase):
             name="meta", supports_read_only_workers=True, supports_typed_plugins=True,
             supports_plugin_prelude=False, supports_detached_tasks=False,
         )
-        self.summary = SimpleNamespace(name="summary")
-        backends = {"codex": self.native, "meta": self.http, "summary": self.summary}
+        self.summary_backend = SimpleNamespace(name="summary")
+        backends = {"codex": self.native, "meta": self.http, "summary": self.summary_backend}
         self.enterContext(mock.patch.object(
             agent.backends_agent, "get_backend", side_effect=lambda name: backends[name],
         ))
         self.tiers = {tier: ("codex", "native-model") for tier in flexible.TIERS}
         self.enterContext(mock.patch.object(
-            agent.workspace_mod, "get_flexible_run_config", side_effect=lambda _ws: dict(self.tiers),
+            agent.workspace_module, "get_flexible_run_config", side_effect=lambda _workspace_path: dict(self.tiers),
         ))
         self.enterContext(mock.patch.object(agent.config, "get_flexible_max_parallel_workers", return_value=3))
         self.enterContext(mock.patch.object(agent.skills, "current_catalog", return_value=None))
@@ -53,7 +53,7 @@ class FlexibleNativeHistoryTests(unittest.IsolatedAsyncioTestCase):
         }
         self.colony = ["SHARED-COLONY-MARKER"]
 
-    async def _internal(self, _backend, _ws, prompt, _model, *, label, **_kwargs):
+    async def _internal(self, _backend, _workspace_path, prompt, _model, *, label, **_kwargs):
         if label == "Flexible planner":
             self.planner_calls += 1
             return self.plan
@@ -65,17 +65,17 @@ class FlexibleNativeHistoryTests(unittest.IsolatedAsyncioTestCase):
         return int(prompt.split("[Sub-task ")[1].split("/")[0])
 
     async def _invoke(self, drive, *, job="job", request="CURRENT-REQUEST-MARKER", budget=20_000):
-        async with execution_state.execution_scope(self.ws, job, "canonical request"):
+        async with execution_state.execution_scope(self.workspace_path, job, "canonical request"):
             execution_state.bind_conversation("shared-conversation")
             with mock.patch.object(agent, "_drive_backend", side_effect=drive):
                 return await agent._run_flexible(
-                    "planner history\n" + request, request, self.ws, approval="full", effort=50,
+                    "planner history\n" + request, request, self.workspace_path, approval="full", effort=50,
                     collaborative=False, summary_backend_name="summary", summary_model="summary-model",
                     on_event=None, inject_queue=None, injected=[], session_data=copy.deepcopy(self.data),
                     colony_items=list(self.colony), history_budget=budget,
                 )
 
-    async def _native_drive(self, backend, _ws, prompt, model, approval, **kwargs):
+    async def _native_drive(self, backend, _workspace_path, prompt, model, approval, **kwargs):
         context = kwargs["native_context"]
         self.assertIsNotNone(context)
         async with execution_state.backend_scope(
@@ -207,7 +207,7 @@ class FlexibleNativeHistoryTests(unittest.IsolatedAsyncioTestCase):
         probe_keys = {}
         third_started = asyncio.Event()
 
-        async def drive(_backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(_backend, _workspace_path, prompt, *_args, **_kwargs):
             nonlocal total_active, max_total
             index = self._index(prompt)
             role = "logs" if index in (1, 2) else "settings"
@@ -246,7 +246,7 @@ class FlexibleNativeHistoryTests(unittest.IsolatedAsyncioTestCase):
         rendered = defaultdict(list)
         interrupted_ledgers = []
 
-        async def drive(backend, _ws, prompt, model, approval, **kwargs):
+        async def drive(backend, _workspace_path, prompt, model, approval, **kwargs):
             index = self._index(prompt)
             counts[index] += 1
             context = kwargs["native_context"]
@@ -293,7 +293,7 @@ class FlexibleNativeHistoryTests(unittest.IsolatedAsyncioTestCase):
     async def test_http_worker_keeps_existing_prompt_and_execution_contract(self) -> None:
         self.tiers = {tier: ("meta", "http-model") for tier in flexible.TIERS}
 
-        async def drive(backend, _ws, prompt, _model, _approval, **kwargs):
+        async def drive(backend, _workspace_path, prompt, _model, _approval, **kwargs):
             self.assertEqual(backend.name, "meta")
             self.assertIsNone(kwargs.get("native_context"))
             self.assertIsNone(kwargs.get("native_worker"))

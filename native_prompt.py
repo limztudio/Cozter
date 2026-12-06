@@ -154,11 +154,11 @@ class NativePrompt:
         previous_sources = ledger.get("message_sources", {}) if resumed else {}
         if not isinstance(previous_sources, dict):
             previous_sources = {}
-        known_coords = [
-            int(coord) for coord in (*previous_messages, *previous_sources)
-            if isinstance(coord, str) and coord.isdigit()
+        known_coordinates = [
+            int(coordinate) for coordinate in (*previous_messages, *previous_sources)
+            if isinstance(coordinate, str) and coordinate.isdigit()
         ]
-        max_known_coord = max(known_coords) if resumed and known_coords else None
+        max_known_coordinate = max(known_coordinates) if resumed and known_coordinates else None
         earlier_unseen = []
         unseen = []
         for coordinate, digest, text in self.messages:
@@ -167,9 +167,9 @@ class NativePrompt:
                 source is not None
             ) else resumed and previous_messages.get(coordinate) == digest
             if not known:
-                if (max_known_coord is not None
+                if (max_known_coordinate is not None
                         and isinstance(coordinate, str) and coordinate.isdigit()
-                        and int(coordinate) <= max_known_coord):
+                        and int(coordinate) <= max_known_coordinate):
                     earlier_unseen.append(text)
                 else:
                     unseen.append(text)
@@ -250,7 +250,9 @@ async def acknowledge_logged_turn(
         coordinate = str(start + index)
         message = messages[index]
         if coordinate in marks and isinstance(message, dict):
-            logged[coordinate] = delivery_fingerprint(marks[coordinate], session.format_msg_line(message))
+            logged[coordinate] = delivery_fingerprint(
+                marks[coordinate], session.format_message_line(message),
+            )
             sources[coordinate] = _merge_source_receipt(
                 sources.get(coordinate), marks[coordinate], logged[coordinate], complete=True,
             )

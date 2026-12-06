@@ -182,10 +182,10 @@ class DurablePollParallelismTests(unittest.IsolatedAsyncioTestCase):
                 first_sent.set()
                 await release.wait()
 
-        async def remove_reply(_id):
+        async def remove_reply(_record_id):
             self.bot._pending_reply_delivery_users.discard("a")
 
-        async def callback(_chat, _ws, _result, _uid):
+        async def callback(_chat, _workspace_path, _result, _user_id):
             sent.append("callback")
 
         with (mock.patch.object(self.bot, "authorized", return_value=True),

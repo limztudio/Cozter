@@ -16,7 +16,7 @@ from Cozter.backends_agent.base import (
     DetachedTaskStatus,
 )
 from Cozter.backends_agent.claude_code import ClaudeCodeBackend
-from Cozter.backends_agent import claude_code as claude_code_mod
+from Cozter.backends_agent import claude_code as claude_code_module
 from Cozter.backends_bot.base import BotContext
 from Cozter.tests.helpers import OfflineBot
 
@@ -30,13 +30,13 @@ class _DetachedBackend:
         self.output = "All checks passed."
         self.stopped: list[str] = []
 
-    async def get_detached_task_status(self, _ws: str, _task_id: str):
+    async def get_detached_task_status(self, _workspace_path: str, _task_id: str):
         return self.status
 
-    async def get_detached_task_output(self, _ws: str, _task_id: str):
+    async def get_detached_task_output(self, _workspace_path: str, _task_id: str):
         return self.output
 
-    async def stop_detached_task(self, _ws: str, task_id: str):
+    async def stop_detached_task(self, _workspace_path: str, task_id: str):
         self.stopped.append(task_id)
         return True
 
@@ -99,8 +99,8 @@ class _DelayedDetachedBackend:
 
 class DetachedLaunchOwnershipTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
-        self.data = await asyncio.to_thread(session.create_session, self.ws, name="Detached work")
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
+        self.data = await asyncio.to_thread(session.create_session, self.workspace_path, name="Detached work")
         self.backend = _DelayedDetachedBackend()
         self.tasks: list[asyncio.Task] = []
         self.enterContext(mock.patch.object(backends_agent, "get_backend", return_value=self.backend))
@@ -119,7 +119,7 @@ class DetachedLaunchOwnershipTests(unittest.IsolatedAsyncioTestCase):
 
     def launch(self) -> asyncio.Task:
         task = asyncio.create_task(agent.launch_detached(
-            "Run the requested work", self.ws, "user", backend_name=self.backend.name,
+            "Run the requested work", self.workspace_path, "user", backend_name=self.backend.name,
         ))
         self.tasks.append(task)
         return task
@@ -142,11 +142,11 @@ class DetachedLaunchOwnershipTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await asyncio.wait_for(task, timeout=1)
         self.assertEqual(self.backend.stopped, ["late-provider-id"])
-        self.assertFalse(workspace.get_run_lock(self.ws).locked())
-        self.assertEqual(session.load_session(self.ws, self.data["id"])["messages"], [])
+        self.assertFalse(workspace.get_run_lock(self.workspace_path).locked())
+        self.assertEqual(session.load_session(self.workspace_path, self.data["id"])["messages"], [])
 
     async def test_cancel_while_waiting_for_workspace_run_lock_never_starts_provider(self):
-        lock = workspace.get_run_lock(self.ws)
+        lock = workspace.get_run_lock(self.workspace_path)
         await lock.acquire()
         try:
             task = self.launch()
@@ -179,10 +179,10 @@ class DetachedLaunchOwnershipTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(task, timeout=.5)
         self.assertTrue(cancelled.is_set())
         self.assertFalse(self.backend.launch_started.is_set())
-        self.assertFalse(workspace.get_run_lock(self.ws).locked())
+        self.assertFalse(workspace.get_run_lock(self.workspace_path).locked())
 
     async def test_cancel_waiting_for_post_id_session_lock_stops_known_provider(self):
-        lock = workspace.get_lock(self.ws)
+        lock = workspace.get_lock(self.workspace_path)
         await lock.acquire()
         self.backend.launch_release.set()
         try:
@@ -208,8 +208,8 @@ class DetachedLaunchOwnershipTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "Could not log"):
                 await self.launch()
         self.assertEqual(self.backend.stopped, ["late-provider-id"])
-        self.assertFalse(workspace.get_lock(self.ws).locked())
-        self.assertFalse(workspace.get_run_lock(self.ws).locked())
+        self.assertFalse(workspace.get_lock(self.workspace_path).locked())
+        self.assertFalse(workspace.get_run_lock(self.workspace_path).locked())
 
     async def test_cancellation_requested_during_session_log_stops_before_id_handover(self):
         self.backend.launch_release.set()
@@ -254,11 +254,11 @@ class DetachedLaunchOwnershipTests(unittest.IsolatedAsyncioTestCase):
 
 class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
     async def _mock_status(self, payload: list[dict]) -> DetachedTaskStatus:
-        async def fake_run(_cmd: list[str], *, cwd: str):
+        async def fake_run(_command: list[str], *, cwd: str):
             self.assertEqual(cwd, "/work")
             return 0, json.dumps(payload), ""
 
-        with mock.patch.object(claude_code_mod, "_run_claude_command", fake_run):
+        with mock.patch.object(claude_code_module, "_run_claude_command", fake_run):
             status = await ClaudeCodeBackend().get_detached_task_status(
                 "/work", "048e1065",
             )
@@ -277,9 +277,9 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
         os.makedirs(os.path.dirname(transcript_path))
         return state_path, transcript_path
 
-    def _assert_background_guard_settings(self, cmd: list[str]) -> None:
-        self.assertIn("--settings", cmd)
-        settings = json.loads(cmd[cmd.index("--settings") + 1])
+    def _assert_background_guard_settings(self, command: list[str]) -> None:
+        self.assertIn("--settings", command)
+        settings = json.loads(command[command.index("--settings") + 1])
         self.assertFalse(settings["disableAllHooks"])
         hooks = settings["hooks"]["PreToolUse"]
         self.assertEqual(hooks[0]["matcher"], "Bash")
@@ -290,30 +290,30 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_foreground_launch_installs_background_guard(self) -> None:
         backend = ClaudeCodeBackend()
-        proc = mock.Mock()
+        process = mock.Mock()
         with mock.patch.object(
-            claude_code_mod,
+            claude_code_module,
             "create_prompt_subprocess",
-            new=mock.AsyncMock(return_value=proc),
+            new=mock.AsyncMock(return_value=process),
         ) as create_process:
             launched = await backend.launch(
                 "/work", "run checks", "sonnet", "auto",
             )
 
-        self.assertIs(launched, proc)
-        cmd = create_process.await_args.args[0]
-        self._assert_background_guard_settings(cmd)
+        self.assertIs(launched, process)
+        command = create_process.await_args.args[0]
+        self._assert_background_guard_settings(command)
 
     async def test_launch_uses_background_mode_not_print_mode(self) -> None:
         backend = ClaudeCodeBackend()
         seen: list[str] = []
 
-        async def fake_run(cmd: list[str], *, cwd: str):
-            seen.extend(cmd)
+        async def fake_run(command: list[str], *, cwd: str):
+            seen.extend(command)
             self.assertEqual(cwd, "/work")
             return 0, "Starting background service…\nbackgrounded · 048e1065", ""
 
-        with mock.patch.object(claude_code_mod, "_run_claude_command", fake_run):
+        with mock.patch.object(claude_code_module, "_run_claude_command", fake_run):
             task_id = await backend.launch_detached(
                 "/work", "repair the tests", "sonnet", "auto", effort=50,
             )
@@ -336,12 +336,12 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
         backend = ClaudeCodeBackend()
         seen: list[str] = []
 
-        async def fake_run(cmd: list[str], *, cwd: str):
-            seen.extend(cmd)
+        async def fake_run(command: list[str], *, cwd: str):
+            seen.extend(command)
             self.assertEqual(cwd, "/work")
             return 0, "backgrounded · 048e1065", ""
 
-        with mock.patch.object(claude_code_mod, "_run_claude_command", fake_run):
+        with mock.patch.object(claude_code_module, "_run_claude_command", fake_run):
             task_id = await backend.launch_detached(
                 "/work", "summarize", "haiku", "deny",
             )
@@ -376,14 +376,14 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
 
     def test_background_id_parser_requires_dedicated_launch_line(self) -> None:
         self.assertEqual(
-            claude_code_mod._background_task_ids(
+            claude_code_module._background_task_ids(
                 "\x1b[32mbackgrounded · 048e1065\x1b[0m\r\n"
                 "  claude logs 048e1065",
             ),
             ["048e1065"],
         )
         self.assertEqual(
-            claude_code_mod._background_task_ids("claude logs 048e1065"),
+            claude_code_module._background_task_ids("claude logs 048e1065"),
             [],
         )
 
@@ -398,16 +398,16 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
             with open(state_path, "w", encoding="utf-8") as file_handle:
                 json.dump({"cwd": "/work", "state": "done"}, file_handle)
 
-            async def fake_run(_cmd: list[str], *, cwd: str):
+            async def fake_run(_command: list[str], *, cwd: str):
                 self.assertEqual(cwd, "/work")
                 return 0, "[]", ""
 
             with (
                 mock.patch.object(
-                    claude_code_mod, "_claude_home", return_value=claude_home,
+                    claude_code_module, "_claude_home", return_value=claude_home,
                 ),
                 mock.patch.object(
-                    claude_code_mod, "_run_claude_command", fake_run,
+                    claude_code_module, "_run_claude_command", fake_run,
                 ),
             ):
                 status = await backend.get_detached_task_status("/work", task_id)
@@ -446,7 +446,7 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
                 }}) + "\n")
 
             with mock.patch.object(
-                claude_code_mod, "_claude_home", return_value=claude_home,
+                claude_code_module, "_claude_home", return_value=claude_home,
             ):
                 output = await backend.get_detached_task_output("/work", task_id)
 
@@ -476,10 +476,10 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
 
             with (
                 mock.patch.object(
-                    claude_code_mod, "_claude_home", return_value=claude_home,
+                    claude_code_module, "_claude_home", return_value=claude_home,
                 ),
                 mock.patch.object(
-                    claude_code_mod, "_MAX_DETACHED_OUTPUT_TEXT_BYTES", 8,
+                    claude_code_module, "_MAX_DETACHED_OUTPUT_TEXT_BYTES", 8,
                 ),
             ):
                 output = await backend.get_detached_task_output("/work", task_id)
@@ -518,10 +518,10 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
 
             with (
                 mock.patch.object(
-                    claude_code_mod, "_claude_home", return_value=claude_home,
+                    claude_code_module, "_claude_home", return_value=claude_home,
                 ),
                 mock.patch.object(
-                    claude_code_mod, "_MAX_DETACHED_TRANSCRIPT_LINE_BYTES", 128,
+                    claude_code_module, "_MAX_DETACHED_TRANSCRIPT_LINE_BYTES", 128,
                 ),
             ):
                 output = await backend.get_detached_task_output("/work", task_id)
@@ -546,12 +546,12 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
 
             with (
                 mock.patch.object(
-                    claude_code_mod, "_claude_home", return_value=claude_home,
+                    claude_code_module, "_claude_home", return_value=claude_home,
                 ),
                 mock.patch.object(
-                    claude_code_mod, "_MAX_DETACHED_OUTPUT_TEXT_BYTES",
+                    claude_code_module, "_MAX_DETACHED_OUTPUT_TEXT_BYTES",
                     len(
-                        claude_code_mod._DETACHED_OUTPUT_TRUNCATION_MARKER.encode(
+                        claude_code_module._DETACHED_OUTPUT_TRUNCATION_MARKER.encode(
                             "utf-8"
                         )
                     )
@@ -560,7 +560,7 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
             ):
                 output = await backend.get_detached_task_output("/work", task_id)
 
-        marker = claude_code_mod._DETACHED_OUTPUT_TRUNCATION_MARKER
+        marker = claude_code_module._DETACHED_OUTPUT_TRUNCATION_MARKER
         marker_bytes = len(marker.encode("utf-8"))
         cap = marker_bytes + 8
         self.assertEqual(
@@ -584,12 +584,12 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
             "sys.stderr.buffer.flush()\n"
         )
         with mock.patch.object(
-            claude_code_mod, "_MAX_DETACHED_COMMAND_OUTPUT_BYTES", 128,
+            claude_code_module, "_MAX_DETACHED_COMMAND_OUTPUT_BYTES", 128,
         ), self.assertRaisesRegex(
             RuntimeError, "command output exceeded the 128 byte limit",
         ):
             await asyncio.wait_for(
-                claude_code_mod._run_claude_command(
+                claude_code_module._run_claude_command(
                     [sys.executable, "-c", script], cwd=os.getcwd(),
                 ),
                 timeout=5,
@@ -600,12 +600,12 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         created: list[asyncio.subprocess.Process] = []
-        real_create = claude_code_mod.create_captured_subprocess
+        real_create = claude_code_module.create_captured_subprocess
 
         async def capture_process(*args, **kwargs):
-            proc = await real_create(*args, **kwargs)
-            created.append(proc)
-            return proc
+            process = await real_create(*args, **kwargs)
+            created.append(process)
+            return process
 
         with tempfile.TemporaryDirectory() as temp_dir:
             pid_path = os.path.join(temp_dir, "inherited-pipe-child.pid")
@@ -624,19 +624,19 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
             try:
                 with (
                     mock.patch.object(
-                        claude_code_mod,
+                        claude_code_module,
                         "create_captured_subprocess",
                         side_effect=capture_process,
                     ),
                     mock.patch.object(
-                        claude_code_mod,
+                        claude_code_module,
                         "_DETACHED_COMMAND_TIMEOUT_SEC",
                         0.05,
                     ),
                     self.assertRaisesRegex(RuntimeError, "command timed out"),
                 ):
                     await asyncio.wait_for(
-                        claude_code_mod._run_claude_command(
+                        claude_code_module._run_claude_command(
                             [sys.executable, "-c", script, pid_path],
                             cwd=temp_dir,
                         ),
@@ -677,14 +677,14 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
             try:
                 with (
                     mock.patch.object(
-                        claude_code_mod,
+                        claude_code_module,
                         "_DETACHED_COMMAND_STREAM_DRAIN_TIMEOUT_SEC",
                         0.05,
                     ),
-                    self.assertLogs(claude_code_mod.logger, level="WARNING"),
+                    self.assertLogs(claude_code_module.logger, level="WARNING"),
                 ):
                     result = await asyncio.wait_for(
-                        claude_code_mod._run_claude_command(
+                        claude_code_module._run_claude_command(
                             [sys.executable, "-c", script, pid_path],
                             cwd=temp_dir,
                         ),
@@ -746,7 +746,7 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
                 self.skipTest(f"directory symlinks unavailable: {exc}")
 
             with mock.patch.object(
-                claude_code_mod, "_claude_home", return_value=claude_home,
+                claude_code_module, "_claude_home", return_value=claude_home,
             ):
                 output = await backend.get_detached_task_output("/work", task_id)
 
@@ -773,7 +773,7 @@ class DetachedTaskLedgerTests(unittest.IsolatedAsyncioTestCase):
 
     async def _register(self) -> None:
         tracked = await self.bot._register_detached_task(
-            uid="u1",
+            user_id="u1",
             chat_id="c1",
             workspace_path="/work",
             session_id=None,
@@ -870,7 +870,7 @@ class DetachedTaskLedgerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("foreground agent run failed", result.events[-1].content)
 
     async def test_background_command_registers_before_acknowledging(self) -> None:
-        ctx = BotContext(
+        context = BotContext(
             user_id="u1", chat_id="c1", text="/bg run checks",
             command="bg", args="run checks", attachment=None,
             platform=self.bot,
@@ -881,7 +881,7 @@ class DetachedTaskLedgerTests(unittest.IsolatedAsyncioTestCase):
         )
         with (
             mock.patch.object(
-                self.bot, "_require_ws",
+                self.bot, "_require_workspace",
                 new=mock.AsyncMock(return_value="/work"),
             ),
             mock.patch.object(
@@ -892,7 +892,7 @@ class DetachedTaskLedgerTests(unittest.IsolatedAsyncioTestCase):
                 agent, "launch_detached", new=mock.AsyncMock(return_value=launch),
             ) as start_task,
         ):
-            await self.bot.cmd_background(ctx)
+            await self.bot.cmd_background(context)
 
         records = await self.bot._list_detached_task_records()
         self.assertEqual(len(records), 1)
@@ -904,7 +904,7 @@ class DetachedTaskLedgerTests(unittest.IsolatedAsyncioTestCase):
         start_task.assert_awaited_once()
 
     async def test_background_command_reports_untracked_task_after_ledger_error(self) -> None:
-        ctx = BotContext(
+        context = BotContext(
             user_id="u1", chat_id="c1", text="/bg run checks",
             command="bg", args="run checks", attachment=None,
             platform=self.bot,
@@ -915,7 +915,7 @@ class DetachedTaskLedgerTests(unittest.IsolatedAsyncioTestCase):
         )
         with (
             mock.patch.object(
-                self.bot, "_require_ws",
+                self.bot, "_require_workspace",
                 new=mock.AsyncMock(return_value="/work"),
             ),
             mock.patch.object(
@@ -931,7 +931,7 @@ class DetachedTaskLedgerTests(unittest.IsolatedAsyncioTestCase):
             ),
             self.assertLogs("Cozter.backends_bot.base", level="ERROR"),
         ):
-            await self.bot.cmd_background(ctx)
+            await self.bot.cmd_background(context)
 
         self.assertEqual(len(self.bot.sent), 1)
         self.assertIn("could not verify", self.bot.sent[0])
@@ -945,7 +945,7 @@ class DetachedTaskLedgerTests(unittest.IsolatedAsyncioTestCase):
                 started = asyncio.Event()
                 release = asyncio.Event()
 
-                async def output(_ws, _task_id):
+                async def output(_workspace_path, _task_id):
                     started.set()
                     await release.wait()
                     return "stale output"
@@ -989,11 +989,11 @@ class DetachedTaskLedgerTests(unittest.IsolatedAsyncioTestCase):
                 with mock.patch.object(self.bot, "send_text", side_effect=hanging_send):
                     poll = asyncio.create_task(self.bot._check_detached_tasks())
                     await asyncio.wait_for(started.wait(), timeout=2)
-                    ctx = BotContext(
+                    context = BotContext(
                         user_id="u1", chat_id="chat", text="/stop", command="stop",
                         args="", attachment=None, platform=self.bot,
                     )
-                    await asyncio.wait_for(self.bot.cmd_stop(ctx), timeout=2)
+                    await asyncio.wait_for(self.bot.cmd_stop(context), timeout=2)
                     await asyncio.wait_for(poll, timeout=2)
                 self.assertEqual(self.bot.sent, ["Cancelled."])
                 self.assertEqual(await self.bot._list_detached_task_records(), [])

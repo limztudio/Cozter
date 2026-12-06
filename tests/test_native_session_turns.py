@@ -22,14 +22,14 @@ CASES = (
 )
 
 
-class NativeSessionTurnsTests(unittest.IsolatedAsyncioTestCase):
+class NativeSessionTurnsMixin:
     async def asyncSetUp(self) -> None:
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
         account_home = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.dict(os.environ, {"COPILOT_HOME": account_home}))
-        self.backends = {cls.name: cls() for _, cls, _ in CASES}
-        self.models = {cls.name: model for _, cls, model in CASES}
-        self.modules = {cls.name: module for module, cls, _ in CASES}
+        self.backends = {backend_class.name: backend_class() for _, backend_class, _ in CASES}
+        self.models = {backend_class.name: model for _, backend_class, model in CASES}
+        self.modules = {backend_class.name: module for module, backend_class, _ in CASES}
         self.attempts: list[dict] = []
         self.launches: list[dict] = []
         self.serial = 0
@@ -47,25 +47,25 @@ class NativeSessionTurnsTests(unittest.IsolatedAsyncioTestCase):
             lambda _backend, prompt, **_kwargs: "POLICY-PRELUDE-MARKER\n" + prompt
         )))
         self.enterContext(mock.patch.object(
-            agent.workspace_mod, "get_reasoning_effort", side_effect=lambda _ws: self.effort,
+            agent.workspace_module, "get_reasoning_effort", side_effect=lambda _workspace_path: self.effort,
         ))
         self.judge = self.enterContext(mock.patch.object(
             agent, "_judge_draft", new=mock.AsyncMock(return_value=(flexible.JudgeVerdict(False), False)),
         ))
         self.enterContext(mock.patch.object(agent, "_drive_backend_impl", side_effect=self._drive))
-        for module, cls, _ in CASES:
-            self.enterContext(mock.patch.object(module, "executable_command", return_value=[cls.name]))
+        for module, backend_class, _ in CASES:
+            self.enterContext(mock.patch.object(module, "executable_command", return_value=[backend_class.name]))
             factory = "create_captured_subprocess" if module is grok else "create_prompt_subprocess"
             self.enterContext(mock.patch.object(module, factory, side_effect=self._create_process))
 
     def _conversation(self, workspace_path: str | None = None) -> str:
-        ws = workspace_path or self.ws
-        data = session.create_session(ws, name="Offline native conversation")
-        session.append_messages(ws, data["id"], [
+        target_workspace = workspace_path or self.workspace_path
+        data = session.create_session(target_workspace, name="Offline native conversation")
+        session.append_messages(target_workspace, data["id"], [
             {"role": "user", "content": "HISTORICAL-REQUEST-MARKER"},
             {"role": "assistant", "content": "HISTORICAL-ANSWER-MARKER"},
         ])
-        session.set_last_session(ws, 7, data["id"])
+        session.set_last_session(target_workspace, 7, data["id"])
         return data["id"]
 
     async def _create_process(self, command, *args, **kwargs):
@@ -112,7 +112,7 @@ class NativeSessionTurnsTests(unittest.IsolatedAsyncioTestCase):
         previous_id = record.get("native_session_id")
         attempt = {"backend": backend.name, "prompt": prompt, "previous_id": previous_id}
         self.attempts.append(attempt)
-        proc = await backend.launch(workspace_path, prompt, model, approval, effort=effort)
+        process = await backend.launch(workspace_path, prompt, model, approval, effort=effort)
         result = AgentResult()
         try:
             if previous_id and self.missing_provider:
@@ -135,37 +135,38 @@ class NativeSessionTurnsTests(unittest.IsolatedAsyncioTestCase):
             attempt["home"] = self.launches[-1]["home"]
             return result, False
         finally:
-            await backend.cleanup_process(proc)
+            await backend.cleanup_process(process)
 
-    async def _turn(self, name, request, *, sid=None, model=None, approval="full", workspace_path=None):
+    async def _turn(self, name, request, *, session_id=None, model=None, approval="full", workspace_path=None):
         self.serial += 1
-        ws = workspace_path or self.ws
+        target_workspace = workspace_path or self.workspace_path
         job = f"offline-completed-job-{self.serial}"
         result = await agent.run(
-            request, ws, 7, model=model or self.models[name], approval=approval,
+            request, target_workspace, 7, model=model or self.models[name], approval=approval,
             summary_model="offline-summary", backend_name=name, summary_backend_name="codex",
-            session_id=sid, execution_id=job,
+            session_id=session_id, execution_id=job,
         )
         # The bot removes only the completed queue job; native state must survive.
-        await execution_state.discard_execution(ws, job)
+        await execution_state.discard_execution(target_workspace, job)
         await asyncio.sleep(0)
         return result
 
+class NativeSessionTurnsTests(NativeSessionTurnsMixin, unittest.IsolatedAsyncioTestCase):
     async def test_all_four_resume_across_completed_jobs_without_repeating_own_context(self):
-        for module, cls, _model in CASES:
-            with self.subTest(backend=cls.name):
-                sid = self._conversation()
-                first = await self._turn(cls.name, "FIRST-REQUEST-MARKER")
+        for module, backend_class, _model in CASES:
+            with self.subTest(backend=backend_class.name):
+                session_id = self._conversation()
+                first = await self._turn(backend_class.name, "FIRST-REQUEST-MARKER")
                 initial_attempt = self.attempts[-1]
                 initial_launch = self.launches[-1]
-                self.assertEqual(first.session_id, sid)
+                self.assertEqual(first.session_id, session_id)
                 for marker in ("POLICY-PRELUDE-MARKER", "HISTORICAL-REQUEST-MARKER",
                                "HISTORICAL-ANSWER-MARKER", "FIRST-REQUEST-MARKER"):
                     self.assertIn(marker, initial_launch["prompt"])
-                second = await self._turn(cls.name, "SECOND-REQUEST-MARKER")
+                second = await self._turn(backend_class.name, "SECOND-REQUEST-MARKER")
                 later_attempt = self.attempts[-1]
                 later_launch = self.launches[-1]
-                self.assertEqual(second.session_id, sid)
+                self.assertEqual(second.session_id, session_id)
                 self.assertEqual(later_attempt["previous_id"], initial_attempt["native_id"])
                 flag = "resume" if module is codex else "--resume"
                 self.assertEqual(later_launch["command"][later_launch["command"].index(flag) + 1],
@@ -177,12 +178,12 @@ class NativeSessionTurnsTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(Path(later_launch["home"]).is_dir())
 
     async def test_switching_backend_supplies_intervening_messages_before_resuming_its_own_id(self):
-        sid = self._conversation()
-        await self._turn("codex", "CODEX-ORIGINAL-REQUEST", sid=sid)
+        session_id = self._conversation()
+        await self._turn("codex", "CODEX-ORIGINAL-REQUEST", session_id=session_id)
         original_id = self.attempts[-1]["native_id"]
-        await self._turn("claude_code", "CLAUDE-INTERVENING-REQUEST", sid=sid)
+        await self._turn("claude_code", "CLAUDE-INTERVENING-REQUEST", session_id=session_id)
         intervening_id = self.attempts[-1]["native_id"]
-        await self._turn("codex", "CODEX-RETURN-REQUEST", sid=sid)
+        await self._turn("codex", "CODEX-RETURN-REQUEST", session_id=session_id)
 
         returned = self.attempts[-1]
         self.assertEqual(returned["previous_id"], original_id)
@@ -194,7 +195,7 @@ class NativeSessionTurnsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("CODEX-RETURN-REQUEST", returned["prompt"])
 
     async def test_detached_completion_after_logging_lock_release_is_not_acknowledged_as_own_pair(self):
-        sid = self._conversation()
+        session_id = self._conversation()
         persist = agent._persist_session_write
         appended = False
 
@@ -203,23 +204,23 @@ class NativeSessionTurnsTests(unittest.IsolatedAsyncioTestCase):
             outcome = await persist(workspace_path, write)
             if not appended:
                 appended = True
-                lock = agent.workspace_mod.get_lock(workspace_path)
+                lock = agent.workspace_module.get_lock(workspace_path)
                 self.assertFalse(lock.locked())
                 # A detached provider can finish after the foreground append
                 # releases the file lock, before its native acknowledgment.
                 async with lock:
-                    session.append_messages(workspace_path, sid, [
+                    session.append_messages(workspace_path, session_id, [
                         {"role": "user", "content": "DETACHED-COMPLETION-REQUEST-MARKER"},
                         {"role": "assistant", "content": "DETACHED-COMPLETION-ANSWER-MARKER"},
                     ])
             return outcome
 
         with mock.patch.object(agent, "_persist_session_write", side_effect=persist_then_complete_detached):
-            await self._turn("codex", "OWN-FOREGROUND-REQUEST-MARKER", sid=sid)
+            await self._turn("codex", "OWN-FOREGROUND-REQUEST-MARKER", session_id=session_id)
         native_id = self.attempts[-1]["native_id"]
         self.assertTrue(appended)
 
-        await self._turn("codex", "AFTER-DETACHED-COMPLETION-MARKER", sid=sid)
+        await self._turn("codex", "AFTER-DETACHED-COMPLETION-MARKER", session_id=session_id)
 
         returned = self.attempts[-1]
         self.assertEqual(returned["previous_id"], native_id)
@@ -232,38 +233,41 @@ class NativeSessionTurnsTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("POLICY-PRELUDE-MARKER", returned["prompt"])
 
     async def test_new_cozter_session_model_permission_effort_and_workspace_start_fresh(self):
-        sid = self._conversation()
-        await self._turn("codex", "ORIGINAL-IDENTITY-REQUEST", sid=sid)
+        session_id = self._conversation()
+        await self._turn("codex", "ORIGINAL-IDENTITY-REQUEST", session_id=session_id)
         original_id = self.attempts[-1]["native_id"]
-        other_sid = self._conversation()
-        for kwargs in ({"sid": other_sid}, {"sid": sid, "model": "gpt-6-luna"},
-                       {"sid": sid, "approval": "auto"}):
+        other_session_id = self._conversation()
+        for kwargs in (
+            {"session_id": other_session_id},
+            {"session_id": session_id, "model": "gpt-6-luna"},
+            {"session_id": session_id, "approval": "auto"},
+        ):
             with self.subTest(kwargs=kwargs):
                 await self._turn("codex", "SEPARATE-IDENTITY-REQUEST", **kwargs)
                 self.assertIsNone(self.attempts[-1]["previous_id"])
                 self.assertNotEqual(self.attempts[-1]["native_id"], original_id)
                 self.assertIn("POLICY-PRELUDE-MARKER", self.attempts[-1]["prompt"])
         self.effort = 50
-        await self._turn("codex", "SEPARATE-EFFORT-REQUEST", sid=sid)
+        await self._turn("codex", "SEPARATE-EFFORT-REQUEST", session_id=session_id)
         self.assertIsNone(self.attempts[-1]["previous_id"])
         self.effort = 0
-        other_ws = self.enterContext(tempfile.TemporaryDirectory())
+        other_workspace = self.enterContext(tempfile.TemporaryDirectory())
         # Even an identical Cozter session ID is distinct in another workspace.
-        session.save_session(other_ws, sid, session.load_session(self.ws, sid))
-        await self._turn("codex", "SEPARATE-WORKSPACE-REQUEST", sid=sid, workspace_path=other_ws)
+        session.save_session(other_workspace, session_id, session.load_session(self.workspace_path, session_id))
+        await self._turn("codex", "SEPARATE-WORKSPACE-REQUEST", session_id=session_id, workspace_path=other_workspace)
         self.assertIsNone(self.attempts[-1]["previous_id"])
-        await self._turn("codex", "RETURN-ORIGINAL-IDENTITY", sid=sid)
+        await self._turn("codex", "RETURN-ORIGINAL-IDENTITY", session_id=session_id)
         self.assertEqual(self.attempts[-1]["previous_id"], original_id)
 
     async def test_confirmed_missing_provider_retries_once_with_full_bootstrap_for_all_four(self):
-        for _module, cls, _model in CASES:
-            with self.subTest(backend=cls.name):
-                sid = self._conversation()
-                await self._turn(cls.name, "BEFORE-MISSING-REQUEST", sid=sid)
+        for _module, backend_class, _model in CASES:
+            with self.subTest(backend=backend_class.name):
+                session_id = self._conversation()
+                await self._turn(backend_class.name, "BEFORE-MISSING-REQUEST", session_id=session_id)
                 original_id = self.attempts[-1]["native_id"]
                 start = len(self.attempts)
                 self.missing_provider = True
-                await self._turn(cls.name, "RECOVERED-REQUEST", sid=sid)
+                await self._turn(backend_class.name, "RECOVERED-REQUEST", session_id=session_id)
                 attempts = self.attempts[start:]
                 self.assertEqual(len(attempts), 2)
                 self.assertEqual(attempts[0]["previous_id"], original_id)
@@ -276,15 +280,15 @@ class NativeSessionTurnsTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotEqual(attempts[1]["native_id"], original_id)
 
     async def test_missing_copilot_home_bootstraps_before_new_launch(self):
-        sid = self._conversation()
-        await self._turn("copilot", "COPILOT-INITIAL-REQUEST", sid=sid)
+        session_id = self._conversation()
+        await self._turn("copilot", "COPILOT-INITIAL-REQUEST", session_id=session_id)
         original_id = self.attempts[-1]["native_id"]
         owned_home = Path(self.launches[-1]["home"])
-        self.assertTrue(str(owned_home.resolve()).startswith(str(Path(self.ws).resolve()) + os.sep))
+        self.assertTrue(str(owned_home.resolve()).startswith(str(Path(self.workspace_path).resolve()) + os.sep))
         shutil.rmtree(owned_home)
         attempts_before, launches_before = len(self.attempts), len(self.launches)
 
-        await self._turn("copilot", "COPILOT-RECOVERY-REQUEST", sid=sid)
+        await self._turn("copilot", "COPILOT-RECOVERY-REQUEST", session_id=session_id)
 
         attempts = self.attempts[attempts_before:]
         launches = self.launches[launches_before:]
@@ -300,16 +304,16 @@ class NativeSessionTurnsTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(attempts[1]["native_id"], original_id)
 
     async def test_missing_session_error_after_native_activity_never_replays_for_all_four(self):
-        for _module, cls, _model in CASES:
-            with self.subTest(backend=cls.name):
-                sid = self._conversation()
-                await self._turn(cls.name, "COMPLETED-PRIOR-REQUEST", sid=sid)
+        for _module, backend_class, _model in CASES:
+            with self.subTest(backend=backend_class.name):
+                session_id = self._conversation()
+                await self._turn(backend_class.name, "COMPLETED-PRIOR-REQUEST", session_id=session_id)
                 native_id = self.attempts[-1]["native_id"]
                 attempts_before, launches_before = len(self.attempts), len(self.launches)
                 self.missing_provider = True
                 self.fail_after_activity = True
 
-                await self._turn(cls.name, "REQUEST-WITH-AMBIGUOUS-OUTCOME", sid=sid)
+                await self._turn(backend_class.name, "REQUEST-WITH-AMBIGUOUS-OUTCOME", session_id=session_id)
 
                 self.assertEqual(len(self.attempts) - attempts_before, 1)
                 self.assertEqual(len(self.launches) - launches_before, 1)
@@ -320,7 +324,7 @@ class NativeSessionTurnsTests(unittest.IsolatedAsyncioTestCase):
     async def test_judge_followup_sends_only_new_instruction_but_missing_session_restores_draft(self):
         for missing in (False, True):
             with self.subTest(missing=missing):
-                sid = self._conversation()
+                session_id = self._conversation()
                 start = len(self.attempts)
                 judge_calls = 0
 
@@ -333,7 +337,7 @@ class NativeSessionTurnsTests(unittest.IsolatedAsyncioTestCase):
                     return flexible.JudgeVerdict(False), False
 
                 with mock.patch.object(agent, "_judge_draft", side_effect=judge):
-                    await self._turn("codex", "FULL-ORIGINAL-SCOPE-MARKER", sid=sid)
+                    await self._turn("codex", "FULL-ORIGINAL-SCOPE-MARKER", session_id=session_id)
 
                 attempts = self.attempts[start:]
                 self.assertEqual(len(attempts), 3 if missing else 2)

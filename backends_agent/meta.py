@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from .. import config as cfg
+from .. import config as config_module
 from ._openai_agent import (
     CachedOpenAIChatBackend,
     discover_bearer_models,
@@ -127,16 +127,16 @@ class MetaModelApiBackend(CachedOpenAIChatBackend):
         )
 
     def _base_url(self) -> str:
-        return cfg.get_meta_base_url()
+        return config_module.get_meta_base_url()
 
     def _auto_continue_after_tool_limit(self) -> bool:
         return True
 
     def _max_retries(self) -> int:
-        return cfg.get_meta_max_retries()
+        return config_module.get_meta_max_retries()
 
     def _api_key(self) -> str:
-        return cfg.get_meta_api_key()
+        return config_module.get_meta_api_key()
 
     def _api_key_setting(self) -> str:
         return "meta_api_key"

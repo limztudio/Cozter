@@ -26,61 +26,61 @@ class _PauseBot(OfflineBot):
 class PauseCommandTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self.ws = self._tmp.name
+        self.workspace_path = self._tmp.name
         self._orig_state = workspace.WORKSPACE_STATE_PATH
-        workspace.WORKSPACE_STATE_PATH = os.path.join(self.ws, "state.json")
+        workspace.WORKSPACE_STATE_PATH = os.path.join(self.workspace_path, "state.json")
         self.bot = _PauseBot()
-        self._config = mock.patch.object(workspace, "CONFIG_DIR", self.ws)
+        self._config = mock.patch.object(workspace, "CONFIG_DIR", self.workspace_path)
         self._config.start()
-        self.uid = "u1"
-        workspace.select_workspace(self.uid, self.ws, self.bot.platform_id)
+        self.user_id = "u1"
+        workspace.select_workspace(self.user_id, self.workspace_path, self.bot.platform_id)
 
     async def asyncTearDown(self) -> None:
         self._config.stop()
         workspace.WORKSPACE_STATE_PATH = self._orig_state
         self._tmp.cleanup()
 
-    def _ctx(self, *, command=None, args="", text=""):
+    def _context(self, *, command=None, args="", text=""):
         return self.bot.make_context(
-            self.uid, "c1", text=text, command=command, args=args,
+            self.user_id, "c1", text=text, command=command, args=args,
         )
 
     async def test_open_and_workspace_selection_keep_queue_paused(self) -> None:
-        admitted = await self.bot._admit_queue_entry(self.uid, "held task", "c1", 0)
+        admitted = await self.bot._admit_queue_entry(self.user_id, "held task", "c1", 0)
         assert admitted is not None and admitted.entry is not None
-        await self.bot.dispatch_command(self._ctx(command="pause"))
+        await self.bot.dispatch_command(self._context(command="pause"))
         with mock.patch.object(self.bot, "_start_queue_drain") as start_drain:
-            await self.bot.dispatch_command(self._ctx(command="open"))
+            await self.bot.dispatch_command(self._context(command="open"))
             self.assertIn("Current workspace:", self.bot.replies[-1])
-            await self.bot.dispatch_text(self._ctx(text="1"))
+            await self.bot.dispatch_text(self._context(text="1"))
             self.assertIn("Workspace selected:", self.bot.replies[-1])
-            await self.bot.dispatch_text(self._ctx(text=r"\open"))
+            await self.bot.dispatch_text(self._context(text=r"\open"))
             self.assertIn("Current workspace:", self.bot.replies[-1])
-            await self.bot.dispatch_command(self._ctx(command="cancel"))
+            await self.bot.dispatch_command(self._context(command="cancel"))
             self.assertEqual(self.bot.replies[-1], "Cancelled.")
             start_drain.assert_not_called()
-        self.assertTrue(self.bot._holds_queue(self.uid))
-        self.assertIsNone(self.bot._start_queue_drain(self.uid))
-        entries = self.bot._queue_entries(self.bot._read_queue_file().get(self.uid))
+        self.assertTrue(self.bot._holds_queue(self.user_id))
+        self.assertIsNone(self.bot._start_queue_drain(self.user_id))
+        entries = self.bot._queue_entries(self.bot._read_queue_file().get(self.user_id))
         self.assertEqual([entry["id"] for entry in entries], [admitted.entry["id"]])
 
     async def test_pause_holds_reply_delivery_until_resume(self) -> None:
-        await self.bot.dispatch_command(self._ctx(command="pause"))
-        record = {"id": "r1", "user_id": self.uid, "chat_id": "c1"}
+        await self.bot.dispatch_command(self._context(command="pause"))
+        record = {"id": "r1", "user_id": self.user_id, "chat_id": "c1"}
         self.assertFalse(await self.bot._deliver_staged_reply(record))
-        self.assertTrue(self.bot._resume_manual_pause(self.uid))
+        self.assertTrue(self.bot._resume_manual_pause(self.user_id))
 
     async def test_pause_freezes_live_turn_and_resumes_it(self) -> None:
         import asyncio
 
         admitted = await self.bot._admit_queue_entry(
-            self.uid, "live work", "c1",
-            self.bot._cancel_generations.get(self.uid, 0),
+            self.user_id, "live work", "c1",
+            self.bot._cancel_generations.get(self.user_id, 0),
         )
         assert admitted is not None and admitted.entry is not None
         entry_id = admitted.entry["id"]
-        msg_queue = self.bot._ensure_message_queue(self.uid)
-        lock = self.bot._ensure_task_lock(self.uid)
+        message_queue = self.bot._ensure_message_queue(self.user_id)
+        lock = self.bot._ensure_task_lock(self.user_id)
         started = asyncio.Event()
         entered = asyncio.Event()
 
@@ -97,30 +97,30 @@ class PauseCommandTests(unittest.IsolatedAsyncioTestCase):
             return True
 
         drain = asyncio.create_task(
-            self.bot._drain_message_queue(self.uid),
+            self.bot._drain_message_queue(self.user_id),
         )
         try:
             with mock.patch.object(self.bot, "_run_turn", fake_turn):
                 await asyncio.wait_for(started.wait(), timeout=5)
-                self.assertIn(self.uid, self.bot._running_tasks)
+                self.assertIn(self.user_id, self.bot._running_tasks)
                 with mock.patch.object(
                     self.bot, "_save_job_checkpoint", fake_checkpoint,
                 ):
-                    await self.bot.dispatch_command(self._ctx(command="pause"))
-                self.assertIn(self.uid, self.bot._manually_paused)
+                    await self.bot.dispatch_command(self._context(command="pause"))
+                self.assertIn(self.user_id, self.bot._manually_paused)
                 self.assertNotIn("Cancelled.", self.bot.replies)
                 data = self.bot._read_queue_file()
-                entries = self.bot._queue_entries(data.get(self.uid))
+                entries = self.bot._queue_entries(data.get(self.user_id))
                 self.assertTrue(any(
                     entry.get("id") == entry_id for entry in entries
                 ))
                 self.assertTrue(any(
                     isinstance(item, tuple) and len(item) == 4
-                    and item[2] == entry_id for item in msg_queue._queue
+                    and item[2] == entry_id for item in message_queue._queue
                 ))
                 await asyncio.wait_for(drain, timeout=5)
             self.assertFalse(lock.locked())
-            self.assertTrue(self.bot._resume_manual_pause(self.uid))
+            self.assertTrue(self.bot._resume_manual_pause(self.user_id))
         finally:
             if not drain.done():
                 drain.cancel()
@@ -130,21 +130,21 @@ class PauseCommandTests(unittest.IsolatedAsyncioTestCase):
                     pass
             if lock.locked():
                 lock.release()
-            self.bot._running_tasks.pop(self.uid, None)
-            self.bot._active_queue_entries.pop(self.uid, None)
-            self.bot._inject_queues.pop(self.uid, None)
-            self.bot._cancel_acknowledged.discard(self.uid)
+            self.bot._running_tasks.pop(self.user_id, None)
+            self.bot._active_queue_entries.pop(self.user_id, None)
+            self.bot._inject_queues.pop(self.user_id, None)
+            self.bot._cancel_acknowledged.discard(self.user_id)
 
     async def test_pause_rejects_inject_until_resume(self) -> None:
-        await self.bot.dispatch_command(self._ctx(command="pause"))
-        await self.bot.dispatch_command(self._ctx(command="inject", args="late"))
+        await self.bot.dispatch_command(self._context(command="pause"))
+        await self.bot.dispatch_command(self._context(command="inject", args="late"))
         self.assertIn("Paused", self.bot.replies[-1])
-        self.assertIn(self.uid, self.bot._manually_paused)
+        self.assertIn(self.user_id, self.bot._manually_paused)
 
     async def test_stop_clears_manual_pause(self) -> None:
-        await self.bot.dispatch_command(self._ctx(command="pause"))
-        await self.bot.cmd_stop(self._ctx())
-        self.assertNotIn(self.uid, self.bot._manually_paused)
+        await self.bot.dispatch_command(self._context(command="pause"))
+        await self.bot.cmd_stop(self._context())
+        self.assertNotIn(self.user_id, self.bot._manually_paused)
         self.assertEqual(self.bot.replies[-1], "Cancelled.")
 
 
@@ -154,28 +154,28 @@ class PauseCommandTests(unittest.IsolatedAsyncioTestCase):
 
         async def fake_turn(*args, **kwargs):
             entry_id = kwargs.get("queue_entry_id")
-            await self.bot._persist_complete(args[1] if len(args) > 1 else self.uid, entry_id)
+            await self.bot._persist_complete(args[1] if len(args) > 1 else self.user_id, entry_id)
             return True
 
         with mock.patch.object(self.bot, "_run_turn", fake_turn):
             await self.bot._admit_queue_entry(
-                self.uid, "held task", "c1",
-                self.bot._cancel_generations.get(self.uid, 0),
+                self.user_id, "held task", "c1",
+                self.bot._cancel_generations.get(self.user_id, 0),
             )
-            await self.bot.dispatch_command(self._ctx(command="pause"))
-            await self.bot.dispatch_text(self._ctx(text="resume"))
+            await self.bot.dispatch_command(self._context(command="pause"))
+            await self.bot.dispatch_text(self._context(text="resume"))
             for _ in range(100):
                 data = self.bot._read_queue_file()
-                if not self.bot._queue_entries(data.get(self.uid)):
+                if not self.bot._queue_entries(data.get(self.user_id)):
                     break
                 await asyncio.sleep(0.05)
             data = self.bot._read_queue_file()
             self.assertEqual(
-                [entry.get("text") for entry in self.bot._queue_entries(data.get(self.uid))],
+                [entry.get("text") for entry in self.bot._queue_entries(data.get(self.user_id))],
                 [],
             )
             self.assertIn("Resumed.", self.bot.replies)
-            self.assertNotIn(self.uid, self.bot._manually_paused)
+            self.assertNotIn(self.user_id, self.bot._manually_paused)
 
     async def test_real_resume_text_still_runs_as_new_task(self) -> None:
         import asyncio
@@ -186,16 +186,16 @@ class PauseCommandTests(unittest.IsolatedAsyncioTestCase):
         async def fake_turn(*args, **kwargs):
             text = args[2] if len(args) > 2 else kwargs.get("text", "")
             seen.append(text)
-            await self.bot._persist_complete(args[1] if len(args) > 1 else self.uid, kwargs.get("queue_entry_id"))
+            await self.bot._persist_complete(args[1] if len(args) > 1 else self.user_id, kwargs.get("queue_entry_id"))
             return True
 
         with mock.patch.object(self.bot, "_run_turn", fake_turn):
             await self.bot._admit_queue_entry(
-                self.uid, "held task", "c1",
-                self.bot._cancel_generations.get(self.uid, 0),
+                self.user_id, "held task", "c1",
+                self.bot._cancel_generations.get(self.user_id, 0),
             )
-            await self.bot.dispatch_command(self._ctx(command="pause"))
-            await self.bot.dispatch_text(self._ctx(text="now add logging"))
+            await self.bot.dispatch_command(self._context(command="pause"))
+            await self.bot.dispatch_text(self._context(text="now add logging"))
             for _ in range(100):
                 if len(seen) >= 2:
                     break

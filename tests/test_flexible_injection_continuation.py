@@ -16,19 +16,19 @@ from Cozter.tests.test_reply_delivery import ReplyDeliveryBot
 
 class FlexibleInjectionContinuationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.ws))
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.workspace_path))
         self.enterContext(mock.patch.object(agent, "_run_post_turn_maintenance", mock.AsyncMock()))
         for tier in flexible.TIERS:
-            workspace.set_flexible_backend_name(self.ws, tier, "meta")
-        self.sid = session.create_session(self.ws, name="Injected continuation fixture")["id"]
+            workspace.set_flexible_backend_name(self.workspace_path, tier, "meta")
+        self.session_id = session.create_session(self.workspace_path, name="Injected continuation fixture")["id"]
         self.planner_calls = 0
         self.merge_prompts = []
 
     async def asyncTearDown(self):
-        await agent._wait_for_pending_session_writes(self.ws)
+        await agent._wait_for_pending_session_writes(self.workspace_path)
 
-    async def internal(self, _backend, _ws, prompt, _model, *, label, **_kwargs):
+    async def internal(self, _backend, _workspace_path, prompt, _model, *, label, **_kwargs):
         if label == "Flexible planner":
             self.planner_calls += 1
             return "[PLAN]\n1. [low] first\n2. [mid] second\n3. [high] third\n[/PLAN]"
@@ -36,11 +36,11 @@ class FlexibleInjectionContinuationTests(unittest.IsolatedAsyncioTestCase):
         return "final verified response"
 
     async def invoke(self, drive, *, canonical="Original scope", injected=None, **kwargs):
-        async with execution_state.execution_scope(self.ws, "fixture-job", canonical):
+        async with execution_state.execution_scope(self.workspace_path, "fixture-job", canonical):
             with (mock.patch.object(agent, "run_internal_backend", self.internal),
                   mock.patch.object(agent, "_drive_backend", drive)):
                 return await agent._run_flexible(
-                    "transport context", "transport request", self.ws,
+                    "transport context", "transport request", self.workspace_path,
                     approval=kwargs.pop("approval", "full"), effort=kwargs.pop("effort", 100),
                     collaborative=False, summary_backend_name="meta",
                     summary_model=kwargs.pop("summary_model", "summary"),
@@ -50,17 +50,17 @@ class FlexibleInjectionContinuationTests(unittest.IsolatedAsyncioTestCase):
 
     async def check_real_bot(self, additions, *, truncated):
         original = "Repair all three parts and retain verification evidence."
-        bot = ReplyDeliveryBot(self.ws, fail_final=False)
+        bot = ReplyDeliveryBot(self.workspace_path, fail_final=False)
         bot.supports_transient_status = False
         entry = await persist_queue_entry(bot, "u1", original, "chat")
         bot._ensure_message_queue("u1").put_nowait((original, "chat", entry, False))
         await bot._save_job_checkpoint("u1", entry, {
-            "state": "running", "workspace_path": self.ws,
-            "request": original, "session_id": self.sid,
+            "state": "running", "workspace_path": self.workspace_path,
+            "request": original, "session_id": self.session_id,
         })
-        artifact = os.path.join(self.ws, "proof.txt")
-        with open(artifact, "w", encoding="utf-8") as out:
-            out.write("retained artifact")
+        artifact = os.path.join(self.workspace_path, "proof.txt")
+        with open(artifact, "w", encoding="utf-8") as output:
+            output.write("retained artifact")
         calls = Counter()
         roles = defaultdict(list)
         injected_once = False
@@ -74,7 +74,7 @@ class FlexibleInjectionContinuationTests(unittest.IsolatedAsyncioTestCase):
             checkpoints.append(current)
             return real_merge(previous, current, result)
 
-        async def drive(_backend, _ws, prompt, _model, _approval, **kwargs):
+        async def drive(_backend, _workspace_path, prompt, _model, _approval, **kwargs):
             nonlocal injected_once
             index = int(prompt.split("[Sub-task ")[1].split("/")[0])
             calls[index] += 1
@@ -95,7 +95,7 @@ class FlexibleInjectionContinuationTests(unittest.IsolatedAsyncioTestCase):
                 events=[ChatEvent(kind="attachment", content=artifact)] if index == 1 else [],
             ), False
 
-        async def deliver(_chat, _ws, result, **_kwargs):
+        async def deliver(_chat, _workspace_path, result, **_kwargs):
             delivered.append(result)
 
         with (mock.patch.object(workspace, "get_run_config", return_value=(
@@ -144,13 +144,13 @@ class FlexibleInjectionContinuationTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(changed=changed):
                 # Start a distinct execution to avoid reusing a preceding case.
                 directory = self.enterContext(tempfile.TemporaryDirectory())
-                old_ws, self.ws = self.ws, directory
+                previous_workspace, self.workspace_path = self.workspace_path, directory
                 try:
                     for tier in flexible.TIERS:
-                        workspace.set_flexible_backend_name(self.ws, tier, "meta")
+                        workspace.set_flexible_backend_name(self.workspace_path, tier, "meta")
                     fail = True
 
-                    async def drive(_backend, _ws, _prompt, *_args, **_kwargs):
+                    async def drive(_backend, _workspace_path, _prompt, *_args, **_kwargs):
                         if fail:
                             raise asyncio.CancelledError
                         return AgentResult(text="verified"), False
@@ -162,4 +162,4 @@ class FlexibleInjectionContinuationTests(unittest.IsolatedAsyncioTestCase):
                     await self.invoke(drive, **changed)
                     self.assertEqual(self.planner_calls, before + 2)
                 finally:
-                    self.ws = old_ws
+                    self.workspace_path = previous_workspace

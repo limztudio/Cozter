@@ -16,13 +16,13 @@ from Cozter.tests.test_reply_delivery import ReplyDeliveryBot
 class PrerequisiteCheckpointTests(unittest.IsolatedAsyncioTestCase):
     async def test_initial_and_tail_blocked_verdicts_checkpoint_completed_flexible_workers(self):
         for tail in (False, True):
-            with self.subTest(tail=tail), tempfile.TemporaryDirectory() as ws:
-                with mock.patch.object(workspace, "CONFIG_DIR", ws):
-                    await self.check_blocked_checkpoint(ws, tail=tail)
+            with self.subTest(tail=tail), tempfile.TemporaryDirectory() as workspace_path:
+                with mock.patch.object(workspace, "CONFIG_DIR", workspace_path):
+                    await self.check_blocked_checkpoint(workspace_path, tail=tail)
 
-    async def check_blocked_checkpoint(self, ws, *, tail):
-        bot = ReplyDeliveryBot(ws, fail_final=False)
-        sid = session.create_session(ws, name="Durable prerequisite recovery")["id"]
+    async def check_blocked_checkpoint(self, workspace_path, *, tail):
+        bot = ReplyDeliveryBot(workspace_path, fail_final=False)
+        session_id = session.create_session(workspace_path, name="Durable prerequisite recovery")["id"]
         original = "Repair sources, verify local tests and exercise the visible desktop."
         entry = await persist_queue_entry(bot, "u1", original, "chat")
         later = await persist_queue_entry(bot, "u1", "Later queued maintenance", "chat")
@@ -30,11 +30,11 @@ class PrerequisiteCheckpointTests(unittest.IsolatedAsyncioTestCase):
         queue.put_nowait((original, "chat", entry, False))
         queue.put_nowait(("Later queued maintenance", "chat", later, False))
         await bot._save_job_checkpoint("u1", entry, {
-            "state": "running", "request": original, "workspace_path": ws, "session_id": sid,
+            "state": "running", "request": original, "workspace_path": workspace_path, "session_id": session_id,
         })
         for tier in flexible.TIERS:
-            workspace.set_flexible_backend_name(ws, tier, "meta")
-        artifact = os.path.join(ws, "repair-evidence.txt")
+            workspace.set_flexible_backend_name(workspace_path, tier, "meta")
+        artifact = os.path.join(workspace_path, "repair-evidence.txt")
         with open(artifact, "w", encoding="utf-8") as output:
             output.write("Repairs and local tests verified")
         plans = 0
@@ -78,13 +78,13 @@ class PrerequisiteCheckpointTests(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(flexible, "JUDGE_MAX_CONTINUES", 1),
         ):
             await bot._drain_message_queue("u1")
-            await agent._wait_for_pending_session_writes(ws)
+            await agent._wait_for_pending_session_writes(workspace_path)
             await asyncio.sleep(0)
         self.assertEqual(drive.await_count, 3 if tail else 2)
         saved = await bot._load_job_checkpoint("u1", entry)
         self.assertEqual(saved["state"], "paused")
         self.assertEqual(saved["request"], original)
-        self.assertEqual(saved["session_id"], sid)
+        self.assertEqual(saved["session_id"], session_id)
         self.assertGreater(saved["next_retry_at"], 0)
         reports = saved["checkpoint"]["reports"]
         self.assertEqual(reports[0]["instruction"], "Repair sources")
@@ -102,7 +102,7 @@ class PrerequisiteCheckpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row["id"] for row in bot._read_queue_file()["u1"]], [entry, later])
         self.assertIn("u1", bot._paused_jobs)
         self.assertFalse(bot.has_active_turns())
-        restarted = ReplyDeliveryBot(ws, fail_final=False)
+        restarted = ReplyDeliveryBot(workspace_path, fail_final=False)
         with mock.patch.object(restarted, "_start_queue_drain"):
             await restarted.restore_queues()
         restored = await restarted._load_job_checkpoint("u1", entry)

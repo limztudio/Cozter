@@ -16,17 +16,17 @@ from Cozter.queue_store import ScheduledOccurrence
 
 class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.ws))
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.workspace_path))
         self.enterContext(mock.patch.object(
-            workspace, "WORKSPACE_STATE_PATH", os.path.join(self.ws, "workspaces.json"),
+            workspace, "WORKSPACE_STATE_PATH", os.path.join(self.workspace_path, "workspaces.json"),
         ))
         self.enterContext(mock.patch.dict(schedules._SCHEDULES_CACHE, clear=True))
         self.bot = OfflineBot(["owner"])
         self.store = self.bot._queue_store()
         self.enterContext(mock.patch.object(self.bot, "_queue_store", return_value=self.store))
         self.enterContext(mock.patch.object(self.bot, "_start_queue_drain"))
-        workspace.select_workspace("owner", self.ws, self.bot.platform_id)
+        workspace.select_workspace("owner", self.workspace_path, self.bot.platform_id)
 
     def _add(self, days: list[str | int], **changes: object) -> dict:
         record = {
@@ -35,7 +35,7 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
             "chat_id": "room", "platform_id": self.bot.platform_id,
         }
         record.update(changes)
-        schedules.add_schedule(self.ws, "owner", record)
+        schedules.add_schedule(self.workspace_path, "owner", record)
         return record
 
     async def _tick(self, now: datetime, bot: OfflineBot | None = None) -> None:
@@ -47,7 +47,7 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         return self.bot._read_queue_file().get("owner", [])
 
     def _saved(self) -> dict:
-        return schedules.list_schedules(self.ws, "owner")[0]
+        return schedules.list_schedules(self.workspace_path, "owner")[0]
 
     async def test_full_queue_keeps_slot_due_until_admission_succeeds(self) -> None:
         self._add([16])
@@ -118,8 +118,8 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
             restarted = OfflineBot(["owner"])
             starts = []
 
-            def start(uid):
-                starts.append(uid)
+            def start(user_id):
+                starts.append(user_id)
                 self.assertNotIn("last_fired", self._saved())
 
             with mock.patch.object(restarted, "_start_queue_drain", side_effect=start):
@@ -150,8 +150,8 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_projection_does_not_starve_other_schedule_owners(self) -> None:
         self._add([16])
-        workspace.select_workspace("other", self.ws, self.bot.platform_id)
-        schedules.add_schedule(self.ws, "other", {
+        workspace.select_workspace("other", self.workspace_path, self.bot.platform_id)
+        schedules.add_schedule(self.workspace_path, "other", {
             "id": "other-calendar", "days": [16], "time": "09:00",
             "created": "2026-10-01T00:00:00", "command": "other work",
             "chat_id": "other room", "platform_id": self.bot.platform_id,
@@ -159,10 +159,10 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.bot.notify_targets.append("other")
         update = schedules.update_schedule_fired
 
-        def project(ws, uid, schedule_id, slot):
-            if uid == "owner":
+        def project(workspace_path, user_id, schedule_id, slot):
+            if user_id == "owner":
                 raise OSError("owner projection unavailable")
-            return update(ws, uid, schedule_id, slot)
+            return update(workspace_path, user_id, schedule_id, slot)
 
         with mock.patch.object(schedules, "update_schedule_fired", side_effect=project):
             await self._tick(datetime(2026, 10, 16, 9, 0))
@@ -174,7 +174,7 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_queue_ack_runs_after_workspace_lock_is_released_and_claim_commits(self) -> None:
         self._add([16])
-        lock = workspace.get_lock(self.ws)
+        lock = workspace.get_lock(self.workspace_path)
 
         async def notice(_chat, _text, **_kwargs):
             self.assertFalse(lock.locked())
@@ -191,7 +191,7 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(self.bot, "_current_workspace_for_turn", new=mock.AsyncMock(return_value=other)) as current:
             await self._tick(datetime(2026, 10, 16, 9, 0))
         current.assert_not_awaited()
-        self.assertEqual(self._entries()[0]["job"]["workspace_path"], workspace.canonicalize_workspace_path(self.ws))
+        self.assertEqual(self._entries()[0]["job"]["workspace_path"], workspace.canonicalize_workspace_path(self.workspace_path))
 
     async def test_scheduled_and_ordinary_admission_share_one_capacity_barrier(self) -> None:
         self._add([16])
@@ -227,7 +227,7 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self._entries()), 1)
         self.assertEqual(self.bot._message_queues["owner"].qsize(), 1)
         self.assertEqual(self.bot._message_queues["owner"].maxsize, 0)
-        self.assertFalse(workspace.get_lock(self.ws).locked())
+        self.assertFalse(workspace.get_lock(self.workspace_path).locked())
 
     async def test_cancellation_during_owned_commit_publishes_and_wakes_after_claim(self) -> None:
         self._add([16])
@@ -262,9 +262,9 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
             wake.assert_called_once_with("owner")
         self.assertEqual(len(self._entries()), 1)
         self.assertEqual(self.bot._message_queues["owner"].qsize(), 1)
-        occurrence = ScheduledOccurrence(self.ws, "owner", "calendar", "2026-10-16T09:00:00")
+        occurrence = ScheduledOccurrence(self.workspace_path, "owner", "calendar", "2026-10-16T09:00:00")
         self.assertEqual(self.store.schedule_watermarks()[occurrence.key()], occurrence.slot)
-        self.assertFalse(workspace.get_lock(self.ws).locked())
+        self.assertFalse(workspace.get_lock(self.workspace_path).locked())
 
     async def test_number_runs_on_monthly_date_and_keeps_origin_in_durable_queue(self) -> None:
         self._add([1])
@@ -287,7 +287,7 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(entry["text"], "calendar work")
             self.assertEqual(entry["chat_id"], "room")
             self.assertEqual(
-                entry["job"]["workspace_path"], workspace.canonicalize_workspace_path(self.ws),
+                entry["job"]["workspace_path"], workspace.canonicalize_workspace_path(self.workspace_path),
             )
         self.assertEqual(self._saved()["last_fired"], "2026-11-01T09:00:00")
 
@@ -324,10 +324,10 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self._entries()), 1)
         self.assertEqual(self._saved()["last_fired"], "2028-02-29T09:00:00")
 
-        current = schedules._load_all(self.ws)
+        current = schedules._load_all(self.workspace_path)
         current["owner"][0].update(created="2029-02-01T00:00:00")
         current["owner"][0].pop("last_fired")
-        schedules._save_all(self.ws, current)
+        schedules._save_all(self.workspace_path, current)
         await self._tick(datetime(2029, 2, 28, 23, 59))
         await self._tick(datetime(2029, 3, 1, 9, 0))
         self.assertEqual(len(self._entries()), 1)
@@ -374,7 +374,7 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
             (["fri"], [16], "2026-10-16T09:00:00"),
         ):
             with self.subTest(original_days=original_days, updated_days=updated_days):
-                schedules._save_all(self.ws, {})
+                schedules._save_all(self.workspace_path, {})
                 self._add(original_days, created="2026-10-15T00:00:00")
                 lock = asyncio.Lock()
                 await lock.acquire()
@@ -386,9 +386,9 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
                     try:
                         await asyncio.sleep(0)
                         self.assertFalse(task.done())
-                        current = schedules._load_all(self.ws)
+                        current = schedules._load_all(self.workspace_path)
                         current["owner"][0].update(days=updated_days, command="edited work")
-                        schedules._save_all(self.ws, current)
+                        schedules._save_all(self.workspace_path, current)
                         lock.release()
                         await asyncio.wait_for(task, timeout=1)
                     finally:
@@ -505,7 +505,7 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
             (["10/15"], "2026-10-15T09:00:00"),
         ):
             with self.subTest(updated_days=updated_days):
-                schedules._save_all(self.ws, {})
+                schedules._save_all(self.workspace_path, {})
                 self._add(["10/16"], created="2026-10-01T00:00:00")
                 lock = asyncio.Lock()
                 await lock.acquire()
@@ -517,9 +517,9 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
                     try:
                         await asyncio.sleep(0)
                         self.assertFalse(task.done())
-                        current = schedules._load_all(self.ws)
+                        current = schedules._load_all(self.workspace_path)
                         current["owner"][0].update(days=updated_days, command="edited yearly work")
-                        schedules._save_all(self.ws, current)
+                        schedules._save_all(self.workspace_path, current)
                         lock.release()
                         await asyncio.wait_for(task, timeout=1)
                     finally:
@@ -540,9 +540,9 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         self._add([16])
         await self._tick(datetime(2026, 10, 16, 9, 0))
         entry_id = self._entries()[0]["id"]
-        sid = session.create_session(self.ws, name="Ephemeral stop test")["id"]
+        ephemeral_session_id = session.create_session(self.workspace_path, name="Ephemeral stop test")["id"]
         await self.bot._save_job_checkpoint("owner", entry_id, {
-            "workspace_path": self.ws, "session_id": sid, "state": "running",
+            "workspace_path": self.workspace_path, "session_id": ephemeral_session_id, "state": "running",
         })
         original_delete = self.bot._delete_ephemeral_session
         admission_lock = self.bot._ensure_dispatch_admission_lock("owner")
@@ -553,5 +553,5 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(self.bot, "_delete_ephemeral_session", side_effect=check_lock_order) as deleted:
             await self.bot._cancel_user_work("owner")
-        deleted.assert_awaited_once_with(self.ws, sid)
-        self.assertIsNone(session.load_session(self.ws, sid))
+        deleted.assert_awaited_once_with(self.workspace_path, ephemeral_session_id)
+        self.assertIsNone(session.load_session(self.workspace_path, ephemeral_session_id))

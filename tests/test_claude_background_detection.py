@@ -4,7 +4,7 @@ import random
 import re
 import unittest
 
-from Cozter.backends_agent import claude_code as cc
+from Cozter.backends_agent import claude_code
 
 # The old regex, kept here as the expected answer.
 _LEGACY_BACKGROUND_BASH_RE = re.compile(
@@ -29,7 +29,7 @@ class ClaudeBackgroundDetectionTests(unittest.TestCase):
         ]
         for command in cases:
             with self.subTest(command=command):
-                self.assertEqual(cc._is_background_bash(command), bool(_LEGACY_BACKGROUND_BASH_RE.search(command)))
+                self.assertEqual(claude_code._is_background_bash(command), bool(_LEGACY_BACKGROUND_BASH_RE.search(command)))
 
     def test_seeded_malformed_commands_match_legacy(self):
         randomizer = random.Random(217)
@@ -40,15 +40,15 @@ class ClaudeBackgroundDetectionTests(unittest.TestCase):
         ]
         for _ in range(15_000):
             command = "".join(randomizer.choices(pieces, k=randomizer.randrange(1, 35)))
-            self.assertEqual(cc._is_background_bash(command), bool(_LEGACY_BACKGROUND_BASH_RE.search(command)), command)
+            self.assertEqual(claude_code._is_background_bash(command), bool(_LEGACY_BACKGROUND_BASH_RE.search(command)), command)
 
     def test_large_repeated_launchers_preserve_flag_order(self):
         repeated = " claude" * 100_000
-        self.assertFalse(cc._is_background_bash(repeated))
-        self.assertFalse(cc._is_background_bash("--bg" + repeated))
-        self.assertFalse(cc._is_background_bash(repeated + "\n--bg"))
-        self.assertTrue(cc._is_background_bash(repeated + " --bg"))
-        self.assertTrue(cc._is_background_bash(repeated + "\nclaude --background"))
+        self.assertFalse(claude_code._is_background_bash(repeated))
+        self.assertFalse(claude_code._is_background_bash("--bg" + repeated))
+        self.assertFalse(claude_code._is_background_bash(repeated + "\n--bg"))
+        self.assertTrue(claude_code._is_background_bash(repeated + " --bg"))
+        self.assertTrue(claude_code._is_background_bash(repeated + "\nclaude --background"))
 
 
 if __name__ == "__main__":

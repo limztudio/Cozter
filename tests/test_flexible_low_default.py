@@ -13,8 +13,8 @@ from Cozter.backends_agent.base import AgentResult
 
 class FlexibleLowDefaultTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
-        self.sid = session.create_session(self.ws, name="Low default native ownership")["id"]
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
+        self.session_id = session.create_session(self.workspace_path, name="Low default native ownership")["id"]
         self.request = "Repair the bounded cache eviction bug, verify the regression, and preserve all original scope."
         self.tiers = {
             "low": ("codex", "gpt-6-luna"),
@@ -22,31 +22,31 @@ class FlexibleLowDefaultTests(unittest.IsolatedAsyncioTestCase):
             "high": ("meta", "muse-spark-1.3"),
         }
         self.enterContext(mock.patch.object(workspace, "get_flexible_run_config", return_value=self.tiers))
-        workspace.set_flexible_reasoning_effort(self.ws, "low", 10)
-        workspace.set_flexible_reasoning_effort(self.ws, "mid", 60)
+        workspace.set_flexible_reasoning_effort(self.workspace_path, "low", 10)
+        workspace.set_flexible_reasoning_effort(self.workspace_path, "mid", 60)
         self.plan_output = "The planner response has no usable plan."
         self.internal_labels = []
         self.calls = []
         self.native_ids = {model: str(uuid.uuid4()) for _backend, model in self.tiers.values()}
         self.record = None
 
-    async def internal(self, _backend, _ws, _prompt, _model, *, label, **_kwargs):
+    async def internal(self, _backend, _workspace_path, _prompt, _model, *, label, **_kwargs):
         self.internal_labels.append(label)
         return self.plan_output if label == "Flexible planner" else "All original work verified."
 
     async def invoke(self, drive):
-        async with execution_state.execution_scope(self.ws, "low-default", self.request):
-            execution_state.bind_conversation(self.sid)
+        async with execution_state.execution_scope(self.workspace_path, "low-default", self.request):
+            execution_state.bind_conversation(self.session_id)
             with (
                 mock.patch.object(agent, "run_internal_backend", self.internal),
                 mock.patch.object(agent, "_drive_backend_impl", drive),
             ):
                 try:
                     return await agent._run_flexible(
-                        self.request, self.request, self.ws, approval="full", effort=30,
+                        self.request, self.request, self.workspace_path, approval="full", effort=30,
                         collaborative=False, summary_backend_name="meta", summary_model="summary",
                         on_event=None, inject_queue=None, injected=[],
-                        session_data=session.load_session(self.ws, self.sid),
+                        session_data=session.load_session(self.workspace_path, self.session_id),
                     )
                 finally:
                     self.record = await execution_state.record("flexible_plan")
@@ -66,7 +66,7 @@ class FlexibleLowDefaultTests(unittest.IsolatedAsyncioTestCase):
     async def test_malformed_planner_starts_low_then_resumes_exact_mid_owner_before_dependent_work(self):
         attempts = Counter()
 
-        async def drive(_backend, _ws, prompt, model, approval, *, effort, on_native_activity=None, **_kwargs):
+        async def drive(_backend, _workspace_path, prompt, model, approval, *, effort, on_native_activity=None, **_kwargs):
             await self.accept_native(prompt, model, approval, effort, on_native_activity)
             attempts[model] += 1
             if model == "gpt-6-luna" and attempts[model] == 1:
@@ -115,7 +115,7 @@ class FlexibleLowDefaultTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.internal_labels, ["Flexible planner"])
 
     async def test_previously_graded_mid_checkpoint_stays_mid_after_default_changes(self):
-        async def drive(_backend, _ws, prompt, model, approval, *, effort, on_native_activity=None, **_kwargs):
+        async def drive(_backend, _workspace_path, prompt, model, approval, *, effort, on_native_activity=None, **_kwargs):
             await self.accept_native(prompt, model, approval, effort, on_native_activity)
             if len(self.calls) == 1:
                 raise asyncio.CancelledError

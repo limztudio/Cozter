@@ -12,7 +12,7 @@ from unittest import mock
 
 from Cozter import agent_tools, supervision
 from Cozter.agent_tools.builtin import bash, grep
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.utils import close_subprocess_pipe, kill_and_wait
 
 
@@ -71,15 +71,15 @@ class ToolHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as workspace, agent_tools.diagnostic_reading_scope():
             for approval in ("deny", "restricted", "invalid", ""):
                 with self.subTest(approval=approval):
-                    self.assertIsNone(oa._tools_for_approval(approval, False))
+                    self.assertIsNone(openai_agent._tools_for_approval(approval, False))
                     result = await agent_tools.execute_tool(
                         "read_file", {"path": "missing"}, workspace, approval, lambda _event: None,
                     )
                     self.assertTrue(result.startswith("Blocked:"))
             for approval in ("full", "auto", "confirm"):
                 with self.subTest(approval=approval):
-                    self.assertIsNone(oa._tools_for_approval(approval, True))
-                    self.assertEqual({row["function"]["name"] for row in oa._tools_for_approval(approval, False)},
+                    self.assertIsNone(openai_agent._tools_for_approval(approval, True))
+                    self.assertEqual({row["function"]["name"] for row in openai_agent._tools_for_approval(approval, False)},
                                      agent_tools.DIAGNOSTIC_READ_TOOL_NAMES)
 
     async def test_diagnostic_recursive_search_requires_a_narrow_subtree_before_starting(self) -> None:
@@ -233,9 +233,9 @@ class ToolHangRecoveryTests(unittest.IsolatedAsyncioTestCase):
         start = grep._start_scan_worker
 
         def capture(*args):
-            proc, receive = start(*args)
-            processes.append(proc)
-            return proc, receive
+            process, receive = start(*args)
+            processes.append(process)
+            return process, receive
 
         before = asyncio.all_tasks()
         with tempfile.TemporaryDirectory() as workspace:

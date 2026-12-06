@@ -10,10 +10,10 @@ import unittest
 from unittest import mock
 
 from Cozter import agent, config, execution_state, supervision
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.tests.helpers import OfflineHttpBackend
 from Cozter.tests.test_http_execution_continuation import make_tool_call
-from Cozter.tests.test_openai_agent import SseSession, SseResponse
+from Cozter.tests.test_openai_agent import FakeSseSession, FakeSseResponse
 
 
 def _confirmed():
@@ -47,14 +47,14 @@ class HttpGenerationSupervisionTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(.01)
                     yield chunk
 
-        response = SseResponse([])
+        response = FakeSseResponse([])
         response.content = DelayedContent()
         events = []
         note = supervision.note_output
         with (
             tempfile.TemporaryDirectory() as workspace,
             supervision.worker_scope(workspace, summary_backend_name="offline", summary_model="model"),
-            mock.patch.object(oa.aiohttp, "ClientSession", return_value=SseSession(response)),
+            mock.patch.object(openai_agent.aiohttp, "ClientSession", return_value=FakeSseSession(response)),
             mock.patch.object(supervision, "_diagnose", new=mock.AsyncMock()) as doctor,
             mock.patch.object(supervision, "note_output", wraps=note) as output,
         ):
@@ -92,13 +92,13 @@ class HttpGenerationSupervisionTests(unittest.IsolatedAsyncioTestCase):
         with (
             tempfile.TemporaryDirectory() as workspace,
             supervision.worker_scope(workspace, summary_backend_name="offline", summary_model="model"),
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
-            mock.patch.object(oa.tools, "execute_tool", side_effect=mutate),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+            mock.patch.object(openai_agent.tools, "execute_tool", side_effect=mutate),
             mock.patch.object(supervision, "_diagnose", new=mock.AsyncMock(return_value=_confirmed())) as doctor,
         ):
             async with execution_state.execution_scope(workspace, "retained-job", "synthetic request"):
                 async with execution_state.backend_scope("offline-http", "model", "full", 50) as record:
-                    with mock.patch.object(oa, "current_run", return_value=record):
+                    with mock.patch.object(openai_agent, "current_run", return_value=record):
                         await asyncio.wait_for(OfflineHttpBackend()._run_agent(
                             SimpleNamespace(emit=events.append), workspace, "synthetic request", "model", "full", False, 50,
                         ), 3)
@@ -131,7 +131,7 @@ class HttpGenerationSupervisionTests(unittest.IsolatedAsyncioTestCase):
         with (
             tempfile.TemporaryDirectory() as workspace,
             supervision.worker_scope(workspace, summary_backend_name="offline", summary_model="model"),
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
             mock.patch.object(supervision, "_diagnose", new=mock.AsyncMock()) as doctor,
         ):
             owner = asyncio.create_task(OfflineHttpBackend()._run_agent(
@@ -177,14 +177,14 @@ class HttpGenerationSupervisionTests(unittest.IsolatedAsyncioTestCase):
         with (
             tempfile.TemporaryDirectory() as workspace,
             supervision.worker_scope(workspace, summary_backend_name="offline", summary_model="model"),
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
             mock.patch.object(supervision, "wait_owned", side_effect=recover),
         ):
             result, restarting = await asyncio.wait_for(agent._drive_backend(
                 OfflineHttpBackend(), workspace, "synthetic request", "model", "full", effort=50,
             ), 3)
         self.assertFalse(restarting)
-        self.assertEqual(len(requests), oa._GENERATION_HANG_RECOVERY_LIMIT + 1)
+        self.assertEqual(len(requests), openai_agent._GENERATION_HANG_RECOVERY_LIMIT + 1)
         self.assertEqual(result.continuation_reason, "prerequisite")
         self.assertIn("automatically", result.continue_instruction)
         self.assertIn("unfinished", result.error)
@@ -197,15 +197,15 @@ class HttpGenerationSupervisionTests(unittest.IsolatedAsyncioTestCase):
                 "name": "read_file", "arguments": "{}",
             }}]}}]},
         ]
-        response = SseResponse([
+        response = FakeSseResponse([
             ("data: " + json.dumps(event) + "\n\n").encode() for event in events
         ] + [b"data: [DONE]\n\n"])
         with (
             mock.patch.object(supervision, "note_progress") as progress,
             mock.patch.object(supervision, "note_output") as output,
         ):
-            _, reasoning, calls = await oa._stream_once(
-                "http://offline.invalid", {}, {}, "offline", session=SseSession(response),
+            _, reasoning, calls = await openai_agent._stream_once(
+                "http://offline.invalid", {}, {}, "offline", session=FakeSseSession(response),
             )
         self.assertEqual(reasoning, private)
         self.assertEqual(len(calls), 1)

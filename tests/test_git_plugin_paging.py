@@ -87,7 +87,7 @@ class GitTextWindowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(os.environ["GCM_INTERACTIVE"], "1")
             self.assertEqual(os.environ["GIT_TERMINAL_PROMPT"], "1")
 
-    async def test_readonly_git_is_noninteractive_without_changing_parent_environment(self):
+    async def test_read_only_git_is_noninteractive_without_changing_parent_environment(self):
         runner = mock.AsyncMock(return_value=("ok", "", 0))
         with (
             mock.patch.dict(os.environ, {
@@ -110,10 +110,10 @@ class GitTextWindowTests(unittest.IsolatedAsyncioTestCase):
         launch = git.create_captured_subprocess
 
         async def observed_launch(*args, **kwargs):
-            proc = await launch(*args, **kwargs)
-            processes.append(proc)
+            process = await launch(*args, **kwargs)
+            processes.append(process)
             started.set()
-            return proc
+            return process
 
         window = git.GitTextWindow(0, 20)
         executable = getattr(sys, "_base_executable", sys.executable)
@@ -138,9 +138,9 @@ class GitTextWindowTests(unittest.IsolatedAsyncioTestCase):
                 if not task.done():
                     task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
-                for proc in processes:
-                    if proc.returncode is None:
-                        await git.kill_and_wait(proc)
+                for process in processes:
+                    if process.returncode is None:
+                        await git.kill_and_wait(process)
 
 
 @unittest.skipUnless(shutil.which("git"), "git not available")

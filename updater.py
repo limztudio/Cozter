@@ -23,13 +23,13 @@ def _git(*args: str) -> subprocess.CompletedProcess:
     # Update checks cannot answer a terminal or credential-manager dialog.
     # Cached credentials remain available; process-local overrides leave the
     # operator's interactive Git configuration and environment unchanged.
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="0")
+    environment = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="0")
     return subprocess.run(
         ["git", *args],
         # Background probes must never share the CLI input reader's pipe.
         stdin=subprocess.DEVNULL,
         cwd=MODULE_ROOT, capture_output=True, text=True,
-        check=False, env=env,
+        check=False, env=environment,
     )
 
 
@@ -129,11 +129,11 @@ def _head_changed() -> bool:
 
 
 # One wording for every git-transport failure path.
-_GIT_UNAVAILABLE_MSG = "git not available, skipping update check"
+_GIT_UNAVAILABLE_MESSAGE = "git not available, skipping update check"
 
 
 def _log_git_unavailable() -> None:
-    logger.error(_GIT_UNAVAILABLE_MSG)
+    logger.error(_GIT_UNAVAILABLE_MESSAGE)
 
 
 def _fetch_origin() -> bool:

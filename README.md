@@ -1488,7 +1488,7 @@ follow the returned `char_offset` with unchanged `offset`/`limit` to recover
 the remainder of a long line or selected range. Its line-offset and
 character-offset scans are each bounded at 16,777,216 decoded characters so a
 pathological offset cannot leave a worker thread walking an enormous file.
-Session transcript lines (`session.format_msg_line`) carry the same honesty
+Session transcript lines (`session.format_message_line`) carry the same honesty
 contract: capped content keeps a `… [truncated N chars total … PARTIAL +
 remainder]` marker with the suffix reserved inside the cap, and tight caps
 keep a visible ellipsis. `list_dir` and `tree` continue when an entry's `is_dir()` check raises;
@@ -2507,9 +2507,10 @@ The runtime contains 81 Python source files, separate from the tests below.
   `test_launch_cleanup_and_signal_journal.py`, `test_launch_job.py`, `test_launcher_and_followups.py`,
   `test_lazy_tool_http_imports.py`, `test_maintenance_context.py`, `test_memory_corrupt_state.py`,
   `test_memory_maintenance_persistence.py`, `test_memory_preservation.py`, `test_memory_streamed_search.py`,
-  `test_model_catalog_refresh.py`, `test_monthly_schedule_execution.py`, `test_monthly_schedules.py`,
+  `test_model_catalog_refresh.py`, `test_module_entrypoint_launch.py`,
+  `test_monthly_schedule_execution.py`, `test_monthly_schedules.py`,
   `test_native_conversation_state.py`, `test_native_current_protocol.py`, `test_native_delta_sync.py`,
-  `test_native_hang_recovery.py`, `test_native_launch_contract.py`, `test_native_prompt.py`,
+  `test_native_hang_recovery.py`, `test_native_prompt.py`,
   `test_native_session_turns.py`, `test_native_skill_launch.py`, `test_native_stream_progress.py`,
   `test_notes_owned_worker.py`, `test_notes_transactions.py`, `test_openai_agent.py`, `test_pause.py`,
   `test_owned_file_mutations.py`, `test_patch_limit_optimization.py`, `test_planner_context_latency.py`,

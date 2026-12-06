@@ -10,22 +10,22 @@ import unittest
 from unittest import mock
 
 from Cozter import execution_state
-from Cozter.backends_agent import antigravity_cli as agy
+from Cozter.backends_agent import antigravity_cli
 from Cozter.backends_agent.base import AgentResult, NativeSessionUnavailableError
 
 
 class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
-        await self.enterAsyncContext(execution_state.execution_scope(self.ws, "agy-edge-job", "Original work"))
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
+        await self.enterAsyncContext(execution_state.execution_scope(self.workspace_path, "agy-edge-job", "Original work"))
         self.record = await execution_state.record("agy-launch")
         self.enterContext(mock.patch.object(execution_state, "current_run", return_value=self.record))
-        self.backend = agy.AntigravityCliBackend()
-        self.launch = self.enterContext(mock.patch.object(agy, "create_prompt_subprocess", new_callable=mock.AsyncMock))
-        self.enterContext(mock.patch.object(agy, "_command_prefix", return_value=["agy.exe"]))
+        self.backend = antigravity_cli.AntigravityCliBackend()
+        self.launch = self.enterContext(mock.patch.object(antigravity_cli, "create_prompt_subprocess", new_callable=mock.AsyncMock))
+        self.enterContext(mock.patch.object(antigravity_cli, "_command_prefix", return_value=["agy.exe"]))
         self.launch.return_value = SimpleNamespace(pid=42)
-        self.piped = self.enterContext(mock.patch.object(agy, "create_piped_subprocess", side_effect=self._create_resume))
-        self.reap = self.enterContext(mock.patch.object(agy, "reap_failed_subprocess", new_callable=mock.AsyncMock))
+        self.piped = self.enterContext(mock.patch.object(antigravity_cli, "create_piped_subprocess", side_effect=self._create_resume))
+        self.reap = self.enterContext(mock.patch.object(antigravity_cli, "reap_failed_subprocess", new_callable=mock.AsyncMock))
         self.resume_processes = []
         self.resume_override = None
         self.resume_ready = asyncio.Event()
@@ -49,22 +49,22 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_large_framed_stdin_adopts_native_id_then_resumes_only_that_id(self):
         prompt = 'Quotes " newline\n unicode 한🙂' * 5000
-        await self.backend.launch(self.ws, prompt, "gemini-4-argon-medium", "full", effort=99)
-        cmd, wire = self.launch.call_args.args
+        await self.backend.launch(self.workspace_path, prompt, "gemini-4-argon-medium", "full", effort=99)
+        command, wire = self.launch.call_args.args
         self.assertEqual(len(wire.splitlines()), 1)
         self.assertEqual(json.loads(wire), {"event": "user", "message": {"content": prompt}})
-        self.assertNotIn(prompt, cmd)
-        self.assertEqual(cmd[cmd.index("--input-format") + 1], "stream-json")
-        self.assertEqual(cmd[cmd.index("--output-format") + 1], "stream-json")
-        self.assertEqual(cmd[cmd.index("--print-timeout") + 1], "0")
-        self.assertNotIn("--print", cmd)
-        self.assertNotIn("--continue", cmd)
-        self.assertNotIn("--conversation", cmd)
-        self.assertIn("--dangerously-skip-permissions", cmd)
-        self.assertIn("--sandbox=false", cmd)
+        self.assertNotIn(prompt, command)
+        self.assertEqual(command[command.index("--input-format") + 1], "stream-json")
+        self.assertEqual(command[command.index("--output-format") + 1], "stream-json")
+        self.assertEqual(command[command.index("--print-timeout") + 1], "0")
+        self.assertNotIn("--print", command)
+        self.assertNotIn("--continue", command)
+        self.assertNotIn("--conversation", command)
+        self.assertIn("--dangerously-skip-permissions", command)
+        self.assertIn("--sandbox=false", command)
         native_id = "6ca6c4ef-cc6e-4c0b-a11a-5f93bb7708f3"
         self.backend.parse_event({"event": "init", "conversation_id": native_id, "init": {}}, AgentResult())
-        await self.backend.launch(self.ws, "Only new guidance", "gemini-4-argon-medium", "auto")
+        await self.backend.launch(self.workspace_path, "Only new guidance", "gemini-4-argon-medium", "auto")
         resumed = self.piped.call_args.args[0]
         await asyncio.sleep(0)
         wire = b"".join(call.args[0] for call in self.resume_processes[-1].stdin.write.call_args_list)
@@ -79,7 +79,7 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
         await self.record.save(native_session_id=native_id, native_tools_started=True)
         for approval, compact in (("confirm", False), ("deny", False), ("other", False), ("full", True)):
             with self.subTest(approval=approval, compact=compact), self.assertRaisesRegex(RuntimeError, "restricted policy"):
-                await self.backend.launch(self.ws, "Must not run tools", None, approval, compaction=compact)
+                await self.backend.launch(self.workspace_path, "Must not run tools", None, approval, compaction=compact)
         self.launch.assert_not_awaited()
         self.assertEqual(self.record.get("native_session_id"), native_id)
         self.assertTrue(self.record.get("native_tools_started"))
@@ -196,15 +196,15 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.record.get("native_session_id"), None if recover else native_id)
 
     async def test_effort_only_uses_levels_published_for_same_model_family(self):
-        models = (*agy._MODELS, "private-reasoner-low", "private-reasoner-high", "private-reasoner-max")
-        with mock.patch.object(agy, "_MODELS", models):
+        models = (*antigravity_cli._MODELS, "private-reasoner-low", "private-reasoner-high", "private-reasoner-max")
+        with mock.patch.object(antigravity_cli, "_MODELS", models):
             for percent, expected in ((0, None), (99, "high"), (100, "max")):
                 with self.subTest(percent=percent):
-                    await self.backend.launch(self.ws, "Work", "private-reasoner-low", "full", effort=percent)
-                    cmd = self.launch.call_args.args[0]
-                    self.assertNotIn("--effort", cmd)
-                    self.assertEqual(cmd[cmd.index("--model") + 1], f"private-reasoner-{expected or 'low'}")
-        await self.backend.launch(self.ws, "Work", "unknown-private-model", "full", effort=100)
+                    await self.backend.launch(self.workspace_path, "Work", "private-reasoner-low", "full", effort=percent)
+                    command = self.launch.call_args.args[0]
+                    self.assertNotIn("--effort", command)
+                    self.assertEqual(command[command.index("--model") + 1], f"private-reasoner-{expected or 'low'}")
+        await self.backend.launch(self.workspace_path, "Work", "unknown-private-model", "full", effort=100)
         self.assertNotIn("--effort", self.launch.call_args.args[0])
         self.assertEqual(self.launch.call_args.args[0][self.launch.call_args.args[0].index("--model") + 1],
                          "unknown-private-model")
@@ -222,7 +222,7 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
                   b"gemini-4-argon-high\tDuplicate\n"
                   b"private-reasoner-xhigh\tPrivate (Extra high)\n"
                   b"private-reasoner-max\tPrivate (Max)\n")
-        with mock.patch.object(agy.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=output)) as run:
+        with mock.patch.object(antigravity_cli.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=output)) as run:
             self.assertEqual(self.backend.available_models, (
                 "gemini-4-argon-low", "gemini-4-argon-high", "private-reasoner-xhigh", "private-reasoner-max",
             ))
@@ -233,7 +233,7 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.backend.available_models[-1], "private-reasoner-max")
             run.assert_called_once()
         self.backend._catalog_expires_at = time.monotonic() - 1
-        with mock.patch.object(agy.subprocess, "run", side_effect=AssertionError("effort must not discover")):
+        with mock.patch.object(antigravity_cli.subprocess, "run", side_effect=AssertionError("effort must not discover")):
             self.assertEqual(self.backend.effort_levels_for_model("gemini-4-neon-medium"), ("low", "medium", "high", "xhigh"))
             self.assertEqual(self.backend.describe_effort(99, "gemini-4-neon-xhigh"), "high")
             self.assertEqual(self.backend.describe_effort(100, "gemini-4-neon-xhigh"), "xhigh")
@@ -249,14 +249,14 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
         await self.record.save(native_session_id=native_id)
         self.piped.side_effect = asyncio.CancelledError
         with self.assertRaises(asyncio.CancelledError):
-            await self.backend.launch(self.ws, "New guidance", None, "full")
+            await self.backend.launch(self.workspace_path, "New guidance", None, "full")
         self.assertEqual(self.record.get("native_session_id"), native_id)
         self.assertEqual(self.piped.call_args.args[0][-2:], ["--conversation", native_id])
 
     async def test_invalid_saved_alias_is_not_resumed_or_allowed_to_block_new_uuid(self):
         native_id = "6ca6c4ef-cc6e-4c0b-a11a-5f93bb7708f3"
         await self.record.save(native_session_id="latest")
-        await self.backend.launch(self.ws, "Complete history bootstrap", None, "full")
+        await self.backend.launch(self.workspace_path, "Complete history bootstrap", None, "full")
         self.assertNotIn("--conversation", self.launch.call_args.args[0])
         self.backend.parse_event({"event": "init", "conversation_id": native_id, "init": {}}, AgentResult())
         self.assertEqual(self.record.get("native_session_id"), native_id)
@@ -297,7 +297,7 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
 
         self.resume_override = mismatch
         with self.assertRaises(NativeSessionUnavailableError):
-            await self.backend.launch(self.ws, "Delta that needs existing context", None, "full")
+            await self.backend.launch(self.workspace_path, "Delta that needs existing context", None, "full")
         process = self.resume_processes[-1]
         process.stdin.write.assert_not_called()
         self.reap.assert_awaited_once_with(process)
@@ -311,7 +311,7 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
         native_id = "6ca6c4ef-cc6e-4c0b-a11a-5f93bb7708f3"
         await self.record.save(native_session_id=native_id)
         self.resume_override = lambda _process, _native_id: None
-        launch = asyncio.create_task(self.backend.launch(self.ws, "Never sent", None, "full"))
+        launch = asyncio.create_task(self.backend.launch(self.workspace_path, "Never sent", None, "full"))
         await self.resume_ready.wait()
         await asyncio.sleep(0)
         launch.cancel()
@@ -338,7 +338,7 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
             process.stdin.drain.side_effect = blocked_drain
 
         self.resume_override = matching
-        process = await asyncio.wait_for(self.backend.launch(self.ws, "한🙂" * 100_000, None, "full"), 1)
+        process = await asyncio.wait_for(self.backend.launch(self.workspace_path, "한🙂" * 100_000, None, "full"), 1)
         await draining.wait()
         self.assertEqual(len(process.stdin.write.call_args.args[0]), 64 * 1024)
         process.stdin.close.assert_not_called()
@@ -356,7 +356,7 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
 
         self.resume_override = failed
         with self.assertRaisesRegex(RuntimeError, "Authentication required"):
-            await self.backend.launch(self.ws, "Never sent", None, "full")
+            await self.backend.launch(self.workspace_path, "Never sent", None, "full")
         process = self.resume_processes[-1]
         process.stdin.write.assert_not_called()
         self.reap.assert_awaited_once_with(process)
@@ -398,7 +398,7 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
 
         self.resume_override = failed
         with self.assertRaisesRegex(RuntimeError, error):
-            await self.backend.launch(self.ws, "Never sent", None, "full")
+            await self.backend.launch(self.workspace_path, "Never sent", None, "full")
         process = self.resume_processes[-1]
         process.stdin.write.assert_not_called()
         self.reap.assert_awaited_once_with(process)
@@ -415,7 +415,7 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
             process.stdin.drain.side_effect = BrokenPipeError
 
         self.resume_override = matching
-        process = await self.backend.launch(self.ws, "Only new guidance", None, "full")
+        process = await self.backend.launch(self.workspace_path, "Only new guidance", None, "full")
         await asyncio.sleep(0)
         await self.backend.cleanup_process(process)
         result = AgentResult(text="Retain accepted partial work")
@@ -479,19 +479,19 @@ class AntigravityCliBackendTests(unittest.IsolatedAsyncioTestCase):
 
 class AntigravityExecutableTests(unittest.TestCase):
     def test_canonical_install_fills_stale_path_but_never_overrides_resolved_cli(self):
-        with (mock.patch.object(agy, "resolve_executable_prefix", return_value=["custom-agy.exe"]),
-              mock.patch.object(agy.os.path, "isfile") as isfile):
-            self.assertEqual(agy._command_prefix(), ["custom-agy.exe"])
+        with (mock.patch.object(antigravity_cli, "resolve_executable_prefix", return_value=["custom-agy.exe"]),
+              mock.patch.object(antigravity_cli.os.path, "isfile") as isfile):
+            self.assertEqual(antigravity_cli._command_prefix(), ["custom-agy.exe"])
             isfile.assert_not_called()
-        with (mock.patch.object(agy, "resolve_executable_prefix", return_value=None),
-              mock.patch.object(agy.sys, "platform", "win32"),
+        with (mock.patch.object(antigravity_cli, "resolve_executable_prefix", return_value=None),
+              mock.patch.object(antigravity_cli.sys, "platform", "win32"),
               mock.patch.dict(os.environ, {"ProgramFiles": r"C:\Program Files"}),
-              mock.patch.object(agy.os.path, "isfile", return_value=True)):
+              mock.patch.object(antigravity_cli.os.path, "isfile", return_value=True)):
             path = os.path.join(r"C:\Program Files", "AntigravityCLI", "agy.exe")
-            self.assertEqual(agy._command_prefix(), [path])
-            ok, detail = agy.AntigravityCliBackend().health_check()
-            self.assertTrue(ok)
+            self.assertEqual(antigravity_cli._command_prefix(), [path])
+            succeeded, detail = antigravity_cli.AntigravityCliBackend().health_check()
+            self.assertTrue(succeeded)
             self.assertIn(path, detail)
-        with (mock.patch.object(agy, "resolve_executable_prefix", return_value=None),
-              mock.patch.object(agy.os.path, "isfile", return_value=False)):
-            self.assertFalse(agy.AntigravityCliBackend().health_check()[0])
+        with (mock.patch.object(antigravity_cli, "resolve_executable_prefix", return_value=None),
+              mock.patch.object(antigravity_cli.os.path, "isfile", return_value=False)):
+            self.assertFalse(antigravity_cli.AntigravityCliBackend().health_check()[0])

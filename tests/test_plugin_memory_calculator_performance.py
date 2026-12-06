@@ -60,8 +60,8 @@ class MemoryDirectReadTests(unittest.IsolatedAsyncioTestCase):
         }), encoding="utf-8")
 
     async def test_exact_id_reads_only_its_own_transcript(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir, ".cozter", "sessions")
             for index in range(64):
                 self.write_session(directory, f"{index:012x}", content="x" * 128_000)
             target = "ffffffffffff"
@@ -69,48 +69,48 @@ class MemoryDirectReadTests(unittest.IsolatedAsyncioTestCase):
             with mock.patch.object(
                 memory, "_load_session_file", wraps=memory._load_session_file,
             ) as load:
-                result = await memory.MemoryTool().run(tmp, {"action": "read", "session": target})
+                result = await memory.MemoryTool().run(temp_dir, {"action": "read", "session": target})
             self.assertIn("the selected evidence", result)
             self.assertEqual(load.call_count, 1)
             self.assertEqual(load.call_args.args[1], target)
 
     async def test_exact_id_still_wins_over_another_sessions_name(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir, ".cozter", "sessions")
             self.write_session(directory, "target", content="id evidence")
             self.write_session(directory, "other", name="target", content="name evidence")
-            result = await memory.MemoryTool().run(tmp, {"action": "read", "session": "target"})
+            result = await memory.MemoryTool().run(temp_dir, {"action": "read", "session": "target"})
             self.assertIn("id evidence", result)
             self.assertNotIn("name evidence", result)
 
     async def test_newest_alias_retains_priority_over_same_named_file(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir, ".cozter", "sessions")
             self.write_session(directory, "last", created="2025-01-01", content="old evidence")
             self.write_session(directory, "newer", content="newest evidence")
-            result = await memory.MemoryTool().run(tmp, {"action": "read", "session": "last"})
+            result = await memory.MemoryTool().run(temp_dir, {"action": "read", "session": "last"})
             self.assertIn("newest evidence", result)
             self.assertNotIn("old evidence", result)
 
     async def test_invalid_exact_file_keeps_name_fallback_and_identity_check(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir, ".cozter", "sessions")
             self.write_session(directory, "target", recorded_id="wrong", content="mismatched evidence")
             self.write_session(directory, "other", name="target", content="valid named evidence")
-            result = await memory.MemoryTool().run(tmp, {"action": "read", "session": "target"})
+            result = await memory.MemoryTool().run(temp_dir, {"action": "read", "session": "target"})
             self.assertIn("valid named evidence", result)
             self.assertNotIn("mismatched evidence", result)
 
     async def test_exact_read_rejects_session_link_outside_memory_directory(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
-            directory = Path(tmp, ".cozter", "sessions")
+        with tempfile.TemporaryDirectory() as temp_dir, tempfile.TemporaryDirectory() as outside:
+            directory = Path(temp_dir, ".cozter", "sessions")
             directory.mkdir(parents=True)
             self.write_session(Path(outside), "escape", content="outside evidence")
             try:
                 Path(directory, "escape.json").symlink_to(Path(outside, "escape.json"))
             except (NotImplementedError, OSError) as exc:
                 self.skipTest(f"symlinks unavailable: {exc}")
-            result = await memory.MemoryTool().run(tmp, {"action": "read", "session": "escape"})
+            result = await memory.MemoryTool().run(temp_dir, {"action": "read", "session": "escape"})
             self.assertTrue(result.startswith("Error:"), result)
             self.assertNotIn("outside evidence", result)
 
@@ -133,14 +133,14 @@ class MemoryReadPagingTests(unittest.IsolatedAsyncioTestCase):
         return session_id
 
     async def test_budget_limited_pages_recover_every_message_without_overlap(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            session_id = self.write_messages(tmp, 19)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            session_id = self.write_messages(temp_dir, 19)
             tool = memory.MemoryTool()
             offset = 0
             seen: list[int] = []
             page_sizes: list[int] = []
             for _ in range(10):
-                output = await tool.run(tmp, {
+                output = await tool.run(temp_dir, {
                     "action": "read", "session": session_id, "limit": 100, "offset": offset,
                 })
                 self.assertLessEqual(len(output), memory._OUTPUT_BUDGET)
@@ -169,10 +169,10 @@ class MemoryReadPagingTests(unittest.IsolatedAsyncioTestCase):
             self.assertLess(page_sizes[0], 19)
 
     async def test_offset_beyond_end_has_no_repeating_cursor(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            session_id = self.write_messages(tmp, 3)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            session_id = self.write_messages(temp_dir, 3)
             for offset in (3, 4, 10 ** 5_000):
-                output = await memory.MemoryTool().run(tmp, {
+                output = await memory.MemoryTool().run(temp_dir, {
                     "action": "read", "session": session_id, "offset": offset,
                 })
                 self.assertIn("No older messages", output)
@@ -189,9 +189,9 @@ class MemoryReadPagingTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("non-negative integer", result)
 
     async def test_oversized_metadata_does_not_offer_non_advancing_cursor(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            session_id = self.write_messages(tmp, 3, name="x" * 4_000)
-            output = await memory.MemoryTool().run(tmp, {
+        with tempfile.TemporaryDirectory() as temp_dir:
+            session_id = self.write_messages(temp_dir, 3, name="x" * 4_000)
+            output = await memory.MemoryTool().run(temp_dir, {
                 "action": "read", "session": session_id, "limit": 100,
             })
             self.assertTrue(output.startswith("Error:"), output[:100])

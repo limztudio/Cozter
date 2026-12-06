@@ -193,19 +193,19 @@ def probe_image_dimensions(path: str) -> tuple[int, int, str] | None:
                     continue
                 if offset + 4 > len(head):
                     return None
-                seg_len = (head[offset + 2] << 8) | head[offset + 3]
-                if seg_len < 2:
+                segment_length = (head[offset + 2] << 8) | head[offset + 3]
+                if segment_length < 2:
                     return None
                 # C4/C8/CC are table/extension markers, not frame headers.
                 if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
-                    if seg_len < 8 or offset + 2 + seg_len > len(head):
+                    if segment_length < 8 or offset + 2 + segment_length > len(head):
                         return None
                     height = (head[offset + 5] << 8) | head[offset + 6]
                     width = (head[offset + 7] << 8) | head[offset + 8]
                     if width and height:
                         return (width, height, "JPEG")
                     return None
-                offset += 2 + seg_len
+                offset += 2 + segment_length
         # BMP: width/height at offset 18; old core headers use 16-bit sizes.
         elif kind == ".bmp" and len(head) >= 26:
             if int.from_bytes(head[14:18], "little") == 12:
@@ -226,21 +226,21 @@ IMAGE_EXTENSIONS = frozenset({
 
 
 def drain_queue(
-    msg_queue: asyncio.Queue | None, collect: list | None = None,
+    message_queue: asyncio.Queue | None, collect: list | None = None,
 ) -> None:
     """Empty a queue non-blocking. If collect is given, append items to it."""
-    if msg_queue is None:
+    if message_queue is None:
         return
-    while not msg_queue.empty():
+    while not message_queue.empty():
         try:
-            msg = msg_queue.get_nowait()
+            item = message_queue.get_nowait()
         except asyncio.QueueEmpty:
             break
         if collect is not None:
-            collect.append(msg)
+            collect.append(item)
 
 
-def atomic_write(target: str, data: dict, tmp_dir: str) -> None:
+def atomic_write(target: str, data: dict, temp_dir: str) -> None:
     """Write data as JSON to target atomically via a temp file + os.replace.
 
     A crash during the write leaves the temp file orphaned but the target
@@ -248,18 +248,18 @@ def atomic_write(target: str, data: dict, tmp_dir: str) -> None:
     Both the new file and its containing directory are synced on POSIX: the
     directory sync makes the rename itself durable across a power loss.
     """
-    fd, tmp_path = tempfile.mkstemp(dir=tmp_dir, suffix=".tmp")
+    file_descriptor, temp_path = tempfile.mkstemp(dir=temp_dir, suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as file_handle:
+        with os.fdopen(file_descriptor, "w", encoding="utf-8") as file_handle:
             json.dump(data, file_handle, indent=2)
             # fsync before rename: a torn write reads as "absent".
             file_handle.flush()
             os.fsync(file_handle.fileno())
-        os.replace(tmp_path, target)
+        os.replace(temp_path, target)
         fsync_directory(os.path.dirname(os.path.abspath(target)) or ".")
     except Exception:
         with contextlib.suppress(OSError):
-            os.unlink(tmp_path)
+            os.unlink(temp_path)
         raise
 
 
@@ -384,16 +384,18 @@ def raise_task_errors(
                 except BaseException as error:
                     errors.append(error)
             continue
-        exc = task.exception()
-        if exc is not None:
-            errors.append(exc)
+        exception_item = task.exception()
+        if exception_item is not None:
+            errors.append(exception_item)
     errors.extend(extra_errors)
     if len(errors) == 1:
         raise errors[0]
     if errors:
-        exc_errors = [exc for exc in errors if isinstance(exc, Exception)]
-        if len(exc_errors) == len(errors):
-            raise ExceptionGroup(message, exc_errors)
+        exception_errors = [
+            item_error for item_error in errors if isinstance(item_error, Exception)
+        ]
+        if len(exception_errors) == len(errors):
+            raise ExceptionGroup(message, exception_errors)
         raise BaseExceptionGroup(message, errors)
 
 
@@ -409,13 +411,13 @@ def ensure_lock(
 
 
 def create_background_task(
-    coro: Coroutine[Any, Any, _BackgroundResult],
+    coroutine: Coroutine[Any, Any, _BackgroundResult],
     *,
     name: str,
     log: logging.Logger | None = None,
 ) -> asyncio.Task[_BackgroundResult]:
     """Start a background task and log unhandled exceptions when it exits."""
-    task = asyncio.create_task(coro, name=name)
+    task = asyncio.create_task(coroutine, name=name)
     _BACKGROUND_TASKS.add(task)
     task.add_done_callback(
         lambda done: _finalize_background_task(done, name, log or logger),
@@ -462,7 +464,7 @@ def terminate_windows_process_tree(pid: object) -> bool:
     return completed.returncode == 0
 
 
-def mark_process_group_leader(proc: asyncio.subprocess.Process) -> None:
+def mark_process_group_leader(process: asyncio.subprocess.Process) -> None:
     """Record the POSIX process group owned by a newly spawned process.
 
     Call this immediately after creating a process with
@@ -472,17 +474,17 @@ def mark_process_group_leader(proc: asyncio.subprocess.Process) -> None:
     """
     if os.name == "nt":
         return
-    pid = getattr(proc, "pid", None)
+    pid = getattr(process, "pid", None)
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
         return
     # asyncio's Process permits custom attributes; stay defensive.
     with contextlib.suppress(AttributeError, TypeError):
-        setattr(proc, _PROCESS_GROUP_ID_ATTR, pid)
+        setattr(process, _PROCESS_GROUP_ID_ATTR, pid)
 
 
-def has_managed_process_group(proc: object) -> bool:
-    """Whether *proc* has a POSIX group Cozter created and owns."""
-    group_id = getattr(proc, _PROCESS_GROUP_ID_ATTR, None)
+def has_managed_process_group(process: object) -> bool:
+    """Whether *process* has a POSIX group Cozter created and owns."""
+    group_id = getattr(process, _PROCESS_GROUP_ID_ATTR, None)
     return (
         os.name != "nt"
         and isinstance(group_id, int)
@@ -517,7 +519,7 @@ def _kill_process_group(group_id: int) -> bool:
 _WORKER_KILL_DEFER = threading.local()
 
 
-def terminate_process_group(proc: asyncio.subprocess.Process) -> None:
+def terminate_process_group(process: asyncio.subprocess.Process) -> None:
     """Force-stop a subprocess and, where possible, all of its children.
 
     CLI backends are spawned with ``start_new_session`` so each leads a new
@@ -531,16 +533,16 @@ def terminate_process_group(proc: asyncio.subprocess.Process) -> None:
     Guarded so we never signal our own group (which would kill the bot):
     a process that isn't a group leader (its pgid equals ours) or the
     fake HttpAgentProcess (pid <= 0, whose ``kill()`` just cancels a task)
-    falls back to a single-target ``proc.kill()``.
+    falls back to a single-target ``process.kill()``.
     """
-    pid = getattr(proc, "pid", None)
+    pid = getattr(process, "pid", None)
     if os.name == "nt":
         # taskkill walks the tree; keep it off-loop.
         if terminate_windows_process_tree(pid):
             return
-    elif has_managed_process_group(proc):
+    elif has_managed_process_group(process):
         # Use the stored group (parent may have exited).
-        if _kill_process_group(getattr(proc, _PROCESS_GROUP_ID_ATTR)):
+        if _kill_process_group(getattr(process, _PROCESS_GROUP_ID_ATTR)):
             return
     elif isinstance(pid, int) and not isinstance(pid, bool) and pid > 1:
         getpgid = getattr(os, "getpgid", None)
@@ -554,10 +556,10 @@ def terminate_process_group(proc: asyncio.subprocess.Process) -> None:
         _WORKER_KILL_DEFER.needs_kill = True
         return
     with contextlib.suppress(OSError):
-        proc.kill()
+        process.kill()
 
 
-def close_subprocess_pipe(proc: object, fd: int) -> None:
+def close_subprocess_pipe(process: object, pipe_fd: int) -> None:
     """Best-effort close one captured subprocess pipe transport.
 
     ``StreamReader`` has no public close operation.  This is only used after
@@ -566,26 +568,26 @@ def close_subprocess_pipe(proc: object, fd: int) -> None:
     releases the otherwise-leaked file descriptor and lets the subprocess
     transport finish.
     """
-    transport = getattr(proc, "_transport", None)
+    transport = getattr(process, "_transport", None)
     get_pipe_transport = getattr(transport, "get_pipe_transport", None)
     if not callable(get_pipe_transport):
         return
     with contextlib.suppress(Exception):
-        pipe_transport = get_pipe_transport(fd)
+        pipe_transport = get_pipe_transport(pipe_fd)
         if pipe_transport is not None:
             pipe_transport.close()
 
 
 async def abandon_subprocess_stream_task(
-    proc: object, fd: int, task: asyncio.Task,
+    process: object, pipe_fd: int, task: asyncio.Task,
 ) -> None:
     """Close an abandoned stream, cancel its reader, and await its exit."""
-    close_subprocess_pipe(proc, fd)
+    close_subprocess_pipe(process, pipe_fd)
     task.cancel()
     await await_cancelled(task)
 
 
-async def terminate_process_group_async(proc: asyncio.subprocess.Process) -> None:
+async def terminate_process_group_async(process: asyncio.subprocess.Process) -> None:
     """Force-stop a subprocess tree without blocking the event loop.
 
     Windows native process trees need a blocking ``taskkill`` spawn, which
@@ -594,27 +596,27 @@ async def terminate_process_group_async(proc: asyncio.subprocess.Process) -> Non
     group signals likewise need no blocking child process. Both paths retain
     the synchronous teardown seam for callers that mock it.
     """
-    pid = getattr(proc, "pid", None)
+    pid = getattr(process, "pid", None)
     if os.name == "nt" and isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
         def run_on_worker() -> bool:
-            prev = getattr(_WORKER_KILL_DEFER, "defer", False)
+            previous_defer = getattr(_WORKER_KILL_DEFER, "defer", False)
             _WORKER_KILL_DEFER.defer = True
             _WORKER_KILL_DEFER.needs_kill = False
             try:
-                terminate_process_group(proc)
+                terminate_process_group(process)
                 return bool(getattr(_WORKER_KILL_DEFER, "needs_kill", False))
             finally:
-                _WORKER_KILL_DEFER.defer = prev
+                _WORKER_KILL_DEFER.defer = previous_defer
                 _WORKER_KILL_DEFER.needs_kill = False
 
         if await asyncio.to_thread(run_on_worker):
             with contextlib.suppress(OSError):
-                proc.kill()
+                process.kill()
     else:
-        terminate_process_group(proc)
+        terminate_process_group(process)
 
 
-async def kill_and_wait(proc: asyncio.subprocess.Process) -> None:
+async def kill_and_wait(process: asyncio.subprocess.Process) -> None:
     """Kill a subprocess (its group if it leads one) and await its exit.
 
     Do not await ``Process.wait()`` here: asyncio can defer that waiter until
@@ -622,20 +624,20 @@ async def kill_and_wait(proc: asyncio.subprocess.Process) -> None:
     escaped the process group.  The child watcher has already reaped the
     parent once ``returncode`` is populated.
     """
-    await terminate_process_group_async(proc)
+    await terminate_process_group_async(process)
     try:
         await asyncio.wait_for(
-            wait_for_process_exit(proc),
+            wait_for_process_exit(process),
             timeout=_POST_EXIT_STREAM_DRAIN_TIMEOUT,
         )
     except TimeoutError:
         logger.warning(
             "Process %s did not exit after tree teardown",
-            getattr(proc, "pid", "?"),
+            getattr(process, "pid", "?"),
         )
 
 
-async def wait_for_process_exit(proc: asyncio.subprocess.Process) -> int:
+async def wait_for_process_exit(process: asyncio.subprocess.Process) -> int:
     """Wait until a process has exited without waiting for inherited pipes.
 
     ``asyncio.subprocess.Process.wait()`` can wait for its captured pipe
@@ -644,13 +646,13 @@ async def wait_for_process_exit(proc: asyncio.subprocess.Process) -> int:
     whether the parent has exited.  ``returncode`` is populated by the child
     watcher independently of those pipes.
     """
-    while proc.returncode is None:
+    while process.returncode is None:
         await asyncio.sleep(_PROCESS_EXIT_POLL_INTERVAL)
-    return proc.returncode
+    return process.returncode
 
 
 async def finish_process_stderr(
-    proc: asyncio.subprocess.Process,
+    process: asyncio.subprocess.Process,
     stderr_task: asyncio.Task[str],
     *,
     preserve_process_tree: Callable[[], bool] | None = None,
@@ -669,8 +671,8 @@ async def finish_process_stderr(
         if stderr_task.done():
             return await stderr_task
 
-        if proc.returncode is None:
-            await kill_and_wait(proc)
+        if process.returncode is None:
+            await kill_and_wait(process)
 
         # One scheduling turn for buffered stderr first.
         await asyncio.sleep(0)
@@ -680,18 +682,18 @@ async def finish_process_stderr(
         preserve_tree = bool(
             preserve_process_tree and preserve_process_tree()
         )
-        if has_managed_process_group(proc) and not preserve_tree:
+        if has_managed_process_group(process) and not preserve_tree:
             logger.warning(
                 "Backend process %s exited with stderr still open; "
                 "terminating its process tree",
-                getattr(proc, "pid", "?"),
+                getattr(process, "pid", "?"),
             )
-            await terminate_process_group_async(proc)
+            await terminate_process_group_async(process)
         elif preserve_tree:
             logger.warning(
                 "Backend process %s exited with stderr still open; "
                 "preserving its reported detached task",
-                getattr(proc, "pid", "?"),
+                getattr(process, "pid", "?"),
             )
 
         try:
@@ -703,20 +705,20 @@ async def finish_process_stderr(
             logger.warning(
                 "Backend process %s stderr remained open after cleanup grace; "
                 "abandoning stream drain",
-                getattr(proc, "pid", "?"),
+                getattr(process, "pid", "?"),
             )
-            await abandon_subprocess_stream_task(proc, 2, stderr_task)
+            await abandon_subprocess_stream_task(process, 2, stderr_task)
             return ""
     except asyncio.CancelledError:
         # A second cancellation must not leak a background reader.
         if not stderr_task.done():
-            await abandon_subprocess_stream_task(proc, 2, stderr_task)
+            await abandon_subprocess_stream_task(process, 2, stderr_task)
         raise
 
 
 async def cleanup_backend_process(
     backend: object,
-    proc: asyncio.subprocess.Process,
+    process: asyncio.subprocess.Process,
     *,
     log: logging.Logger = logger,
 ) -> None:
@@ -725,7 +727,7 @@ async def cleanup_backend_process(
     if not callable(cleanup):
         return
     try:
-        result = cleanup(proc)
+        result = cleanup(process)
         if inspect.isawaitable(result):
             await result
     except Exception:
@@ -1007,7 +1009,7 @@ async def iter_json_events(
 
 
 async def iter_process_json_events(
-    proc: asyncio.subprocess.Process,
+    process: asyncio.subprocess.Process,
     *,
     on_invalid: Callable[[str], None] | None = None,
     preserve_process_tree: Callable[[], bool] | None = None,
@@ -1029,7 +1031,7 @@ async def iter_process_json_events(
     the special parent-exited/stream-still-open case that would otherwise
     prevent the caller from reaching its ``finally`` block.
     """
-    stream = proc.stdout
+    stream = process.stdout
     assert stream is not None
     if _is_http_event_stream(stream):
         # In-house bytes always end with EOF; keep them whole.
@@ -1056,7 +1058,7 @@ async def iter_process_json_events(
 
     next_event_task: asyncio.Task[dict] = asyncio.create_task(_next_event())
 
-    exit_task = asyncio.create_task(wait_for_process_exit(proc))
+    exit_task = asyncio.create_task(wait_for_process_exit(process))
     loop = asyncio.get_running_loop()
     post_exit_deadline: float | None = None
 
@@ -1069,17 +1071,17 @@ async def iter_process_json_events(
             logger.warning(
                 "Backend process %s exited with stdout still open; "
                 "preserving its reported detached task",
-                getattr(proc, "pid", "?"),
+                getattr(process, "pid", "?"),
             )
         else:
             logger.warning(
                 "Backend process %s exited with stdout still open; "
                 "terminating its process tree",
-                getattr(proc, "pid", "?"),
+                getattr(process, "pid", "?"),
             )
-            await terminate_process_group_async(proc)
+            await terminate_process_group_async(process)
         # Preserved provider tasks may outlive us; don't retain the read end.
-        close_subprocess_pipe(proc, 1)
+        close_subprocess_pipe(process, 1)
         if not next_event_task.done():
             next_event_task.cancel()
             await await_cancelled(next_event_task)
@@ -1141,7 +1143,7 @@ async def iter_process_json_events(
             next_event_task = asyncio.create_task(_next_event())
     finally:
         if not next_event_task.done():
-            close_subprocess_pipe(proc, 1)
+            close_subprocess_pipe(process, 1)
             next_event_task.cancel()
             await await_cancelled(next_event_task)
         if not exit_task.done():
@@ -1274,7 +1276,7 @@ def take_recent_lines(
         return []
     budget = validated
     used = 0
-    out: list[str] = []
+    lines: list[str] = []
     for item in reversed(items):
         try:
             line = formatter(item)
@@ -1284,10 +1286,10 @@ def take_recent_lines(
             continue
         if used + len(line) > budget:
             break
-        out.append(line)
+        lines.append(line)
         used += len(line) + 1
-    out.reverse()
-    return out
+    lines.reverse()
+    return lines
 
 
 def parse_bullets(block: str | None) -> list[str]:
@@ -1344,7 +1346,7 @@ def split_text_chunks(text: str, limit: int) -> list[str]:
 
 
 async def drain_llm_subprocess(
-    proc: asyncio.subprocess.Process,
+    process: asyncio.subprocess.Process,
     backend,
     label: str,
     *,
@@ -1364,7 +1366,7 @@ async def drain_llm_subprocess(
 
     raw = ""
     finished = False
-    stderr_task = asyncio.create_task(drain_text_stream(proc.stderr))
+    stderr_task = asyncio.create_task(drain_text_stream(process.stderr))
 
     def _capture_bare_text(line: str) -> None:
         nonlocal raw
@@ -1372,19 +1374,19 @@ async def drain_llm_subprocess(
             raw = line
             supervision.note_output(line)
 
-    assert proc.stdout is not None
+    assert process.stdout is not None
     try:
         drain_timeout = timeout if timeout is not None and timeout > 0 else None
         async with asyncio.timeout(drain_timeout):
             async for event in iter_process_json_events(
-                proc, on_invalid=_capture_bare_text,
+                process, on_invalid=_capture_bare_text,
             ):
                 text = backend.extract_agent_text(event)
                 if text:
                     if text != raw:
                         supervision.note_output(text)
                     raw = text
-            await wait_for_process_exit(proc)
+            await wait_for_process_exit(process)
             finished = True
     except TimeoutError:
         finished = True
@@ -1394,20 +1396,20 @@ async def drain_llm_subprocess(
         active_log.warning("%s timed out after %ss", label, timeout)
     finally:
         try:
-            if proc.returncode is None:
-                await kill_and_wait(proc)
-            stderr = await finish_process_stderr(proc, stderr_task)
+            if process.returncode is None:
+                await kill_and_wait(process)
+            stderr = await finish_process_stderr(process, stderr_task)
             # Internal LLM calls own no detached work.
-            if has_managed_process_group(proc):
-                await terminate_process_group_async(proc)
+            if has_managed_process_group(process):
+                await terminate_process_group_async(process)
         finally:
             if not stderr_task.done():
-                await abandon_subprocess_stream_task(proc, 2, stderr_task)
-            await cleanup_backend_process(backend, proc, log=active_log)
-        if finished and proc.returncode not in (0, None) and raw:
+                await abandon_subprocess_stream_task(process, 2, stderr_task)
+            await cleanup_backend_process(backend, process, log=active_log)
+        if finished and process.returncode not in (0, None) and raw:
             active_log.warning(
                 "%s failed (exit %s); discarding incomplete response%s",
-                label, proc.returncode, f": {stderr}" if stderr else "",
+                label, process.returncode, f": {stderr}" if stderr else "",
             )
             raw = ""
         if finished and not raw:
@@ -1415,7 +1417,7 @@ async def drain_llm_subprocess(
             active_log.warning(
                 "%s produced no output (exit %s)%s",
                 label,
-                proc.returncode,
+                process.returncode,
                 suffix,
             )
         elif stderr:
@@ -1455,18 +1457,18 @@ async def run_internal_backend(
         from . import execution_state
         with execution_state.suspended_run():
             try:
-                proc = await backend.launch(
+                process = await backend.launch(
                     workspace_path, prompt, model, approval="deny", compaction=True,
                     effort=effort,
                 )
             except FileNotFoundError:
                 log.log(missing_level, missing_executable_message, backend.executable)
                 return None
-            except (OSError, RuntimeError) as exc:
-                log.error("%s could not start: %s", label, exc)
+            except (OSError, RuntimeError) as error:
+                log.error("%s could not start: %s", label, error)
                 return ""
-            supervision.attach_process(proc)
-            return await drain_llm_subprocess(proc, backend, label, log=log)
+            supervision.attach_process(process)
+            return await drain_llm_subprocess(process, backend, label, log=log)
 
     async def supervised_call() -> str | None:
         for attempt in range(2):

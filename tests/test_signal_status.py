@@ -27,7 +27,7 @@ class _StatusSignalBot(SignalBot):
         self.fail_edits = False
         self.edit_cancelled = asyncio.Event()
 
-    async def _current_workspace_for_turn(self, _uid: str, _chat: str) -> str:
+    async def _current_workspace_for_turn(self, _user_id: str, _chat: str) -> str:
         return self.path
 
     async def _rpc_request(
@@ -63,9 +63,9 @@ class _StatusSignalBot(SignalBot):
 
 class SignalStatusTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.path = tmp.name
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.path = temp_dir.name
         self.bots: list[_StatusSignalBot] = []
         self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.path))
         self.enterContext(mock.patch.object(workspace, "get_run_config", return_value=(

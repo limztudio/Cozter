@@ -23,15 +23,15 @@ from Cozter.agent_tools.base import (
 )
 from Cozter.agent_tools.builtin.apply_patch import ApplyPatchTool
 from Cozter.agent_tools.builtin.bash import BashTool
-from Cozter.agent_tools.builtin import copy_file as copy_file_mod
+from Cozter.agent_tools.builtin import copy_file as copy_file_module
 from Cozter.agent_tools.builtin.copy_file import CopyFileTool
 from Cozter.agent_tools.builtin.delete_file import DeleteFileTool
 from Cozter.agent_tools.builtin.edit_file import EditFileTool
 from Cozter.agent_tools.builtin.glob import GlobTool
-from Cozter.agent_tools.builtin import grep as grep_mod
+from Cozter.agent_tools.builtin import grep as grep_module
 from Cozter.agent_tools.builtin.grep import GrepTool
 from Cozter.agent_tools.builtin.multi_edit import MultiEditTool
-from Cozter.agent_tools.builtin import move_file as move_file_mod
+from Cozter.agent_tools.builtin import move_file as move_file_module
 from Cozter.agent_tools.builtin.move_file import MoveFileTool
 from Cozter.agent_tools.builtin.read_file import ReadFileTool
 from Cozter.agent_tools.builtin.tree import TreeTool
@@ -127,13 +127,13 @@ class AgentToolHelperTests(unittest.TestCase):
 
     def test_read_file_rejects_non_finite_range_values(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                path = os.path.join(tmp, "note.txt")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                path = os.path.join(temp_dir, "note.txt")
                 with open(path, "w", encoding="utf-8") as file_handle:
                     file_handle.write("hello\n")
 
                 result = await ReadFileTool().run(
-                    tmp, {"path": "note.txt", "offset": float("inf")},
+                    temp_dir, {"path": "note.txt", "offset": float("inf")},
                 )
 
                 self.assertEqual(result, "Error: 'offset' must be an integer")
@@ -189,14 +189,14 @@ class AgentToolHelperTests(unittest.TestCase):
                 self.chunks[:0] = [chunk[limit:]] if len(chunk) > limit else []
                 return chunk[:limit]
 
-        class Response:
+        class _ChunkedStreamResponse:
             charset = "utf-8"
 
             def __init__(self, chunks: list[bytes]) -> None:
                 self.content = ChunkedContent(chunks)
 
         async def run() -> None:
-            response = Response([b"first-", b"second-", b"third"])
+            response = _ChunkedStreamResponse([b"first-", b"second-", b"third"])
             self.assertEqual(
                 await read_bounded_text(response),  # type: ignore[arg-type]
                 ("first-second-third", False),
@@ -205,18 +205,18 @@ class AgentToolHelperTests(unittest.TestCase):
         asyncio.run(run())
 
     def test_read_bounded_text_stops_at_byte_cap(self) -> None:
-        class Content:
+        class _ShortReadContent:
             async def read(self, limit: int) -> bytes:
                 return b"abcdefgh"[:limit]
 
-        class Response:
-            content = Content()
+        class _ShortReadResponse:
+            content = _ShortReadContent()
             charset = "utf-8"
 
         async def run() -> None:
             with mock.patch("Cozter.agent_tools.base._MAX_FETCH_BYTES", 5):
                 self.assertEqual(
-                    await read_bounded_text(Response()),  # type: ignore[arg-type]
+                    await read_bounded_text(_ShortReadResponse()),  # type: ignore[arg-type]
                     ("abcde", True),
                 )
 
@@ -244,15 +244,15 @@ class BuiltinEditToolTests(unittest.TestCase):
     def test_edit_tools_preserve_inserted_crlf_sequences(self) -> None:
         """New CRLF text must not gain a second carriage return on write."""
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                edit_path = os.path.join(tmp, "edit.txt")
-                multi_path = os.path.join(tmp, "multi.txt")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                edit_path = os.path.join(temp_dir, "edit.txt")
+                multi_path = os.path.join(temp_dir, "multi.txt")
                 for path in (edit_path, multi_path):
                     with open(path, "wb") as file_handle:
                         file_handle.write(b"a\r\n")
 
                 edit_result = await EditFileTool().run(
-                    tmp,
+                    temp_dir,
                     {
                         "path": "edit.txt",
                         "old_string": "a",
@@ -260,7 +260,7 @@ class BuiltinEditToolTests(unittest.TestCase):
                     },
                 )
                 multi_result = await MultiEditTool().run(
-                    tmp,
+                    temp_dir,
                     {
                         "path": "multi.txt",
                         "edits": [{
@@ -281,15 +281,15 @@ class BuiltinEditToolTests(unittest.TestCase):
     def test_edit_tools_require_boolean_true_for_replace_all(self) -> None:
         """A malformed string must not turn a unique edit into a broad one."""
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                edit_path = os.path.join(tmp, "edit.txt")
-                multi_path = os.path.join(tmp, "multi.txt")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                edit_path = os.path.join(temp_dir, "edit.txt")
+                multi_path = os.path.join(temp_dir, "multi.txt")
                 for path in (edit_path, multi_path):
                     with open(path, "w", encoding="utf-8") as file_handle:
                         file_handle.write("alpha alpha")
 
                 edit_result = await EditFileTool().run(
-                    tmp,
+                    temp_dir,
                     {
                         "path": "edit.txt",
                         "old_string": "alpha",
@@ -298,7 +298,7 @@ class BuiltinEditToolTests(unittest.TestCase):
                     },
                 )
                 multi_result = await MultiEditTool().run(
-                    tmp,
+                    temp_dir,
                     {
                         "path": "multi.txt",
                         "edits": [{
@@ -318,8 +318,8 @@ class BuiltinEditToolTests(unittest.TestCase):
         asyncio.run(run())
 
     def test_edit_write_keeps_original_when_atomic_replace_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "note.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "note.txt")
             with open(path, "w", encoding="utf-8") as file_handle:
                 file_handle.write("original")
 
@@ -336,10 +336,10 @@ class BuiltinEditToolTests(unittest.TestCase):
 class MoveFileToolTests(unittest.TestCase):
     def test_move_symlink_moves_the_link_not_its_target(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                target = os.path.join(tmp, "target.txt")
-                source = os.path.join(tmp, "source-link.txt")
-                destination = os.path.join(tmp, "moved-link.txt")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                target = os.path.join(temp_dir, "target.txt")
+                source = os.path.join(temp_dir, "source-link.txt")
+                destination = os.path.join(temp_dir, "moved-link.txt")
                 with open(target, "w", encoding="utf-8") as file_handle:
                     file_handle.write("target contents")
                 try:
@@ -347,7 +347,7 @@ class MoveFileToolTests(unittest.TestCase):
                 except (NotImplementedError, OSError) as exc:
                     self.skipTest(f"symlinks unavailable: {exc}")
 
-                result = await MoveFileTool().run(tmp, {
+                result = await MoveFileTool().run(temp_dir, {
                     "source": "source-link.txt",
                     "destination": "moved-link.txt",
                 })
@@ -365,11 +365,11 @@ class MoveFileToolTests(unittest.TestCase):
 
     def test_directory_cannot_move_into_its_own_child(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                source = os.path.join(tmp, "src")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                source = os.path.join(temp_dir, "src")
                 os.makedirs(source)
 
-                result = await MoveFileTool().run(tmp, {
+                result = await MoveFileTool().run(temp_dir, {
                     "source": "src",
                     "destination": "src/child/destination",
                 })
@@ -384,13 +384,13 @@ class MoveFileToolTests(unittest.TestCase):
     ) -> None:
         """A concurrent destination must win and leave the source intact."""
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                source = os.path.join(tmp, "source.txt")
-                destination = os.path.join(tmp, "destination.txt")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                source = os.path.join(temp_dir, "source.txt")
+                destination = os.path.join(temp_dir, "destination.txt")
                 with open(source, "w", encoding="utf-8") as file_handle:
                     file_handle.write("source contents")
 
-                original_ensure_parent_dir = move_file_mod.ensure_parent_dir
+                original_ensure_parent_dir = move_file_module.ensure_parent_dir
 
                 def create_competing_destination(path: str) -> None:
                     original_ensure_parent_dir(path)
@@ -398,12 +398,12 @@ class MoveFileToolTests(unittest.TestCase):
                         file_handle.write("concurrent contents")
 
                 with mock.patch.object(
-                    move_file_mod,
+                    move_file_module,
                     "ensure_parent_dir",
                     side_effect=create_competing_destination,
                 ):
                     result = await MoveFileTool().run(
-                        tmp,
+                        temp_dir,
                         {"source": "source.txt", "destination": "destination.txt"},
                     )
 
@@ -420,9 +420,9 @@ class MoveFileToolTests(unittest.TestCase):
 
     def test_move_rejects_a_dangling_symlink_destination(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                source = os.path.join(tmp, "source.txt")
-                destination = os.path.join(tmp, "destination.txt")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                source = os.path.join(temp_dir, "source.txt")
+                destination = os.path.join(temp_dir, "destination.txt")
                 with open(source, "w", encoding="utf-8") as file_handle:
                     file_handle.write("source contents")
                 try:
@@ -430,7 +430,7 @@ class MoveFileToolTests(unittest.TestCase):
                 except (NotImplementedError, OSError) as exc:
                     self.skipTest(f"symlinks unavailable: {exc}")
 
-                result = await MoveFileTool().run(tmp, {
+                result = await MoveFileTool().run(temp_dir, {
                     "source": "source.txt",
                     "destination": "destination.txt",
                 })
@@ -449,9 +449,9 @@ class MoveFileToolTests(unittest.TestCase):
     ) -> None:
         """Regular files and symlinks keep all-or-nothing move semantics."""
         for source_kind in ("file", "symlink"):
-            with self.subTest(source_kind=source_kind), tempfile.TemporaryDirectory() as tmp:
-                source = os.path.join(tmp, "source")
-                destination = os.path.join(tmp, "destination")
+            with self.subTest(source_kind=source_kind), tempfile.TemporaryDirectory() as temp_dir:
+                source = os.path.join(temp_dir, "source")
+                destination = os.path.join(temp_dir, "destination")
                 if source_kind == "file":
                     with open(source, "w", encoding="utf-8") as file_handle:
                         file_handle.write("contents")
@@ -487,9 +487,9 @@ class DeleteFileToolTests(unittest.TestCase):
     def test_delete_symlink_removes_the_link_not_its_target(self) -> None:
         async def run() -> None:
             for target_kind in ("file", "directory", "dangling"):
-                with self.subTest(target_kind=target_kind), tempfile.TemporaryDirectory() as tmp:
-                    target = os.path.join(tmp, "target")
-                    link = os.path.join(tmp, "link")
+                with self.subTest(target_kind=target_kind), tempfile.TemporaryDirectory() as temp_dir:
+                    target = os.path.join(temp_dir, "target")
+                    link = os.path.join(temp_dir, "link")
                     if target_kind == "file":
                         with open(target, "w", encoding="utf-8") as file_handle:
                             file_handle.write("target contents")
@@ -500,7 +500,7 @@ class DeleteFileToolTests(unittest.TestCase):
                     except (NotImplementedError, OSError) as exc:
                         self.skipTest(f"symlinks unavailable: {exc}")
 
-                    result = await DeleteFileTool().run(tmp, {"path": "link"})
+                    result = await DeleteFileTool().run(temp_dir, {"path": "link"})
 
                     self.assertEqual(result, "Deleted: link")
                     self.assertFalse(os.path.lexists(link))
@@ -545,9 +545,9 @@ class CopyFileToolTests(unittest.TestCase):
     def test_copy_fallback_without_hard_links_preserves_bytes_and_no_clobber(self) -> None:
         from Cozter.agent_tools import base
 
-        with tempfile.TemporaryDirectory() as tmp:
-            source = os.path.join(tmp, "source.bin")
-            target = os.path.join(tmp, "target.bin")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = os.path.join(temp_dir, "source.bin")
+            target = os.path.join(temp_dir, "target.bin")
             content = bytes(range(256)) * 300
             with open(source, "wb") as output:
                 output.write(content)
@@ -559,20 +559,20 @@ class CopyFileToolTests(unittest.TestCase):
             for path in (source, target):
                 with open(path, "rb") as input_file:
                     self.assertEqual(input_file.read(), content)
-            self.assertEqual(sorted(os.listdir(tmp)), ["source.bin", "target.bin"])
+            self.assertEqual(sorted(os.listdir(temp_dir)), ["source.bin", "target.bin"])
 
     def test_copy_does_not_clobber_a_destination_created_after_preflight(
         self,
     ) -> None:
         """A concurrent creator must win instead of being overwritten."""
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                source = os.path.join(tmp, "source.txt")
-                destination = os.path.join(tmp, "destination.txt")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                source = os.path.join(temp_dir, "source.txt")
+                destination = os.path.join(temp_dir, "destination.txt")
                 with open(source, "w", encoding="utf-8") as file_handle:
                     file_handle.write("source contents")
 
-                original_ensure_parent_dir = copy_file_mod.ensure_parent_dir
+                original_ensure_parent_dir = copy_file_module.ensure_parent_dir
 
                 def create_competing_destination(path: str) -> None:
                     original_ensure_parent_dir(path)
@@ -580,12 +580,12 @@ class CopyFileToolTests(unittest.TestCase):
                         file_handle.write("concurrent contents")
 
                 with mock.patch.object(
-                    copy_file_mod,
+                    copy_file_module,
                     "ensure_parent_dir",
                     side_effect=create_competing_destination,
                 ):
                     result = await CopyFileTool().run(
-                        tmp,
+                        temp_dir,
                         {"source": "source.txt", "destination": "destination.txt"},
                     )
 
@@ -600,11 +600,11 @@ class CopyFileToolTests(unittest.TestCase):
 
     def test_copy_rejects_a_source_directory(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                os.makedirs(os.path.join(tmp, "source"))
-                destination = os.path.join(tmp, "destination")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                os.makedirs(os.path.join(temp_dir, "source"))
+                destination = os.path.join(temp_dir, "destination")
 
-                result = await CopyFileTool().run(tmp, {
+                result = await CopyFileTool().run(temp_dir, {
                     "source": "source",
                     "destination": "destination",
                 })
@@ -620,8 +620,8 @@ class CopyFileToolTests(unittest.TestCase):
 class WriteFileToolTests(unittest.TestCase):
     def test_write_file_keeps_original_when_atomic_replace_fails(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                path = os.path.join(tmp, "note.txt")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                path = os.path.join(temp_dir, "note.txt")
                 with open(path, "w", encoding="utf-8") as file_handle:
                     file_handle.write("original")
 
@@ -629,7 +629,7 @@ class WriteFileToolTests(unittest.TestCase):
                     "Cozter.agent_tools.base.os.replace",
                     side_effect=OSError("simulated replace failure"),
                 ), self.assertRaisesRegex(OSError, "simulated"):
-                    await WriteFileTool().run(tmp, {
+                    await WriteFileTool().run(temp_dir, {
                         "path": "note.txt", "content": "replacement",
                     })
 
@@ -640,8 +640,8 @@ class WriteFileToolTests(unittest.TestCase):
 
     def test_write_file_rejects_existing_special_path(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                path = os.path.join(tmp, "special")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                path = os.path.join(temp_dir, "special")
                 with open(path, "w", encoding="utf-8") as file_handle:
                     file_handle.write("unchanged")
 
@@ -649,7 +649,7 @@ class WriteFileToolTests(unittest.TestCase):
                     "Cozter.agent_tools.builtin.write_file.os.path.isfile",
                     return_value=False,
                 ):
-                    result = await WriteFileTool().run(tmp, {
+                    result = await WriteFileTool().run(temp_dir, {
                         "path": "special", "content": "new",
                     })
 
@@ -663,8 +663,8 @@ class WriteFileToolTests(unittest.TestCase):
 class ReadFileToolTests(unittest.TestCase):
     def test_full_read_is_bounded_before_result_truncation(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                path = os.path.join(tmp, "large.txt")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                path = os.path.join(temp_dir, "large.txt")
                 with open(path, "w", encoding="utf-8") as file_handle:
                     file_handle.write("abcdefghijk")
 
@@ -674,7 +674,7 @@ class ReadFileToolTests(unittest.TestCase):
                     8,
                 ):
                     result = await ReadFileTool().run(
-                        tmp, {"path": "large.txt"},
+                        temp_dir, {"path": "large.txt"},
                     )
 
                 self.assertEqual(
@@ -690,8 +690,8 @@ class ReadFileToolTests(unittest.TestCase):
 
     def test_line_range_bounds_one_unbroken_line(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                path = os.path.join(tmp, "large-line.txt")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                path = os.path.join(temp_dir, "large-line.txt")
                 with open(path, "w", encoding="utf-8") as file_handle:
                     file_handle.write("skip\n" + "x" * 20 + "\n")
 
@@ -701,7 +701,7 @@ class ReadFileToolTests(unittest.TestCase):
                     8,
                 ):
                     result = await ReadFileTool().run(
-                        tmp,
+                        temp_dir,
                         {"path": "large-line.txt", "offset": 1, "limit": 1},
                     )
 
@@ -714,8 +714,8 @@ class ReadFileToolTests(unittest.TestCase):
         self,
     ) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                path = os.path.join(tmp, "many-lines.txt")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                path = os.path.join(temp_dir, "many-lines.txt")
                 with open(path, "w", encoding="utf-8") as file_handle:
                     file_handle.write("one\ntwo\nthree\n")
 
@@ -725,7 +725,7 @@ class ReadFileToolTests(unittest.TestCase):
                     5,
                 ):
                     result = await ReadFileTool().run(
-                        tmp, {"path": "many-lines.txt", "offset": 2},
+                        temp_dir, {"path": "many-lines.txt", "offset": 2},
                     )
 
                 self.assertEqual(
@@ -741,10 +741,10 @@ class BashToolTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX process group behavior")
     def test_cancel_kills_child_process_group(self) -> None:
         async def run() -> str:
-            with tempfile.TemporaryDirectory() as tmp:
-                pid_path = os.path.join(tmp, "child.pid")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                pid_path = os.path.join(temp_dir, "child.pid")
                 task = asyncio.create_task(BashTool().run(
-                    tmp,
+                    temp_dir,
                     {"command": "sleep 30 & echo $! > child.pid; wait"},
                 ))
                 child_pid = await cancel_after_delay_and_read_pid(task, pid_path)
@@ -759,10 +759,10 @@ class BashToolTests(unittest.TestCase):
     def test_cancel_kills_child_after_shell_exits(self) -> None:
         """A background child can keep the shell's stdout pipe open alone."""
         async def run() -> str:
-            with tempfile.TemporaryDirectory() as tmp:
-                pid_path = os.path.join(tmp, "child.pid")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                pid_path = os.path.join(temp_dir, "child.pid")
                 task = asyncio.create_task(BashTool().run(
-                    tmp,
+                    temp_dir,
                     {
                         # Don't wait: shell exits while the child keeps the pipe.
                         "command": "sleep 30 & echo $! > child.pid",
@@ -856,23 +856,23 @@ class DiscoveryToolTests(unittest.TestCase):
 
     def test_glob_skips_generated_dirs_unless_explicit(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                os.makedirs(os.path.join(tmp, ".venv", "pkg"))
-                with open(os.path.join(tmp, "app.py"), "w", encoding="utf-8") as file_handle:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                os.makedirs(os.path.join(temp_dir, ".venv", "pkg"))
+                with open(os.path.join(temp_dir, "app.py"), "w", encoding="utf-8") as file_handle:
                     file_handle.write("print('app')\n")
                 with open(
-                    os.path.join(tmp, ".venv", "pkg", "hidden.py"),
+                    os.path.join(temp_dir, ".venv", "pkg", "hidden.py"),
                     "w",
                     encoding="utf-8",
                 ) as file_handle:
                     file_handle.write("print('hidden')\n")
 
-                result = await GlobTool().run(tmp, {"pattern": "**/*.py"})
+                result = await GlobTool().run(temp_dir, {"pattern": "**/*.py"})
                 self.assertIn("app.py", result.splitlines())
                 self.assertNotIn(".venv/pkg/hidden.py", result)
 
                 explicit = await GlobTool().run(
-                    tmp, {"pattern": ".venv/**/*.py"},
+                    temp_dir, {"pattern": ".venv/**/*.py"},
                 )
                 self.assertIn(".venv/pkg/hidden.py", explicit.splitlines())
 
@@ -880,23 +880,23 @@ class DiscoveryToolTests(unittest.TestCase):
 
     def test_grep_skips_generated_dirs_unless_path_targets_them(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                os.makedirs(os.path.join(tmp, ".cozter", "sessions"))
-                with open(os.path.join(tmp, "app.py"), "w", encoding="utf-8") as file_handle:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                os.makedirs(os.path.join(temp_dir, ".cozter", "sessions"))
+                with open(os.path.join(temp_dir, "app.py"), "w", encoding="utf-8") as file_handle:
                     file_handle.write("needle in app\n")
                 with open(
-                    os.path.join(tmp, ".cozter", "sessions", "state.json"),
+                    os.path.join(temp_dir, ".cozter", "sessions", "state.json"),
                     "w",
                     encoding="utf-8",
                 ) as file_handle:
                     file_handle.write("needle in state\n")
 
-                result = await GrepTool().run(tmp, {"pattern": "needle"})
+                result = await GrepTool().run(temp_dir, {"pattern": "needle"})
                 self.assertIn("app.py:1: needle in app", result)
                 self.assertNotIn(".cozter/sessions/state.json", result)
 
                 explicit = await GrepTool().run(
-                    tmp, {"pattern": "needle", "path": ".cozter"},
+                    temp_dir, {"pattern": "needle", "path": ".cozter"},
                 )
                 self.assertIn(
                     ".cozter/sessions/state.json:1: needle in state",
@@ -906,8 +906,8 @@ class DiscoveryToolTests(unittest.TestCase):
         asyncio.run(run())
 
     def test_grep_skips_non_regular_files_before_opening_them(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "special")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "special")
             with open(path, "w", encoding="utf-8") as file_handle:
                 file_handle.write("needle\n")
 
@@ -923,28 +923,28 @@ class DiscoveryToolTests(unittest.TestCase):
                 mock.patch("builtins.open", side_effect=AssertionError),
             ):
                 result = GrepTool._scan(
-                    tmp, tmp, "**/*", re.compile("needle"), 10,
+                    temp_dir, temp_dir, "**/*", re.compile("needle"), 10,
                 )
 
             self.assertEqual(result, [])
 
     def test_grep_reaps_catastrophic_regex_worker_on_cancel(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                path = os.path.join(tmp, "slow.txt")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                path = os.path.join(temp_dir, "slow.txt")
                 with open(path, "w", encoding="utf-8") as file_handle:
                     file_handle.write("a" * 30_000 + "!")
                 workers = []
-                start_worker = grep_mod._start_scan_worker
+                start_worker = grep_module._start_scan_worker
 
                 def record_worker(*args):
-                    proc, conn = start_worker(*args)
-                    workers.append(proc)
-                    return proc, conn
+                    process, connection = start_worker(*args)
+                    workers.append(process)
+                    return process, connection
 
-                with mock.patch.object(grep_mod, "_start_scan_worker", record_worker):
+                with mock.patch.object(grep_module, "_start_scan_worker", record_worker):
                     task = asyncio.create_task(GrepTool().run(
-                        tmp, {"pattern": "(a+)+$"},
+                        temp_dir, {"pattern": "(a+)+$"},
                     ))
                     try:
                         await asyncio.sleep(0.1)
@@ -969,13 +969,13 @@ class DiscoveryToolTests(unittest.TestCase):
         self,
     ) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                path = os.path.join(tmp, "note.txt")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                path = os.path.join(temp_dir, "note.txt")
                 with open(path, "w", encoding="utf-8") as file_handle:
                     file_handle.write("alpha beta beta")
 
                 result = await MultiEditTool().run(
-                    tmp,
+                    temp_dir,
                     {
                         "path": "note.txt",
                         "edits": [
@@ -1006,11 +1006,11 @@ class ConfirmPermissionGateTests(unittest.TestCase):
     """Permission gates expose only the intended tool surface."""
 
     def _execute(
-        self, name: str, args: dict, approval: str, ws: str,
+        self, name: str, args: dict, approval: str, workspace_path: str,
     ) -> str:
         events: list[dict] = []
         return asyncio.run(
-            agent_tools.execute_tool(name, args, ws, approval, events.append)
+            agent_tools.execute_tool(name, args, workspace_path, approval, events.append)
         )
 
     def test_confirm_blocks_colliding_plugin_but_allows_builtin(self) -> None:
@@ -1032,13 +1032,13 @@ class ConfirmPermissionGateTests(unittest.TestCase):
                 self.was_run = True
                 return "plugin ran"
 
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "note.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "note.txt")
             with open(path, "w", encoding="utf-8") as file_handle:
                 file_handle.write("builtin content")
 
             builtin_result = self._execute(
-                "read_file", {"path": "note.txt"}, "confirm", tmp,
+                "read_file", {"path": "note.txt"}, "confirm", temp_dir,
             )
             self.assertEqual(builtin_result, "builtin content")
 
@@ -1060,7 +1060,7 @@ class ConfirmPermissionGateTests(unittest.TestCase):
                 "read_file": plugin,
             }
             try:
-                result = self._execute("read_file", {}, "confirm", tmp)
+                result = self._execute("read_file", {}, "confirm", temp_dir)
             finally:
                 agent_tools.TOOLS_BY_NAME = original_tools
 
@@ -1070,13 +1070,13 @@ class ConfirmPermissionGateTests(unittest.TestCase):
     def test_auto_blocks_direct_host_shell(self) -> None:
         """A stray HTTP tool call must not bypass the auto-mode schema."""
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                target = os.path.join(tmp, "should-not-exist")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                target = os.path.join(temp_dir, "should-not-exist")
                 events: list[dict] = []
                 result = await agent_tools.execute_tool(
                     "bash",
                     {"command": "touch should-not-exist"},
-                    tmp,
+                    temp_dir,
                     "auto",
                     events.append,
                 )
@@ -1089,8 +1089,8 @@ class ConfirmPermissionGateTests(unittest.TestCase):
 
     def test_auto_keeps_unknown_tool_response(self) -> None:
         """The full-only gate applies only to registered tools."""
-        with tempfile.TemporaryDirectory() as tmp:
-            result = self._execute("not_a_real_tool", {}, "auto", tmp)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            result = self._execute("not_a_real_tool", {}, "auto", temp_dir)
         self.assertEqual(result, "Unknown tool: not_a_real_tool")
 
     def test_read_only_schema_excludes_mutating_tools(self) -> None:
@@ -1204,12 +1204,12 @@ class TreeToolTests(unittest.TestCase):
 
     def test_tree_depth_limits_recursion(self) -> None:
         async def run() -> None:
-            with tempfile.TemporaryDirectory() as tmp:
-                os.makedirs(os.path.join(tmp, "a", "b", "c"))
-                self._touch(os.path.join(tmp, "a", "b", "c", "deep.py"))
-                out = await TreeTool().run(tmp, {"depth": 1})
-                self.assertIn("a/", out)
-                self.assertNotIn("deep.py", out)
+            with tempfile.TemporaryDirectory() as temp_dir:
+                os.makedirs(os.path.join(temp_dir, "a", "b", "c"))
+                self._touch(os.path.join(temp_dir, "a", "b", "c", "deep.py"))
+                output = await TreeTool().run(temp_dir, {"depth": 1})
+                self.assertIn("a/", output)
+                self.assertNotIn("deep.py", output)
 
         asyncio.run(run())
 
@@ -1220,97 +1220,97 @@ class ApplyPatchToolTests(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as file_handle:
             file_handle.write(text)
 
-    def _run(self, ws: str, patch: str) -> str:
-        return asyncio.run(ApplyPatchTool().run(ws, {"patch": patch}))
+    def _run(self, workspace_path: str, patch: str) -> str:
+        return asyncio.run(ApplyPatchTool().run(workspace_path, {"patch": patch}))
 
     def test_modify_preserves_crlf_line_endings(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "windows.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "windows.txt")
             with open(target_path, "wb") as file_handle:
                 file_handle.write(b"line1\r\nline2\r\n")
 
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- a/windows.txt\n+++ b/windows.txt\n"
                 "@@ -1,2 +1,2 @@\n line1\n-line2\n+changed\n"
             ))
 
-            self.assertIn("applied", out)
+            self.assertIn("applied", output)
             with open(target_path, "rb") as file_handle:
                 self.assertEqual(file_handle.read(), b"line1\r\nchanged\r\n")
 
     def test_modify_applies_requested_final_newline_state(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "newline.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "newline.txt")
             with open(target_path, "wb") as file_handle:
                 file_handle.write(b"old\n")
 
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- a/newline.txt\n+++ b/newline.txt\n"
                 "@@ -1 +1 @@\n-old\n+tail\n"
                 "\\ No newline at end of file\n"
             ))
 
-            self.assertIn("applied", out)
+            self.assertIn("applied", output)
             with open(target_path, "rb") as file_handle:
                 self.assertEqual(file_handle.read(), b"tail")
 
     def test_modify_can_restore_a_final_newline(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "newline.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "newline.txt")
             with open(target_path, "wb") as file_handle:
                 file_handle.write(b"old")
 
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- a/newline.txt\n+++ b/newline.txt\n"
                 "@@ -1 +1 @@\n-old\n"
                 "\\ No newline at end of file\n+tail\n"
             ))
 
-            self.assertIn("applied", out)
+            self.assertIn("applied", output)
             with open(target_path, "rb") as file_handle:
                 self.assertEqual(file_handle.read(), b"tail\n")
 
     def test_create_rejects_an_old_side_for_dev_null(self) -> None:
         """Malformed creation diffs must not silently discard old-side text."""
-        with tempfile.TemporaryDirectory() as tmp:
-            created = os.path.join(tmp, "new.txt")
-            out = self._run(tmp, (
+        with tempfile.TemporaryDirectory() as temp_dir:
+            created = os.path.join(temp_dir, "new.txt")
+            output = self._run(temp_dir, (
                 "--- /dev/null\n+++ b/new.txt\n"
                 "@@ -1 +1 @@\n-old-side-must-not-exist\n+new\n"
             ))
 
-            self.assertIn("could not parse patch", out)
-            self.assertIn("creation hunk", out)
+            self.assertIn("could not parse patch", output)
+            self.assertIn("creation hunk", output)
             self.assertFalse(os.path.exists(created))
 
     def test_create_preserves_requested_missing_final_newline(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            created = os.path.join(tmp, "new.txt")
-            out = self._run(tmp, (
+        with tempfile.TemporaryDirectory() as temp_dir:
+            created = os.path.join(temp_dir, "new.txt")
+            output = self._run(temp_dir, (
                 "--- /dev/null\n+++ b/new.txt\n"
                 "@@ -0,0 +1 @@\n+tail\n"
                 "\\ No newline at end of file\n"
             ))
 
-            self.assertIn("created", out)
+            self.assertIn("created", output)
             with open(created, "rb") as file_handle:
                 self.assertEqual(file_handle.read(), b"tail")
 
     def test_create_does_not_overwrite_existing_file(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "existing.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "existing.txt")
             self._write(target_path, "keep me\n")
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- /dev/null\n+++ b/existing.txt\n"
                 "@@ -0,0 +1 @@\n+replacement\n"
             ))
-            self.assertIn("already exists", out)
+            self.assertIn("already exists", output)
             with open(target_path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "keep me\n")
 
     def test_create_keeps_target_absent_when_atomic_create_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "new.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "new.txt")
             patch = (
                 "--- /dev/null\n+++ b/new.txt\n"
                 "@@ -0,0 +1 @@\n+new content\n"
@@ -1320,7 +1320,7 @@ class ApplyPatchToolTests(unittest.TestCase):
                 "Cozter.agent_tools.base.os.link",
                 side_effect=OSError("simulated link failure"),
             ):
-                result = self._run(tmp, patch)
+                result = self._run(temp_dir, patch)
 
             self.assertIn("new.txt: failed", result)
             self.assertIn("simulated link failure", result)
@@ -1329,41 +1329,41 @@ class ApplyPatchToolTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "POSIX mode/umask semantics")
     def test_create_uses_normal_file_creation_mode(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             previous_umask = os.umask(0o027)
             try:
-                out = self._run(tmp, (
+                output = self._run(temp_dir, (
                     "--- /dev/null\n+++ b/new.txt\n"
                     "@@ -0,0 +1 @@\n+new content\n"
                 ))
             finally:
                 os.umask(previous_umask)
 
-            self.assertIn("created", out)
+            self.assertIn("created", output)
             self.assertEqual(
-                stat.S_IMODE(os.stat(os.path.join(tmp, "new.txt")).st_mode),
+                stat.S_IMODE(os.stat(os.path.join(temp_dir, "new.txt")).st_mode),
                 0o640,
             )
 
     def test_create_falls_back_when_hard_links_are_unsupported(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "new.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "new.txt")
             with mock.patch(
                 "Cozter.agent_tools.base.os.link",
                 side_effect=OSError(errno.EOPNOTSUPP, "unsupported"),
             ):
-                out = self._run(tmp, (
+                output = self._run(temp_dir, (
                     "--- /dev/null\n+++ b/new.txt\n"
                     "@@ -0,0 +1 @@\n+fallback content\n"
                 ))
 
-            self.assertIn("created", out)
+            self.assertIn("created", output)
             with open(target_path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "fallback content\n")
 
     def test_create_does_not_clobber_concurrent_creator(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "new.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "new.txt")
             patch = (
                 "--- /dev/null\n+++ b/new.txt\n"
                 "@@ -0,0 +1 @@\n+patch content\n"
@@ -1378,172 +1378,172 @@ class ApplyPatchToolTests(unittest.TestCase):
                 "Cozter.agent_tools.base.os.link",
                 side_effect=concurrent_create,
             ):
-                out = self._run(tmp, patch)
+                output = self._run(temp_dir, patch)
 
-            self.assertIn("already exists", out)
+            self.assertIn("already exists", output)
             with open(target_path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "other writer\n")
 
     def test_delete_requires_matching_hunk(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "keep.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "keep.txt")
             self._write(target_path, "actual content\n")
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- a/keep.txt\n+++ /dev/null\n"
                 "@@ -1 +0,0 @@\n-expected content\n"
             ))
-            self.assertIn("did not apply", out)
-            self.assertIn("not deleted", out)
+            self.assertIn("did not apply", output)
+            self.assertIn("not deleted", output)
             with open(target_path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "actual content\n")
 
     def test_context_not_found_leaves_file_unchanged(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "c.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "c.txt")
             self._write(target_path, "alpha\nbeta\n")
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- a/c.txt\n+++ b/c.txt\n@@ -1,2 +1,2 @@\n"
                 " nonexistent-context\n-beta\n+gamma\n"
             ))
-            self.assertIn("did not apply", out)
+            self.assertIn("did not apply", output)
             with open(target_path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "alpha\nbeta\n")
 
     def test_incomplete_hunk_is_rejected_without_partial_edit(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "partial.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "partial.txt")
             self._write(target_path, "old\nsecond\n")
 
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- a/partial.txt\n+++ b/partial.txt\n"
                 "@@ -1,2 +1,2 @@\n-old\n+new\n"
             ))
 
-            self.assertIn("could not parse patch", out)
-            self.assertIn("line counts", out)
+            self.assertIn("could not parse patch", output)
+            self.assertIn("line counts", output)
             with open(target_path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "old\nsecond\n")
 
     def test_overlong_hunk_is_rejected_without_dropping_body_lines(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "overlong.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "overlong.txt")
             self._write(target_path, "old\n")
 
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- a/overlong.txt\n+++ b/overlong.txt\n"
                 "@@ -1 +1 @@\n-old\n+new\n+silently-dropped-before\n"
             ))
 
-            self.assertIn("could not parse patch", out)
-            self.assertIn("more body lines", out)
+            self.assertIn("could not parse patch", output)
+            self.assertIn("more body lines", output)
             with open(target_path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "old\n")
 
     def test_overlong_hunk_rejects_header_like_deleted_content(self) -> None:
         """An extra deletion must not be mistaken for a new file header."""
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "overlong.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "overlong.txt")
             self._write(target_path, "keep\n-- extra\n")
 
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- a/overlong.txt\n+++ b/overlong.txt\n"
                 "@@ -1 +1 @@\n keep\n--- extra\n"
             ))
 
-            self.assertIn("could not parse patch", out)
-            self.assertIn("more body lines", out)
+            self.assertIn("could not parse patch", output)
+            self.assertIn("more body lines", output)
             with open(target_path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "keep\n-- extra\n")
 
     def test_overlong_hunk_rejects_header_like_added_content(self) -> None:
         """An extra addition must not be mistaken for a new file header."""
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "overlong.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "overlong.txt")
             self._write(target_path, "keep\n")
 
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- a/overlong.txt\n+++ b/overlong.txt\n"
                 "@@ -1 +1 @@\n keep\n+++ extra\n"
             ))
 
-            self.assertIn("could not parse patch", out)
-            self.assertIn("more body lines", out)
+            self.assertIn("could not parse patch", output)
+            self.assertIn("more body lines", output)
             with open(target_path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "keep\n")
 
     def test_overlong_hunk_rejects_header_like_body_pair(self) -> None:
         """A fake paired header without a hunk must not be discarded."""
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "overlong.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "overlong.txt")
             self._write(target_path, "keep\n-- old marker\n++ new marker\n")
 
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- a/overlong.txt\n+++ b/overlong.txt\n"
                 "@@ -1 +1 @@\n keep\n"
                 "--- old marker\n+++ new marker\n"
             ))
 
-            self.assertIn("could not parse patch", out)
-            self.assertIn("missing a hunk", out)
+            self.assertIn("could not parse patch", output)
+            self.assertIn("missing a hunk", output)
             with open(target_path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "keep\n-- old marker\n++ new marker\n")
 
     def test_completed_hunk_allows_a_following_file_header_pair(self) -> None:
         """A genuine second-file diff remains valid after a completed hunk."""
-        with tempfile.TemporaryDirectory() as tmp:
-            first = os.path.join(tmp, "first.txt")
-            second = os.path.join(tmp, "second.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            first = os.path.join(temp_dir, "first.txt")
+            second = os.path.join(temp_dir, "second.txt")
             self._write(first, "old first\n")
             self._write(second, "old second\n")
 
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- a/first.txt\n+++ b/first.txt\n"
                 "@@ -1 +1 @@\n-old first\n+new first\n"
                 "--- a/second.txt\n+++ b/second.txt\n"
                 "@@ -1 +1 @@\n-old second\n+new second\n"
             ))
 
-            self.assertEqual(out.count("applied 1 hunk"), 2)
+            self.assertEqual(output.count("applied 1 hunk"), 2)
             with open(first, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "new first\n")
             with open(second, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "new second\n")
 
     def test_overlong_hunk_number_is_reported_as_invalid_patch(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            out = self._run(tmp, (
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = self._run(temp_dir, (
                 "--- /dev/null\n+++ b/new.txt\n"
                 f"@@ -0,0 +1,{('9' * 5_000)} @@\n+new\n"
             ))
 
-            self.assertIn("could not parse patch", out)
-            self.assertIn("invalid line count", out)
-            self.assertFalse(os.path.exists(os.path.join(tmp, "new.txt")))
+            self.assertIn("could not parse patch", output)
+            self.assertIn("invalid line count", output)
+            self.assertFalse(os.path.exists(os.path.join(temp_dir, "new.txt")))
 
     def test_fuzzy_trailing_whitespace(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "w.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "w.txt")
             # Fuzzy fallback still applies without trailing spaces.
             self._write(target_path, "keep  \ndrop\n")
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- a/w.txt\n+++ b/w.txt\n@@ -1,2 +1,1 @@\n keep\n-drop\n"
             ))
-            self.assertIn("applied", out)
+            self.assertIn("applied", output)
             with open(target_path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "keep\n")
 
     def test_file_header_markers_inside_hunk_are_content(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target_path = os.path.join(tmp, "markers.txt")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target_path = os.path.join(temp_dir, "markers.txt")
             self._write(target_path, "-- old marker\nplain\n")
-            out = self._run(tmp, (
+            output = self._run(temp_dir, (
                 "--- a/markers.txt\n+++ b/markers.txt\n"
                 "@@ -1,2 +1,2 @@\n"
                 "--- old marker\n"
                 "+++ new marker\n"
                 " plain\n"
             ))
-            self.assertIn("applied", out)
+            self.assertIn("applied", output)
             with open(target_path, encoding="utf-8") as file_handle:
                 self.assertEqual(file_handle.read(), "++ new marker\nplain\n")
 

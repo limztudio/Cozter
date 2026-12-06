@@ -54,7 +54,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _preserve_personal_skill_roots(env: dict[str, str]) -> None:
+def _preserve_personal_skill_roots(environment: dict[str, str]) -> None:
     """Retain personal skills when session isolation replaces COPILOT_HOME."""
     source_home = os.environ.get("COPILOT_HOME") or os.path.join(
         os.path.expanduser("~"), ".copilot",
@@ -64,14 +64,14 @@ def _preserve_personal_skill_roots(env: dict[str, str]) -> None:
         return
     # This is Copilot's documented skills-only search path. It grants no
     # additional shell/file permissions and does not share session history.
-    directories = [part.strip() for part in env.get("COPILOT_SKILLS_DIRS", "").split(",") if part.strip()]
+    directories = [part.strip() for part in environment.get("COPILOT_SKILLS_DIRS", "").split(",") if part.strip()]
     normalized = {os.path.normcase(os.path.realpath(part)) for part in directories}
     if os.path.normcase(os.path.realpath(personal_skills)) not in normalized:
         if "," in personal_skills:
             logger.warning("Personal Copilot skills path contains a comma; use the shared skill catalog to read it")
             return
         directories.append(personal_skills)
-    env["COPILOT_SKILLS_DIRS"] = ",".join(directories)
+    environment["COPILOT_SKILLS_DIRS"] = ",".join(directories)
 
 
 def _native_copilot_home(record: "execution_state.ExecutionRecord") -> str:
@@ -322,15 +322,15 @@ class CopilotBackend(Backend):
             logger.debug("copilot not on PATH; model picker is auto-only")
             return None
         prefix = executable_command(self.executable)
-        proc: subprocess.Popen[str] | None = None
+        process: subprocess.Popen[str] | None = None
         reader: threading.Thread | None = None
         reader_stop = threading.Event()
         isolated_home: str | None = None
         try:
             isolated_home = _create_isolated_copilot_home()
-            env = os.environ.copy()
-            env["COPILOT_HOME"] = isolated_home
-            proc = subprocess.Popen(
+            environment = os.environ.copy()
+            environment["COPILOT_HOME"] = isolated_home
+            process = subprocess.Popen(
                 [
                     *prefix,
                     "--acp",
@@ -348,12 +348,12 @@ class CopilotBackend(Backend):
                 encoding="utf-8",
                 errors="replace",
                 cwd=workspace_path,
-                env=env,
+                env=environment,
                 # Retain group ownership even if the catalog parent exits
                 # before a descendant releases the captured stdout pipe.
                 start_new_session=os.name != "nt",
             )
-            if proc.stdout is None:
+            if process.stdout is None:
                 logger.debug("copilot ACP started without stdout")
                 return None
 
@@ -363,7 +363,7 @@ class CopilotBackend(Backend):
             )
             pending_reader = threading.Thread(
                 target=_read_acp_stdout,
-                args=(proc.stdout, messages, reader_stop),
+                args=(process.stdout, messages, reader_stop),
                 daemon=True,
             )
             pending_reader.start()
@@ -371,7 +371,7 @@ class CopilotBackend(Backend):
             deadline = time.monotonic() + _MODEL_DISCOVERY_TIMEOUT_SEC
 
             initialized = _acp_request(
-                proc,
+                process,
                 messages,
                 request_id=1,
                 method="initialize",
@@ -388,12 +388,12 @@ class CopilotBackend(Backend):
             if initialized is None:
                 logger.debug("copilot ACP initialization did not succeed")
                 return None
-            if not _acp_notification(proc, "initialized", {}):
+            if not _acp_notification(process, "initialized", {}):
                 logger.debug("copilot ACP initialized notification failed")
                 return None
 
             session = _acp_request(
-                proc,
+                process,
                 messages,
                 request_id=2,
                 method="session/new",
@@ -413,7 +413,7 @@ class CopilotBackend(Backend):
 
             # Catalog-only session: free session resources when supported.
             _close_acp_session_if_supported(
-                proc,
+                process,
                 messages,
                 initialized,
                 session,
@@ -425,9 +425,9 @@ class CopilotBackend(Backend):
             return None
         finally:
             try:
-                if proc is not None:
+                if process is not None:
                     _stop_acp_process(
-                        proc, kill_tree=True, reader=reader, reader_stop=reader_stop,
+                        process, kill_tree=True, reader=reader, reader_stop=reader_stop,
                     )
             finally:
                 if isolated_home is not None:
@@ -470,7 +470,7 @@ class CopilotBackend(Backend):
             if self.supports_vision and not compaction else []
         )
         prefix = executable_command(self.executable)
-        cmd: list[str] = [
+        command: list[str] = [
             *prefix,
             "--output-format",
             "json",
@@ -478,16 +478,16 @@ class CopilotBackend(Backend):
             # Keep this private session local; never export it remotely.
             "--sync-session=off",
         ]
-        self.append_launch_options(cmd, model, effort, approval)
+        self.append_launch_options(command, model, effort, approval)
         if native_id is not None:
-            cmd += ["--resume", native_id]
+            command += ["--resume", native_id]
         elif record is not None:
             candidate_id = str(uuid.uuid4())
-            cmd += ["--session-id", candidate_id]
+            command += ["--session-id", candidate_id]
             await record.save(native_candidate_session_id=candidate_id)
 
         for image_path in image_paths:
-            cmd += ["--attachment", image_path]
+            command += ["--attachment", image_path]
 
         isolated_home = (
             native_home if native_home is not None
@@ -500,32 +500,32 @@ class CopilotBackend(Backend):
                               native_resume_attempted=native_id is not None,
                               native_tools_started=False, native_resume_unavailable=False)
         try:
-            env = os.environ.copy()
-            _preserve_personal_skill_roots(env)
-            env["COPILOT_HOME"] = isolated_home
-            proc = await create_prompt_subprocess(
-                cmd, prompt,
+            environment = os.environ.copy()
+            _preserve_personal_skill_roots(environment)
+            environment["COPILOT_HOME"] = isolated_home
+            process = await create_prompt_subprocess(
+                command, prompt,
                 cwd=workspace_path,
-                env=env,
+                env=environment,
             )
         except BaseException:
             if record is None:
                 _remove_isolated_copilot_home(isolated_home)
             elif private_home is not None:
-                # Durable turns never run cleanup_process for a proc that
+                # Durable turns never run cleanup_process for a process that
                 # was never spawned; remove the private home we created.
                 _remove_isolated_copilot_home(private_home)
             raise
 
         if record is None:
-            self._process_homes.remember(proc, isolated_home)
-        return proc
+            self._process_homes.remember(process, isolated_home)
+        return process
 
     async def cleanup_process(
-        self, proc: asyncio.subprocess.Process,
+        self, process: asyncio.subprocess.Process,
     ) -> None:
         """Remove this launch's private Copilot home after it exits."""
-        home = self._process_homes.pop(proc)
+        home = self._process_homes.pop(process)
         if home is not None:
             await asyncio.to_thread(_remove_isolated_copilot_home, home)
 
@@ -712,7 +712,7 @@ def _catalog_model_ids(values: object, *, key: str) -> tuple[str, ...]:
 def _poll_acp_lines(stdout: object, stop: threading.Event) -> Iterator[str]:
     """Read POSIX pipes without holding a buffered readline lock indefinitely."""
     try:
-        fd = getattr(stdout, "fileno")()
+        file_descriptor = getattr(stdout, "fileno")()
     except (AttributeError, OSError, ValueError):
         # In-memory streams used by offline protocol fixtures are finite.
         readline = getattr(stdout, "readline", None)
@@ -722,11 +722,11 @@ def _poll_acp_lines(stdout: object, stop: threading.Event) -> Iterator[str]:
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     pending = ""
     with selectors.DefaultSelector() as selector:
-        selector.register(fd, selectors.EVENT_READ)
+        selector.register(file_descriptor, selectors.EVENT_READ)
         while not stop.is_set():
             if not selector.select(timeout=0.1):
                 continue
-            data = os.read(fd, 64 * 1024)
+            data = os.read(file_descriptor, 64 * 1024)
             pending += decoder.decode(data, final=not data)
             while "\n" in pending:
                 line, pending = pending.split("\n", 1)
@@ -788,23 +788,23 @@ def _read_acp_stdout(
             pass
 
 
-def _write_acp_message(proc: subprocess.Popen[str], message: dict) -> bool:
+def _write_acp_message(process: subprocess.Popen[str], message: dict) -> bool:
     """Write and flush one JSON-RPC message to the catalog-only process."""
-    if proc.stdin is None:
+    if process.stdin is None:
         return False
     try:
-        proc.stdin.write(json.dumps(message) + "\n")
-        proc.stdin.flush()
+        process.stdin.write(json.dumps(message) + "\n")
+        process.stdin.flush()
     except (BrokenPipeError, OSError):
         return False
     return True
 
 
 def _acp_notification(
-    proc: subprocess.Popen[str], method: str, params: dict,
+    process: subprocess.Popen[str], method: str, params: dict,
 ) -> bool:
     """Send an ACP notification (a JSON-RPC message without an id)."""
-    return _write_acp_message(proc, {
+    return _write_acp_message(process, {
         "jsonrpc": "2.0",
         "method": method,
         "params": params,
@@ -812,7 +812,7 @@ def _acp_notification(
 
 
 def _acp_request(
-    proc: subprocess.Popen[str],
+    process: subprocess.Popen[str],
     messages: queue.Queue[str | None],
     *,
     request_id: int,
@@ -821,7 +821,7 @@ def _acp_request(
     deadline: float | None = None,
 ) -> dict | None:
     """Send one ACP request and return its object result before timeout."""
-    if not _write_acp_message(proc, {
+    if not _write_acp_message(process, {
         "jsonrpc": "2.0",
         "id": request_id,
         "method": method,
@@ -852,12 +852,12 @@ def _acp_request(
             return result if isinstance(result, dict) else None
         # Handshake needs no request; reject explicitly.
         if "method" in message and "id" in message:
-            _reject_acp_request(proc, message.get("id"))
+            _reject_acp_request(process, message.get("id"))
     return None
 
 
-def _reject_acp_request(proc: subprocess.Popen[str], request_id: object) -> None:
-    _write_acp_message(proc, {
+def _reject_acp_request(process: subprocess.Popen[str], request_id: object) -> None:
+    _write_acp_message(process, {
         "jsonrpc": "2.0",
         "id": request_id,
         "error": {
@@ -868,7 +868,7 @@ def _reject_acp_request(proc: subprocess.Popen[str], request_id: object) -> None
 
 
 def _close_acp_session_if_supported(
-    proc: subprocess.Popen[str],
+    process: subprocess.Popen[str],
     messages: queue.Queue[str | None],
     initialized: dict,
     session: dict,
@@ -889,7 +889,7 @@ def _close_acp_session_if_supported(
     if not isinstance(session_id, str) or not session_id:
         return
     _acp_request(
-        proc,
+        process,
         messages,
         request_id=3,
         method="session/close",
@@ -899,19 +899,19 @@ def _close_acp_session_if_supported(
 
 
 def _stop_acp_process(
-    proc: subprocess.Popen[str], *, kill_tree: bool = False,
+    process: subprocess.Popen[str], *, kill_tree: bool = False,
     reader: threading.Thread | None = None,
     reader_stop: threading.Event | None = None,
 ) -> None:
     """Close and terminate a short-lived catalog-only ACP process."""
-    if proc.stdin is not None:
+    if process.stdin is not None:
         try:
-            proc.stdin.close()
+            process.stdin.close()
         except OSError:
             pass
     tree_stopped = False
     if kill_tree:
-        pid = getattr(proc, "pid", None)
+        pid = getattr(process, "pid", None)
         if os.name == "nt":
             # Shims can own the real child.
             tree_stopped = terminate_windows_process_tree(pid)
@@ -922,14 +922,14 @@ def _stop_acp_process(
             except (ProcessLookupError, PermissionError, OSError):
                 pass
     try:
-        # taskkill is async: still wait on the real proc.
-        if proc.poll() is None and not tree_stopped:
-            proc.terminate()
-        proc.wait(timeout=2)
+        # taskkill is async: still wait on the real process.
+        if process.poll() is None and not tree_stopped:
+            process.terminate()
+        process.wait(timeout=2)
     except (OSError, subprocess.TimeoutExpired):
         try:
-            proc.kill()
-            proc.wait(timeout=2)
+            process.kill()
+            process.wait(timeout=2)
         except (OSError, subprocess.TimeoutExpired):
             pass
     if reader_stop is not None:
@@ -938,7 +938,7 @@ def _stop_acp_process(
         reader.join(timeout=2)
     # A Windows descendant outside the original tree can retain stdout. Its
     # daemon reader owns closure; never acquire its buffered lock here.
-    streams = (proc.stderr,) if reader is not None else (proc.stdout, proc.stderr)
+    streams = (process.stderr,) if reader is not None else (process.stdout, process.stderr)
     for stream in streams:
         if stream is not None:
             try:

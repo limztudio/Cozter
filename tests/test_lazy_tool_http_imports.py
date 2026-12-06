@@ -12,15 +12,15 @@ import unittest
 
 class LazyToolHttpImportTests(unittest.TestCase):
     def run_fresh(self, source, *, check_empty_stderr: bool = False):
-        env = os.environ.copy()
-        env["PYTHONPATH"] = os.pathsep.join(
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = os.pathsep.join(
             entry for entry in (str(Path(__file__).resolve().parents[2]),
-                                env.get("PYTHONPATH", "")) if entry
+                                environment.get("PYTHONPATH", "")) if entry
         )
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(
                 [sys.executable, "-B", "-c", textwrap.dedent(source)],
-                cwd=directory, env=env, capture_output=True, text=True, encoding="utf-8",
+                cwd=directory, env=environment, capture_output=True, text=True, encoding="utf-8",
                 timeout=10,
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -55,10 +55,10 @@ class LazyToolHttpImportTests(unittest.TestCase):
         """)
 
     def test_skill_command_help_stays_cold_and_does_not_create_workspace_state(self):
-        env = os.environ.copy()
-        env["PYTHONPATH"] = os.pathsep.join(
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = os.pathsep.join(
             entry for entry in (str(Path(__file__).resolve().parents[2]),
-                                env.get("PYTHONPATH", "")) if entry
+                                environment.get("PYTHONPATH", "")) if entry
         )
         for name in ("list_skills", "read_skill"):
             with self.subTest(tool=name):
@@ -77,7 +77,7 @@ class LazyToolHttpImportTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as directory:
                     direct = subprocess.run(
                         [sys.executable, "-B", "-m", f"Cozter.agent_tools.builtin.{name}", "--help"],
-                        cwd=directory, env=env, capture_output=True, text=True,
+                        cwd=directory, env=environment, capture_output=True, text=True,
                         encoding="utf-8", timeout=10,
                     )
                 self.assertEqual(direct.returncode, 0, direct.stderr)
@@ -167,7 +167,10 @@ class LazyToolHttpImportTests(unittest.TestCase):
                 return _http_types.PublicResolver, _http_types.aiohttp
             with ThreadPoolExecutor(max_workers=8) as workers:
                 values = list(workers.map(first_use, range(8)))
-            assert all(all(a is b for a, b in zip(value, values[0])) for value in values)
+            assert all(
+                all(first is second for first, second in zip(value, values[0]))
+                for value in values
+            )
             import aiohttp
             from aiohttp.abc import AbstractResolver
             from aiohttp.resolver import DefaultResolver
@@ -178,7 +181,7 @@ class LazyToolHttpImportTests(unittest.TestCase):
             assert _http_types.PublicResolver is PublicResolver
             assert issubclass(PublicResolver, AbstractResolver)
             assert not inspect.isabstract(PublicResolver)
-            assert typing.get_type_hints(base.read_bounded_text)['resp'] is aiohttp.ClientResponse
+            assert typing.get_type_hints(base.read_bounded_text)['response'] is aiohttp.ClientResponse
             assert typing.get_type_hints(base.open_http_response)['return'] == AsyncIterator[aiohttp.ClientResponse]
             assert typing.get_type_hints(base.open_public_http_session)['return'] == AsyncIterator[aiohttp.ClientSession]
             assert typing.get_type_hints(base._PublicHttpPool.connector)['return'] is aiohttp.TCPConnector
@@ -201,7 +204,7 @@ class LazyToolHttpImportTests(unittest.TestCase):
             exec('from Cozter.agent_tools.base import *', namespace)
             assert 'aiohttp' not in sys.modules
             assert {'aiohttp', 'AbstractResolver', 'DefaultResolver', 'PublicResolver'}.isdisjoint(namespace)
-            hint = typing.get_type_hints(base.read_bounded_text)['resp']
+            hint = typing.get_type_hints(base.read_bounded_text)['response']
             import aiohttp
             assert hint is aiohttp.ClientResponse
         """)

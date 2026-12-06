@@ -10,7 +10,7 @@ share ``clean_title`` for trimming the model's output.
 import logging
 
 from . import backends_agent, session
-from . import workspace as workspace_mod
+from . import workspace as workspace_module
 from .agent_tools.owned_worker import run_owned_worker
 from .utils import run_internal_backend
 
@@ -61,7 +61,7 @@ async def maybe_auto_title(
     compaction path refreshes the title separately.
     """
     key = (
-        workspace_mod.canonicalize_workspace_path(workspace_path), session_id,
+        workspace_module.canonicalize_workspace_path(workspace_path), session_id,
     )
     if key in _IN_FLIGHT:
         return
@@ -76,7 +76,8 @@ async def maybe_auto_title(
         if not isinstance(messages, list):
             return
         if not any(
-            isinstance(msg, dict) and msg.get("role") == "assistant" for msg in messages
+            isinstance(message, dict) and message.get("role") == "assistant"
+            for message in messages
         ):
             return
         title = await generate(
@@ -85,7 +86,7 @@ async def maybe_auto_title(
         )
         if not title:
             return
-        async with workspace_mod.get_lock(workspace_path):
+        async with workspace_module.get_lock(workspace_path):
             if not await run_owned_worker(
                 _apply_auto_title, workspace_path, session_id, title,
             ):
@@ -164,12 +165,12 @@ async def generate(
     parts_len += (1 if parts_len else 0) + len("Recent messages:")
 
     message_budget = max(0, context_budget - parts_len - 1)
-    msg_lines = session.take_recent_messages(
+    message_lines = session.take_recent_messages(
         data.get("messages", []), message_budget,
     )
-    if not msg_lines:
+    if not message_lines:
         return None
-    parts.extend(msg_lines)
+    parts.extend(message_lines)
 
     full_prompt = prompt_prefix + "\n".join(parts)
 

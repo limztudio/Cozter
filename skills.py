@@ -484,9 +484,9 @@ def _atomic_write(path: Path, data: bytes, base: Path) -> None:
     _target(base, relative)
     path.parent.mkdir(parents=True, exist_ok=True)
     _target(base, relative)
-    fd, temporary = tempfile.mkstemp(prefix=".cozter-skill-", dir=path.parent)
+    file_descriptor, temporary = tempfile.mkstemp(prefix=".cozter-skill-", dir=path.parent)
     try:
-        with os.fdopen(fd, "wb") as stream:
+        with os.fdopen(file_descriptor, "wb") as stream:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())

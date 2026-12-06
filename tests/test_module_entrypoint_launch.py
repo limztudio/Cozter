@@ -10,7 +10,7 @@ import unittest
 from Cozter.tests.test_runtime_diagnostics import load_main_module
 
 
-class NativeLaunchContractTests(unittest.TestCase):
+class ModuleEntrypointLaunchTests(unittest.TestCase):
     def test_single_dash_cli_alias_is_rejected_and_current_flag_is_accepted(self):
         main = load_main_module()
         main._validate_launch_args(["--cli"])
@@ -19,17 +19,17 @@ class NativeLaunchContractTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
 
     def run_entrypoint(self, args):
-        env = os.environ.copy()
+        environment = os.environ.copy()
         # GitLab CI symlinks the checkout to a `Cozter` dir on PYTHONPATH;
         # replacing it would hide the package from child processes.
-        inherited_pythonpath = env.get("PYTHONPATH", "")
+        inherited_pythonpath = environment.get("PYTHONPATH", "")
         package_parent = str(Path(__file__).resolve().parents[2])
-        env["PYTHONPATH"] = os.pathsep.join(
+        environment["PYTHONPATH"] = os.pathsep.join(
             entry for entry in (package_parent, inherited_pythonpath) if entry
         )
         with tempfile.TemporaryDirectory() as directory:
             return subprocess.run(
-                [sys.executable, "-B", *args], cwd=directory, env=env,
+                [sys.executable, "-B", *args], cwd=directory, env=environment,
                 capture_output=True, text=True, timeout=10,
             )
 

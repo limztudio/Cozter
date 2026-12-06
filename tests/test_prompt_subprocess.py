@@ -87,11 +87,11 @@ class PromptSubprocessTests(unittest.IsolatedAsyncioTestCase):
 
         return files, mock.patch.object(process_launch.tempfile, "TemporaryFile", side_effect=create)
 
-    async def _finish_fixture(self, proc):
-        if proc.returncode is None:
-            await utils.kill_and_wait(proc)
-        utils.close_subprocess_pipe(proc, 1)
-        utils.close_subprocess_pipe(proc, 2)
+    async def _finish_fixture(self, process):
+        if process.returncode is None:
+            await utils.kill_and_wait(process)
+        utils.close_subprocess_pipe(process, 1)
+        utils.close_subprocess_pipe(process, 2)
 
     async def test_prompt_utf8_bytes_and_eof_survive_parent_file_close(self) -> None:
         script = (
@@ -105,19 +105,19 @@ class PromptSubprocessTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(prompt=prompt):
                 files, track = self._track_temporary_input()
                 with track:
-                    proc = await asyncio.wait_for(process_launch.create_prompt_subprocess(
+                    process = await asyncio.wait_for(process_launch.create_prompt_subprocess(
                         [_FIXTURE_PYTHON, "-B", "-c", script], prompt,
                     ), timeout=5)
                 try:
                     self.assertEqual(len(files), 1)
                     self.assertTrue(files[0].closed)
-                    self.assertIsNone(proc.stdin)
-                    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5)
-                    self.assertEqual(proc.returncode, 0)
+                    self.assertIsNone(process.stdin)
+                    stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=5)
+                    self.assertEqual(process.returncode, 0)
                     self.assertEqual(stdout, prompt.encode("utf-8"))
                     self.assertEqual(stderr.strip(), b"EOF=True")
                 finally:
-                    await self._finish_fixture(proc)
+                    await self._finish_fixture(process)
 
     async def test_startup_stdout_and_stderr_flood_do_not_block_prompt_launch(self) -> None:
         flood_bytes = 1024 * 1024
@@ -133,12 +133,12 @@ class PromptSubprocessTests(unittest.IsolatedAsyncioTestCase):
         # A size threshold would leave the small-prompt wait_closed risk.
         for prompt in ("small prompt", "서울 😀\n" * 100_000):
             with self.subTest(prompt_bytes=len(prompt.encode("utf-8"))):
-                proc = await asyncio.wait_for(process_launch.create_prompt_subprocess(
+                process = await asyncio.wait_for(process_launch.create_prompt_subprocess(
                     [_FIXTURE_PYTHON, "-B", "-c", script], prompt,
                 ), timeout=5)
                 try:
-                    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5)
-                    self.assertEqual(proc.returncode, 0)
+                    stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=5)
+                    self.assertEqual(process.returncode, 0)
                     self.assertEqual(stdout[:flood_bytes], b"o" * flood_bytes)
                     self.assertEqual(stderr, b"e" * flood_bytes)
                     self.assertEqual(json.loads(stdout[flood_bytes:]), {
@@ -146,7 +146,7 @@ class PromptSubprocessTests(unittest.IsolatedAsyncioTestCase):
                         "sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
                     })
                 finally:
-                    await self._finish_fixture(proc)
+                    await self._finish_fixture(process)
 
     async def test_spawn_failure_closes_temporary_input_and_preserves_error(self) -> None:
         files, track = self._track_temporary_input()
@@ -175,11 +175,11 @@ class PromptSubprocessTests(unittest.IsolatedAsyncioTestCase):
         files, track = self._track_temporary_input()
 
         async def delayed_spawn(*args, **kwargs):
-            proc = await original(*args, **kwargs)
-            created.append(proc)
+            process = await original(*args, **kwargs)
+            created.append(process)
             started.set()
             await release.wait()
-            return proc
+            return process
 
         with track, mock.patch.object(process_launch, "create_piped_subprocess", side_effect=delayed_spawn):
             launch = asyncio.create_task(process_launch.create_prompt_subprocess(
@@ -203,8 +203,8 @@ class PromptSubprocessTests(unittest.IsolatedAsyncioTestCase):
                 if not launch.done():
                     launch.cancel()
                 await asyncio.gather(launch, return_exceptions=True)
-                for proc in created:
-                    await self._finish_fixture(proc)
+                for process in created:
+                    await self._finish_fixture(process)
 
     async def test_cancelled_creation_failure_preserves_cancellation_and_closes_input(self) -> None:
         started, release = asyncio.Event(), asyncio.Event()
@@ -244,17 +244,17 @@ class PromptSubprocessTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_creation_of_exited_parent_does_not_wait_for_held_pipes(self) -> None:
         started, release = asyncio.Event(), asyncio.Event()
         files, track = self._track_temporary_input()
-        proc = mock.Mock(returncode=0)
+        process = mock.Mock(returncode=0)
 
         async def wait_for_held_pipes():
             await asyncio.Future()
 
-        proc.wait = mock.AsyncMock(side_effect=wait_for_held_pipes)
+        process.wait = mock.AsyncMock(side_effect=wait_for_held_pipes)
 
         async def exited_parent(*_args, **_kwargs):
             started.set()
             await release.wait()
-            return proc
+            return process
 
         with (
             track,
@@ -271,8 +271,8 @@ class PromptSubprocessTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(asyncio.CancelledError):
                     await asyncio.wait_for(launch, timeout=1)
                 self.assertTrue(files[0].closed)
-                proc.wait.assert_not_awaited()
-                self.assertEqual(close.call_args_list, [mock.call(proc, 1), mock.call(proc, 2)])
+                process.wait.assert_not_awaited()
+                self.assertEqual(close.call_args_list, [mock.call(process, 1), mock.call(process, 2)])
             finally:
                 release.set()
                 if not launch.done():

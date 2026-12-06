@@ -1,4 +1,4 @@
-"""Signal send diagnostics correlate acknowledgements without storing message text."""
+"""Signal send diagnostics correlate acknowledgments without storing message text."""
 
 import asyncio
 import unittest
@@ -17,7 +17,7 @@ class SignalSendObservabilityTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.bot._flush_outbound_journal()
 
-    async def test_acknowledgement_correlates_message_and_room_without_plaintext(self):
+    async def test_acknowledgment_correlates_message_and_room_without_plaintext(self):
         room = "private-room-identity"
         text = "Private task progress with a sensitive filename"
         with self.assertLogs("Cozter.performance", "INFO") as captured:
@@ -32,7 +32,7 @@ class SignalSendObservabilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(room, entry)
         self.assertNotIn(text, entry)
 
-    async def test_rpc_cancellation_is_distinguished_from_acknowledgement(self):
+    async def test_rpc_cancellation_is_distinguished_from_acknowledgment(self):
         self.bot._paced_rpc_request.side_effect = asyncio.CancelledError
         with (self.assertLogs("Cozter.performance", "INFO") as captured,
               self.assertRaises(asyncio.CancelledError)):

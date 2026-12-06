@@ -28,27 +28,27 @@ _CASES = (
 
 class NativeCliContinuationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
         self.account_home = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.dict(os.environ, {"COPILOT_HOME": self.account_home}))
 
     @asynccontextmanager
     async def scope(self, backend, model, *, job="job", worker="worker", approval="full", effort=100):
-        async with execution_state.execution_scope(self.ws, job, "synthetic offline task"):
+        async with execution_state.execution_scope(self.workspace_path, job, "synthetic offline task"):
             with execution_state.worker_scope(worker):
                 async with execution_state.backend_scope(backend.name, model, approval, effort) as record:
                     yield record
 
     async def launch(self, module, backend, model, *, compaction=False, approval="full", effort=100):
         factory = "create_captured_subprocess" if module is grok else "create_prompt_subprocess"
-        proc = mock.Mock()
+        process = mock.Mock()
         with (
             mock.patch.object(module, "executable_command", return_value=[backend.name]),
-            mock.patch.object(module, factory, mock.AsyncMock(return_value=proc)) as create,
+            mock.patch.object(module, factory, mock.AsyncMock(return_value=process)) as create,
         ):
-            await backend.launch(self.ws, "portable evidence and remaining scope", model, approval,
+            await backend.launch(self.workspace_path, "portable evidence and remaining scope", model, approval,
                                  compaction=compaction, effort=effort)
-        return list(create.await_args.args[0]), create.await_args, proc
+        return list(create.await_args.args[0]), create.await_args, process
 
     def started_event(self, module, native_id):
         if module is codex:
@@ -76,68 +76,68 @@ class NativeCliContinuationTests(unittest.IsolatedAsyncioTestCase):
         return native_id
 
     async def test_no_execution_context_preserves_private_stateless_launches(self):
-        for module, cls, model in _CASES:
-            with self.subTest(backend=cls.name):
-                backend = cls()
-                cmd, _, proc = await self.launch(module, backend, model)
-                self.assertNotIn("--resume", cmd)
-                self.assertNotIn("resume", cmd)
+        for module, backend_class, model in _CASES:
+            with self.subTest(backend=backend_class.name):
+                backend = backend_class()
+                command, _, process = await self.launch(module, backend, model)
+                self.assertNotIn("--resume", command)
+                self.assertNotIn("resume", command)
                 if module is codex:
-                    self.assertIn("--ephemeral", cmd)
+                    self.assertIn("--ephemeral", command)
                 if module is claude_code:
-                    self.assertIn("--no-session-persistence", cmd)
-                await backend.cleanup_process(proc)
+                    self.assertIn("--no-session-persistence", command)
+                await backend.cleanup_process(process)
 
     async def test_all_four_capture_confirmed_ids_and_resume_after_execution_reload(self):
-        for module, cls, model in _CASES:
-            with self.subTest(backend=cls.name):
-                backend = cls()
+        for module, backend_class, model in _CASES:
+            with self.subTest(backend=backend_class.name):
+                backend = backend_class()
                 async with self.scope(backend, model, job=backend.name) as record:
-                    cmd, call, proc = await self.launch(module, backend, model)
-                    self.assertNotIn("--ephemeral", cmd)
-                    self.assertNotIn("--no-session-persistence", cmd)
-                    self.assertNotIn("--resume", cmd)
+                    command, call, process = await self.launch(module, backend, model)
+                    self.assertNotIn("--ephemeral", command)
+                    self.assertNotIn("--no-session-persistence", command)
+                    self.assertNotIn("--resume", command)
                     native_id = await self.confirm_native(module, backend, record)
                     home = call.kwargs.get("env", {}).get("COPILOT_HOME")
-                    await backend.cleanup_process(proc)
+                    await backend.cleanup_process(process)
                     if module is copilot:
                         self.assertTrue(Path(home).is_dir())
                         self.assertEqual(record.get("native_home"), "copilot-home")
                 # New Python-side Execution objects still recover the exact native ID.
                 async with self.scope(backend, model, job=backend.name) as record:
                     self.assertEqual(record.get("native_session_id"), native_id)
-                    cmd, call, proc = await self.launch(module, backend, model)
+                    command, call, process = await self.launch(module, backend, model)
                     flag = "resume" if module is codex else "--resume"
-                    self.assertEqual(cmd[cmd.index(flag) + 1], native_id)
-                    self.assertFalse(any(arg in ("--last", "--continue", "-c") for arg in cmd
+                    self.assertEqual(command[command.index(flag) + 1], native_id)
+                    self.assertFalse(any(argument in ("--last", "--continue", "-c") for argument in command
                                          if module is not codex))
-                    self.assertNotIn("--fork-session", cmd)
-                    self.assertNotIn("--restore-code", cmd)
-                    self.assertNotIn("--ephemeral", cmd)
+                    self.assertNotIn("--fork-session", command)
+                    self.assertNotIn("--restore-code", command)
+                    self.assertNotIn("--ephemeral", command)
                     if module is copilot:
                         self.assertEqual(call.kwargs["env"]["COPILOT_HOME"], home)
-                        self.assertIn("--sync-session=off", cmd)
-                        self.assertNotIn("--session-id", cmd)
-                    await backend.cleanup_process(proc)
+                        self.assertIn("--sync-session=off", command)
+                        self.assertNotIn("--session-id", command)
+                    await backend.cleanup_process(process)
 
     async def test_compaction_ignores_an_outer_execution_record(self):
-        for module, cls, model in _CASES:
-            with self.subTest(backend=cls.name):
-                backend = cls()
+        for module, backend_class, model in _CASES:
+            with self.subTest(backend=backend_class.name):
+                backend = backend_class()
                 async with self.scope(backend, model) as record:
                     await record.save(native_session_id=_SID)
                     snapshot = record.get("native_session_id")
-                    cmd, _, proc = await self.launch(module, backend, model, compaction=True,
+                    command, _, process = await self.launch(module, backend, model, compaction=True,
                                                      approval="deny")
-                    self.assertNotIn("--resume", cmd)
-                    self.assertNotIn("resume", cmd)
-                    self.assertNotIn(_SID, cmd)
+                    self.assertNotIn("--resume", command)
+                    self.assertNotIn("resume", command)
+                    self.assertNotIn(_SID, command)
                     self.assertEqual(record.get("native_session_id"), snapshot)
                     if module is codex:
-                        self.assertIn("--ephemeral", cmd)
+                        self.assertIn("--ephemeral", command)
                     if module is claude_code:
-                        self.assertIn("--no-session-persistence", cmd)
-                    await backend.cleanup_process(proc)
+                        self.assertIn("--no-session-persistence", command)
+                    await backend.cleanup_process(process)
 
     async def test_current_model_permission_effort_options_survive_resume(self):
         expected = {
@@ -146,27 +146,27 @@ class NativeCliContinuationTests(unittest.IsolatedAsyncioTestCase):
             "copilot": ("--yolo", "max"),
             "grok": ("--always-approve", "xhigh"),
         }
-        for module, cls, model in _CASES:
-            with self.subTest(backend=cls.name):
-                backend = cls()
+        for module, backend_class, model in _CASES:
+            with self.subTest(backend=backend_class.name):
+                backend = backend_class()
                 async with self.scope(backend, model) as record:
                     await record.save(native_session_id=_SID)
                     if module is copilot:
                         (record.directory / "copilot-home" / "session-state" / _SID).mkdir(parents=True)
-                    cmd, _, proc = await self.launch(module, backend, model)
-                    self.assertIn(model, cmd)
+                    command, _, process = await self.launch(module, backend, model)
+                    self.assertIn(model, command)
                     for value in expected[backend.name]:
-                        self.assertIn(value, cmd)
+                        self.assertIn(value, command)
                     if module is codex:
-                        self.assertLess(cmd.index("-C"), cmd.index("resume"))
-                        self.assertLess(cmd.index(expected[backend.name][0]), cmd.index("resume"))
-                    await backend.cleanup_process(proc)
+                        self.assertLess(command.index("-C"), command.index("resume"))
+                        self.assertLess(command.index(expected[backend.name][0]), command.index("resume"))
+                    await backend.cleanup_process(process)
 
     async def test_ids_cannot_be_names_prefixes_paths_flags_or_cross_worker_events(self):
         bad = (None, True, 1, "--last", "previous", "../../session", _SID[:8], _SID + "\n", [], {})
-        for module, cls, model in _CASES:
-            with self.subTest(backend=cls.name):
-                backend = cls()
+        for module, backend_class, model in _CASES:
+            with self.subTest(backend=backend_class.name):
+                backend = backend_class()
                 async with self.scope(backend, model) as record:
                     await record.save(native_session_id=_SID)
                     for value in bad:
@@ -175,31 +175,31 @@ class NativeCliContinuationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(record.get("native_session_id"), _SID)
 
     async def test_invalid_persisted_id_is_cleared_before_a_fresh_launch(self):
-        for module, cls, model in _CASES:
-            with self.subTest(backend=cls.name):
-                backend = cls()
+        for module, backend_class, model in _CASES:
+            with self.subTest(backend=backend_class.name):
+                backend = backend_class()
                 async with self.scope(backend, model) as record:
                     await record.save(native_session_id="--last")
-                    cmd, _, proc = await self.launch(module, backend, model)
-                    self.assertNotIn("--last", cmd)
-                    self.assertNotIn("resume", cmd)
-                    self.assertNotIn("--resume", cmd)
+                    command, _, process = await self.launch(module, backend, model)
+                    self.assertNotIn("--last", command)
+                    self.assertNotIn("resume", command)
+                    self.assertNotIn("--resume", command)
                     self.assertIsNone(record.get("native_session_id"))
-                    await backend.cleanup_process(proc)
+                    await backend.cleanup_process(process)
 
     async def test_copilot_unconfirmed_candidate_never_becomes_a_resume_target(self):
         backend = copilot.CopilotBackend()
         async with self.scope(backend, "fixture-model") as record:
-            first, _, proc = await self.launch(copilot, backend, "fixture-model")
+            first, _, process = await self.launch(copilot, backend, "fixture-model")
             candidate = first[first.index("--session-id") + 1]
             backend.parse_event(self.started_event(copilot, _OTHER_SID), AgentResult())
             self.assertIsNone(record.get("native_session_id"))
-            await backend.cleanup_process(proc)
+            await backend.cleanup_process(process)
         async with self.scope(backend, "fixture-model") as record:
-            second, _, proc = await self.launch(copilot, backend, "fixture-model")
+            second, _, process = await self.launch(copilot, backend, "fixture-model")
             self.assertNotIn("--resume", second)
             self.assertNotEqual(second[second.index("--session-id") + 1], candidate)
-            await backend.cleanup_process(proc)
+            await backend.cleanup_process(process)
 
     async def test_copilot_missing_owned_native_state_requests_bootstrap_before_process_launch(self):
         backend = copilot.CopilotBackend()
@@ -211,7 +211,7 @@ class NativeCliContinuationTests(unittest.IsolatedAsyncioTestCase):
             ):
                 with self.assertRaises(NativeSessionUnavailableError) as raised:
                     await backend.launch(
-                        self.ws, "incremental guidance only", "fixture-model", "full", effort=100,
+                        self.workspace_path, "incremental guidance only", "fixture-model", "full", effort=100,
                     )
                 create.assert_not_awaited()
                 executable.assert_not_called()
@@ -223,15 +223,15 @@ class NativeCliContinuationTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(record.get("native_resume_attempted"))
             self.assertFalse(record.get("native_tools_started"))
 
-            cmd, _, proc = await self.launch(copilot, backend, "fixture-model")
-            self.assertNotIn("--resume", cmd)
-            self.assertIn("--session-id", cmd)
-            self.assertIn("fixture-model", cmd)
-            self.assertIn("--yolo", cmd)
-            self.assertIn("max", cmd)
+            command, _, process = await self.launch(copilot, backend, "fixture-model")
+            self.assertNotIn("--resume", command)
+            self.assertIn("--session-id", command)
+            self.assertIn("fixture-model", command)
+            self.assertIn("--yolo", command)
+            self.assertIn("max", command)
             self.assertIsNone(record.get("native_session_id"))
             self.assertEqual(record.get("native_unavailable_session_id"), _SID)
-            await backend.cleanup_process(proc)
+            await backend.cleanup_process(process)
 
     async def test_copilot_private_home_rejects_links_outside_execution_state(self):
         backend = copilot.CopilotBackend()
@@ -249,9 +249,9 @@ class NativeCliContinuationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(list(target.iterdir()), [])
 
     async def test_exact_missing_session_flag_is_only_set_before_native_activity(self):
-        for module, cls, model in _CASES:
-            with self.subTest(backend=cls.name):
-                backend = cls()
+        for module, backend_class, model in _CASES:
+            with self.subTest(backend=backend_class.name):
+                backend = backend_class()
                 async with self.scope(backend, model) as record:
                     await record.save(native_session_id=_SID, native_resume_attempted=True,
                                       native_tools_started=False)
@@ -291,28 +291,28 @@ class NativeCliContinuationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_resumed_cli_processes_remain_owned_and_cancellable(self):
         script = "import json,sys,time; print(json.dumps(sys.argv[1:]),flush=True); time.sleep(3600)"
-        for module, cls, model in _CASES:
-            with self.subTest(backend=cls.name):
-                backend = cls()
+        for module, backend_class, model in _CASES:
+            with self.subTest(backend=backend_class.name):
+                backend = backend_class()
                 async with self.scope(backend, model) as record:
                     await record.save(native_session_id=_SID)
                     if module is copilot:
                         (record.directory / "copilot-home" / "session-state" / _SID).mkdir(parents=True)
                     launched = asyncio.Event()
-                    procs = []
+                    processes = []
 
                     async def worker():
-                        proc = await backend.launch(self.ws, "offline test", model, "full", effort=100)
-                        procs.append(proc)
+                        process = await backend.launch(self.workspace_path, "offline test", model, "full", effort=100)
+                        processes.append(process)
                         try:
-                            args = json.loads(await proc.stdout.readline())
+                            args = json.loads(await process.stdout.readline())
                             flag = "resume" if module is codex else "--resume"
                             self.assertEqual(args[args.index(flag) + 1], _SID)
                             launched.set()
-                            await proc.wait()
+                            await process.wait()
                         finally:
-                            await kill_and_wait(proc)
-                            await backend.cleanup_process(proc)
+                            await kill_and_wait(process)
+                            await backend.cleanup_process(process)
 
                     with mock.patch.object(module, "executable_command",
                                            return_value=[sys.executable, "-c", script]):
@@ -326,5 +326,5 @@ class NativeCliContinuationTests(unittest.IsolatedAsyncioTestCase):
                             if not task.done():
                                 task.cancel()
                                 await asyncio.gather(task, return_exceptions=True)
-                    self.assertIsNotNone(procs[0].returncode)
+                    self.assertIsNotNone(processes[0].returncode)
                     self.assertEqual(record.get("native_session_id"), _SID)

@@ -24,7 +24,7 @@ class CleanupStubBackend(StubBackend):
     def __init__(self) -> None:
         self.cleaned = False
 
-    async def cleanup_process(self, _proc: asyncio.subprocess.Process) -> None:
+    async def cleanup_process(self, _process: asyncio.subprocess.Process) -> None:
         self.cleaned = True
 
 
@@ -47,7 +47,7 @@ class ProcessDrainTests(unittest.TestCase):
             reader = asyncio.StreamReader()
             reader.feed_data(b'{"text":"continuous"}\n' * 20)
             reader.feed_eof()
-            proc = SimpleNamespace(stdout=reader, returncode=0, pid=0)
+            process = SimpleNamespace(stdout=reader, returncode=0, pid=0)
             elapsed = 0.0
 
             def account_parsing_time(_event: object) -> None:
@@ -68,13 +68,13 @@ class ProcessDrainTests(unittest.TestCase):
                 mock.patch.object(utils, "close_subprocess_pipe") as close,
                 mock.patch.object(utils.logger, "warning"),
             ):
-                events = [event async for event in utils.iter_process_json_events(proc)]
+                events = [event async for event in utils.iter_process_json_events(process)]
 
             self.assertTrue(events)
             self.assertLessEqual(len(events), 4)
             self.assertLess(elapsed, 2.0)
-            terminate.assert_called_once_with(proc)
-            close.assert_called_once_with(proc, 1)
+            terminate.assert_called_once_with(process)
+            close.assert_called_once_with(process, 1)
 
         asyncio.run(run())
 
@@ -86,7 +86,7 @@ class ProcessDrainTests(unittest.TestCase):
                 for number in range(10)
             ))
             reader.feed_eof()
-            proc = SimpleNamespace(stdout=reader, returncode=0, pid=0)
+            process = SimpleNamespace(stdout=reader, returncode=0, pid=0)
             elapsed = 0.0
 
             def account_parsing_time(_event: object) -> None:
@@ -105,7 +105,7 @@ class ProcessDrainTests(unittest.TestCase):
                 mock.patch.object(utils, "close_subprocess_pipe") as close,
             ):
                 events = []
-                async for event in utils.iter_process_json_events(proc):
+                async for event in utils.iter_process_json_events(process):
                     events.append(event["number"])
                     elapsed += 2.0
 
@@ -120,7 +120,7 @@ class ProcessDrainTests(unittest.TestCase):
             reader = asyncio.StreamReader()
             reader.feed_data(b'{"text":"final"}\n')
             reader.feed_eof()
-            proc = SimpleNamespace(stdout=reader, returncode=0, pid=0)
+            process = SimpleNamespace(stdout=reader, returncode=0, pid=0)
             elapsed = 0.0
             read = reader.read
 
@@ -140,7 +140,7 @@ class ProcessDrainTests(unittest.TestCase):
                 mock.patch.object(utils, "terminate_process_group") as terminate,
                 mock.patch.object(utils, "close_subprocess_pipe") as close,
             ):
-                events = [event async for event in utils.iter_process_json_events(proc)]
+                events = [event async for event in utils.iter_process_json_events(process)]
 
             self.assertEqual(events, [{"text": "final"}])
             terminate.assert_not_called()
@@ -151,9 +151,9 @@ class ProcessDrainTests(unittest.TestCase):
     def test_cancelled_post_exit_drain_closes_pipe_and_reader_tasks(self) -> None:
         async def run() -> None:
             reader = asyncio.StreamReader()
-            proc = SimpleNamespace(stdout=reader, returncode=0, pid=0)
+            process = SimpleNamespace(stdout=reader, returncode=0, pid=0)
             tasks_before = asyncio.all_tasks()
-            iterator = utils.iter_process_json_events(proc)
+            iterator = utils.iter_process_json_events(process)
             task = asyncio.create_task(anext(iterator))
             with mock.patch.object(utils, "close_subprocess_pipe") as close:
                 # Let the parent exit and start waiting for its inherited pipe.
@@ -164,7 +164,7 @@ class ProcessDrainTests(unittest.TestCase):
                     await task
                 await iterator.aclose()
 
-            close.assert_called_once_with(proc, 1)
+            close.assert_called_once_with(process, 1)
             self.assertEqual(asyncio.all_tasks(), tasks_before)
 
         asyncio.run(run())
@@ -174,18 +174,18 @@ class ProcessDrainTests(unittest.TestCase):
             reader = asyncio.StreamReader()
             reader.feed_data(b'{"text":"buffered"}\n' * 100)
             reader.feed_eof()
-            proc = SimpleNamespace(stdout=reader, returncode=0, pid=0)
+            process = SimpleNamespace(stdout=reader, returncode=0, pid=0)
             with (
                 mock.patch.object(utils, "_POST_EXIT_STREAM_DRAIN_BYTES", 100),
                 mock.patch.object(utils, "terminate_process_group") as terminate,
                 mock.patch.object(utils, "close_subprocess_pipe") as close,
                 self.assertLogs(utils.logger, level="WARNING"),
             ):
-                events = [event async for event in utils.iter_process_json_events(proc)]
+                events = [event async for event in utils.iter_process_json_events(process)]
             self.assertLess(len(events), 100)
             self.assertTrue(events)
-            terminate.assert_called_once_with(proc)
-            close.assert_called_once_with(proc, 1)
+            terminate.assert_called_once_with(process)
+            close.assert_called_once_with(process, 1)
 
         asyncio.run(run())
 
@@ -209,31 +209,31 @@ class ProcessDrainTests(unittest.TestCase):
 
     def test_timed_out_internal_reply_is_discarded(self) -> None:
         async def run() -> None:
-            proc = await create_python_script_process(
+            process = await create_python_script_process(
                 "import json, time\n"
                 "print(json.dumps({'text': 'partial summary'}), flush=True)\n"
                 "time.sleep(10)\n",
             )
             backend = CleanupStubBackend()
             with self.assertLogs(utils.logger, level="WARNING"):
-                text = await utils.drain_llm_subprocess(proc, backend, "test", timeout=0.1)
+                text = await utils.drain_llm_subprocess(process, backend, "test", timeout=0.1)
             self.assertEqual(text, "")
-            self.assertIsNotNone(proc.returncode)
+            self.assertIsNotNone(process.returncode)
             self.assertTrue(backend.cleaned)
 
         asyncio.run(run())
 
     def test_failed_internal_reply_is_discarded(self) -> None:
         async def run() -> None:
-            proc = await create_python_script_process(
+            process = await create_python_script_process(
                 "import json, sys\n"
                 "print(json.dumps({'text': 'partial summary'}))\n"
                 "sys.exit(1)\n",
             )
             with self.assertLogs(utils.logger, level="WARNING"):
-                text = await utils.drain_llm_subprocess(proc, StubBackend(), "test")
+                text = await utils.drain_llm_subprocess(process, StubBackend(), "test")
             self.assertEqual(text, "")
-            self.assertEqual(proc.returncode, 1)
+            self.assertEqual(process.returncode, 1)
 
         asyncio.run(run())
 
@@ -241,12 +241,12 @@ class ProcessDrainTests(unittest.TestCase):
         async def run() -> None:
             task = asyncio.create_task(asyncio.Event().wait())
             await asyncio.sleep(0)
-            proc = object()
+            process = object()
 
             with mock.patch.object(utils, "close_subprocess_pipe") as close:
-                await utils.abandon_subprocess_stream_task(proc, 2, task)
+                await utils.abandon_subprocess_stream_task(process, 2, task)
 
-            close.assert_called_once_with(proc, 2)
+            close.assert_called_once_with(process, 2)
             self.assertTrue(task.cancelled())
 
         asyncio.run(run())
@@ -258,16 +258,16 @@ class ProcessDrainTests(unittest.TestCase):
                 "sys.stdout.write('x' * 4096 + '\\n')\n"
                 "print(json.dumps({'type': 'done'}))\n"
             )
-            proc = await create_python_script_process(script)
+            process = await create_python_script_process(script)
 
             with (
                 mock.patch.object(utils, "_MAX_STREAM_LINE_BYTES", 1024),
                 self.assertLogs(utils.logger, level="WARNING") as captured,
             ):
                 events = [
-                    event async for event in utils.iter_json_events(proc.stdout)
+                    event async for event in utils.iter_json_events(process.stdout)
                 ]
-            await proc.wait()
+            await process.wait()
 
             self.assertEqual(events, [{"type": "done"}])
             self.assertIn("Discarding backend stdout line", captured.output[0])
@@ -283,15 +283,15 @@ class ProcessDrainTests(unittest.TestCase):
                 "print(json.dumps(['not', 'object']))\n"
                 "print(json.dumps({'type': 'done'}))\n"
             )
-            proc = await create_python_script_process(script)
+            process = await create_python_script_process(script)
 
             invalid: list[str] = []
             events = [
                 event async for event in utils.iter_json_events(
-                    proc.stdout, on_invalid=invalid.append,
+                    process.stdout, on_invalid=invalid.append,
                 )
             ]
-            await proc.wait()
+            await process.wait()
 
             self.assertEqual(events, [{"type": "message"}, {"type": "done"}])
             self.assertEqual(
@@ -319,27 +319,27 @@ class ProcessDrainTests(unittest.TestCase):
                 "sys.stderr.flush()\n"
                 "print(json.dumps({'type': 'message', 'text': 'done'}))\n"
             )
-            proc = await create_python_script_process(script)
+            process = await create_python_script_process(script)
 
             backend = CleanupStubBackend()
-            text = await utils.drain_llm_subprocess(proc, backend, "test")
+            text = await utils.drain_llm_subprocess(process, backend, "test")
 
             self.assertEqual(text, "done")
-            self.assertEqual(proc.returncode, 0)
+            self.assertEqual(process.returncode, 0)
             self.assertTrue(backend.cleaned)
 
         asyncio.run(run())
 
     def test_drain_llm_subprocess_reports_stderr_when_output_is_empty(self) -> None:
         async def run() -> None:
-            proc = await create_python_script_process(
+            process = await create_python_script_process(
                 "import sys; print('backend diagnostic', file=sys.stderr)",
             )
             log = logging.getLogger("Cozter.tests.empty_llm_output")
 
             with self.assertLogs(log, level="WARNING") as captured:
                 text = await utils.drain_llm_subprocess(
-                    proc,
+                    process,
                     StubBackend(),
                     "test",
                     log=log,
@@ -358,8 +358,8 @@ class ProcessDrainTests(unittest.TestCase):
 
 class ProcessTerminationTests(unittest.TestCase):
     def test_windows_termination_kills_the_process_tree(self) -> None:
-        proc = mock.MagicMock()
-        proc.pid = 2468
+        process = mock.MagicMock()
+        process.pid = 2468
         completed = mock.Mock(returncode=0)
 
         with (
@@ -368,7 +368,7 @@ class ProcessTerminationTests(unittest.TestCase):
                 utils.subprocess, "run", return_value=completed,
             ) as taskkill,
         ):
-            utils.terminate_process_group(proc)
+            utils.terminate_process_group(process)
 
         taskkill.assert_called_once_with(
             ["taskkill", "/PID", "2468", "/T", "/F"],
@@ -379,11 +379,11 @@ class ProcessTerminationTests(unittest.TestCase):
             check=False,
             creationflags=getattr(utils.subprocess, "CREATE_NO_WINDOW", 0),
         )
-        proc.kill.assert_not_called()
+        process.kill.assert_not_called()
 
     def test_windows_tree_kill_failure_falls_back_to_parent_kill(self) -> None:
-        proc = mock.MagicMock()
-        proc.pid = 2468
+        process = mock.MagicMock()
+        process.pid = 2468
 
         with (
             mock.patch.object(utils.os, "name", "nt"),
@@ -393,36 +393,36 @@ class ProcessTerminationTests(unittest.TestCase):
                 return_value=mock.Mock(returncode=1),
             ),
         ):
-            utils.terminate_process_group(proc)
+            utils.terminate_process_group(process)
 
-        proc.kill.assert_called_once_with()
+        process.kill.assert_called_once_with()
 
     def test_non_process_pid_never_calls_windows_taskkill(self) -> None:
-        proc = mock.MagicMock()
-        proc.pid = 0
+        process = mock.MagicMock()
+        process.pid = 0
 
         with (
             mock.patch.object(utils.os, "name", "nt"),
             mock.patch.object(utils.subprocess, "run") as taskkill,
         ):
-            utils.terminate_process_group(proc)
+            utils.terminate_process_group(process)
 
         taskkill.assert_not_called()
-        proc.kill.assert_called_once_with()
+        process.kill.assert_called_once_with()
 
     def test_posix_termination_never_signals_non_integer_or_special_groups(self) -> None:
         for invalid_pid in (mock.MagicMock(), None, True, False, -1, 0, 1):
             with self.subTest(pid=invalid_pid):
-                proc = mock.MagicMock()
-                proc.pid = invalid_pid
+                process = mock.MagicMock()
+                process.pid = invalid_pid
                 with (
                     mock.patch.object(utils.os, "name", "posix"),
                     mock.patch.object(utils.os, "getpgid", return_value=1, create=True),
                     mock.patch.object(utils.os, "killpg", create=True) as killpg,
                 ):
-                    utils.terminate_process_group(proc)
+                    utils.terminate_process_group(process)
                 killpg.assert_not_called()
-                proc.kill.assert_called_once_with()
+                process.kill.assert_called_once_with()
 
 
 class AsyncProcessTerminationTests(unittest.IsolatedAsyncioTestCase):
@@ -443,22 +443,22 @@ class AsyncProcessTerminationTests(unittest.IsolatedAsyncioTestCase):
             started.set()
             await release.wait()
 
-        proc = OwnedHttpProcess("termination fixture")
-        proc.start(provider())
+        process = OwnedHttpProcess("termination fixture")
+        process.start(provider())
         try:
             await started.wait()
-            await asyncio.wait_for(utils.kill_and_wait(proc), timeout=1)
-            self.assertEqual(proc.returncode, 130)
-            self.assertTrue(proc.stdout.at_eof())
+            await asyncio.wait_for(utils.kill_and_wait(process), timeout=1)
+            self.assertEqual(process.returncode, 130)
+            self.assertTrue(process.stdout.at_eof())
         finally:
             release.set()
-            await proc.wait()
+            await process.wait()
 
     async def test_windows_native_tree_teardown_leaves_event_loop_responsive(self) -> None:
         owner_thread = threading.get_ident()
         threads = []
 
-        def blocking_teardown(_proc) -> None:
+        def blocking_teardown(_process) -> None:
             threads.append(threading.get_ident())
             time.sleep(0.15)
 
@@ -494,8 +494,8 @@ class JsonHelperTests(unittest.TestCase):
         self.assertEqual(utils.strip_marker_block(123, "TAG"), "")  # type: ignore[arg-type]
 
     def test_load_json_object_ignores_non_utf8_data(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "state.json")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "state.json")
             with open(path, "wb") as file_handle:
                 file_handle.write(b"\xff")
 
@@ -506,13 +506,13 @@ class JsonHelperTests(unittest.TestCase):
                 )
 
     def test_atomic_write_syncs_target_directory_after_replace(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "state.json")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "state.json")
 
             with mock.patch.object(utils, "fsync_directory") as sync_dir:
-                utils.atomic_write(path, {"ok": True}, tmp)
+                utils.atomic_write(path, {"ok": True}, temp_dir)
 
-            sync_dir.assert_called_once_with(os.path.abspath(tmp))
+            sync_dir.assert_called_once_with(os.path.abspath(temp_dir))
             with open(path, encoding="utf-8") as file_handle:
                 self.assertEqual(json.load(file_handle), {"ok": True})
 
@@ -590,8 +590,8 @@ class IntegerParsingTests(unittest.TestCase):
         self.assertEqual(utils.clip_status_value("hello world", 1), "…")
         for junk in (True, False, 1.9, "5", None, -3):
             with self.subTest(junk=junk):
-                out = utils.clip_status_value("hello world", junk)  # type: ignore[arg-type]
-                self.assertIsInstance(out, str)
+                output = utils.clip_status_value("hello world", junk)  # type: ignore[arg-type]
+                self.assertIsInstance(output, str)
 
 
 class TextChunkTests(unittest.TestCase):

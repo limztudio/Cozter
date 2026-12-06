@@ -50,10 +50,10 @@ def _validate_launch_args(args: list[str]) -> None:
     import. In particular, help and typoed flags must not create config state,
     bootstrap a virtual environment, or accidentally start a daemon.
     """
-    if any(arg in _HELP_FLAGS for arg in args):
+    if any(argument in _HELP_FLAGS for argument in args):
         print(_USAGE, end="")
         raise SystemExit(0)
-    unknown = [arg for arg in args if arg not in _CLI_MODE_FLAGS]
+    unknown = [argument for argument in args if argument not in _CLI_MODE_FLAGS]
     if unknown:
         print(
             "error: unrecognized argument(s): " + " ".join(unknown),
@@ -118,8 +118,8 @@ def _requirement_parser() -> Any:
 def _iter_runtime_requirements(path: str):
     """Yield active PEP 508 requirements from the checked-in requirements file."""
     parser = _requirement_parser()
-    with open(path, encoding="utf-8") as req_file:
-        for raw_line in req_file:
+    with open(path, encoding="utf-8") as requirements_file:
+        for raw_line in requirements_file:
             line = raw_line.split("#", 1)[0].strip()
             if not line or line.startswith("-"):
                 continue
@@ -128,7 +128,7 @@ def _iter_runtime_requirements(path: str):
                 yield requirement
 
 
-def _runtime_dependency_issues(req_file: str) -> list[str]:
+def _runtime_dependency_issues(requirements_path: str) -> list[str]:
     """Return missing imports or installed versions outside requirements.txt.
 
     This is local metadata work only, so normal startup does not contact a
@@ -143,7 +143,7 @@ def _runtime_dependency_issues(req_file: str) -> list[str]:
     ]
 
     try:
-        requirements = tuple(_iter_runtime_requirements(req_file))
+        requirements = tuple(_iter_runtime_requirements(requirements_path))
     except (OSError, RuntimeError, ValueError) as exc:
         issues.append(f"could not parse requirements.txt ({exc})")
         return issues
@@ -196,19 +196,19 @@ def _ensure_venv_and_reexec() -> None:
             [sys.executable, "-m", "venv", venv_dir], stdin=subprocess.DEVNULL,
         )
 
-    env = {**os.environ, _VENV_REEXEC_ENV: "1"}
+    environment = {**os.environ, _VENV_REEXEC_ENV: "1"}
     args = [python, "-m", "Cozter", *sys.argv[1:]]
     if os.name == "nt":
         # 3.13 Windows execve can crash: keep one supervisor.
         from . import updater as _windows_updater  # pylint: disable=redefined-outer-name
 
-        env[_windows_updater.WINDOWS_SUPERVISOR_ENV] = "1"
+        environment[_windows_updater.WINDOWS_SUPERVISOR_ENV] = "1"
         while True:
-            returncode = subprocess.call(args, env=env, cwd=_PACKAGE_PARENT)
+            returncode = subprocess.call(args, env=environment, cwd=_PACKAGE_PARENT)
             if returncode != _windows_updater.WINDOWS_SUPERVISOR_RESTART_EXIT_CODE:
                 os._exit(returncode)
             time.sleep(_WINDOWS_CHILD_RESTART_DELAY_SEC)
-    os.execve(python, args, env)
+    os.execve(python, args, environment)
 
 
 _ensure_venv_and_reexec()
@@ -223,11 +223,11 @@ def _install_deps() -> None:
     declared requirements through :func:`updater.install_requirements` before
     the restart.
     """
-    req_file = os.path.join(os.path.dirname(__file__), "requirements.txt")
-    if not os.path.exists(req_file):
+    requirements_path = os.path.join(os.path.dirname(__file__), "requirements.txt")
+    if not os.path.exists(requirements_path):
         return
 
-    issues = _runtime_dependency_issues(req_file)
+    issues = _runtime_dependency_issues(requirements_path)
     if not issues:
         return
 
@@ -237,7 +237,7 @@ def _install_deps() -> None:
         file=sys.stderr,
     )
     subprocess.check_call(
-        [sys.executable, "-m", "pip", "install", "-q", "-r", req_file],
+        [sys.executable, "-m", "pip", "install", "-q", "-r", requirements_path],
         stdin=subprocess.DEVNULL,
     )
 
@@ -252,7 +252,7 @@ import traceback  # noqa: E402
 from datetime import datetime  # noqa: E402
 from logging.handlers import RotatingFileHandler  # noqa: E402
 
-from . import config as cfg  # noqa: E402
+from . import config as config_module  # noqa: E402
 from . import updater  # noqa: E402
 from .backends_bot import BotPlatform, create_platforms  # noqa: E402
 from .backends_bot.base import PlatformNotReadyError  # noqa: E402
@@ -328,7 +328,7 @@ def _prune_old_crash_files() -> None:
             continue
 
 
-def log_crash(exc: BaseException) -> str:
+def log_crash(error: BaseException) -> str:
     """Write a timestamped crash report to .log/ and return the file path.
 
     Prunes older crash reports to the _MAX_CRASH_FILES retention cap so a
@@ -339,10 +339,10 @@ def log_crash(exc: BaseException) -> str:
     crash_file = os.path.join(
         LOG_DIR, f"crash_{now.strftime('%Y%m%d_%H%M%S')}.log"
     )
-    traceback_lines = traceback.format_exception(type(exc), exc, exc.__traceback__)
+    traceback_lines = traceback.format_exception(type(error), error, error.__traceback__)
     with open(crash_file, "w", encoding="utf-8") as file_handle:
         file_handle.write(f"Crash at {now.isoformat()}\n")
-        file_handle.write(f"Exception: {type(exc).__name__}: {exc}\n\n")
+        file_handle.write(f"Exception: {type(error).__name__}: {error}\n\n")
         file_handle.writelines(traceback_lines)
     _prune_old_crash_files()
     return crash_file
@@ -457,7 +457,7 @@ def _enable_faulthandler() -> None:
     except Exception:
         logger.exception("Failed to enable faulthandler")
 
-    interval = cfg.get_dump_traceback_interval()
+    interval = config_module.get_dump_traceback_interval()
     if interval > 0:
         try:
             faulthandler.dump_traceback_later(
@@ -490,12 +490,12 @@ async def _wait_for_update_idle(
         if not active:
             return
         now = asyncio.get_running_loop().time()
-        if now - last_diagnostic >= cfg.get_update_idle_timeout():
+        if now - last_diagnostic >= config_module.get_update_idle_timeout():
             waited = int(now - loop_start)
             logger.warning(
                 "Update deferred for at least %ds after ~%ds; "
                 "queued work and schedules continue while active turn(s) finish. Diagnostics: %s",
-                cfg.get_update_idle_timeout(), waited,
+                config_module.get_update_idle_timeout(), waited,
                 {bot.platform_id: bot.stuck_turn_diagnostics() for bot in active},
             )
             dump_runtime_diagnostics(active, reason="update-idle-still-waiting")
@@ -517,13 +517,13 @@ async def _maybe_await(value: Any) -> Any:
 
 
 async def _settle_update_tasks(
-    coros: list[Any],
+    coroutines: list[Any],
     error_message: str,
 ) -> None:
     """Await every update cleanup coroutine even under repeated cancellation."""
-    if not coros:
+    if not coroutines:
         return
-    tasks = [asyncio.create_task(coro) for coro in coros]
+    tasks = [asyncio.create_task(coroutine) for coroutine in coroutines]
     interrupted = await wait_all_settled(tasks)
     raise_task_errors(
         tasks,
@@ -543,13 +543,13 @@ async def _resume_update_intake(bots: list[BotPlatform]) -> None:
 
 async def _release_update_handoffs(bots: list[BotPlatform]) -> None:
     """Clear handoff requests for platforms whose restart gate did not close."""
-    coros = []
+    coroutines = []
     for bot in bots:
         cancel_handoff = getattr(bot, "cancel_update_handoff", None)
         if callable(cancel_handoff):
-            coros.append(_maybe_await(cancel_handoff()))
+            coroutines.append(_maybe_await(cancel_handoff()))
     await _settle_update_tasks(
-        coros,
+        coroutines,
         "Failed to clear update handoff requests after deferred update",
     )
 
@@ -664,7 +664,7 @@ async def update_loop(
 
 def _cli_mode_requested() -> bool:
     """Return True if the user passed --cli on the command line."""
-    return any(arg in _CLI_MODE_FLAGS for arg in sys.argv[1:])
+    return any(argument in _CLI_MODE_FLAGS for argument in sys.argv[1:])
 
 
 # Two-phase CLI lifecycle: launcher vs bot child.
@@ -683,9 +683,9 @@ def _cli_respawner_loop() -> int:
     final non-restart exit code.
     """
     bot_env = {**os.environ, _CLI_CHILD_ENV: "1"}
-    cmd = [sys.executable, "-m", "Cozter", *sys.argv[1:]]
+    command = [sys.executable, "-m", "Cozter", *sys.argv[1:]]
     while True:
-        returncode = subprocess.call(cmd, env=bot_env)
+        returncode = subprocess.call(command, env=bot_env)
         if returncode != updater.CLI_RESTART_EXIT_CODE:
             return returncode
 
@@ -699,7 +699,7 @@ async def main_cli() -> None:
     """
     from .backends_bot.cli import CliBot
 
-    cli_interval = cfg.DEFAULT_UPDATE_CHECK_INTERVAL
+    cli_interval = config_module.DEFAULT_UPDATE_CHECK_INTERVAL
 
     updater.init_startup_commit()
     logger.info(
@@ -805,7 +805,7 @@ async def main() -> None:
             return
         sys.exit(_cli_respawner_loop())
 
-    config = cfg.load_config()
+    config = config_module.load_config()
     interval = config["update_check_interval"]
 
     updater.init_startup_commit()
@@ -826,11 +826,11 @@ async def main() -> None:
         except RuntimeError:
             pass
 
-    for sig in (signal.SIGINT, signal.SIGTERM):
+    for caught_signal in (signal.SIGINT, signal.SIGTERM):
         try:
-            loop.add_signal_handler(sig, _signal_handler)
+            loop.add_signal_handler(caught_signal, _signal_handler)
         except NotImplementedError:
-            signal.signal(sig, _threadsafe_signal_handler)
+            signal.signal(caught_signal, _threadsafe_signal_handler)
 
     if hasattr(signal, "SIGUSR1"):
         try:
@@ -919,14 +919,14 @@ def run() -> None:
         asyncio.run(main())
     except KeyboardInterrupt:
         pass
-    except Exception as exc:
-        crash_path = log_crash(exc)
+    except Exception as error:
+        crash_path = log_crash(error)
         if _cli_mode_requested():
             # CLI mode is interactive; don't auto-restart.
             logger.critical(
                 "Cozter crashed - crash log written to %s", crash_path,
             )
-            raise SystemExit(1) from exc
+            raise SystemExit(1) from error
         logger.critical(
             "Unhandled exception - crash log written to %s."
             " Restarting in %ds...",

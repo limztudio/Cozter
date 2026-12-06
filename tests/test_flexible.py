@@ -232,27 +232,27 @@ class MergeFallbackTests(unittest.TestCase):
 
 class FlexibleSettingsTests(unittest.TestCase):
     def test_each_tier_agent_remembers_its_own_model(self) -> None:
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
-            workspace.set_flexible_model(ws, "mid", "gpt-6-sol")
-            workspace.set_flexible_backend_name(ws, "mid", "claude_code")
-            workspace.set_flexible_model(ws, "mid", "sonnet")
-            self.assertEqual(workspace.get_flexible_model(ws, "mid"), "sonnet")
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
+            workspace.set_flexible_model(workspace_path, "mid", "gpt-6-sol")
+            workspace.set_flexible_backend_name(workspace_path, "mid", "claude_code")
+            workspace.set_flexible_model(workspace_path, "mid", "sonnet")
+            self.assertEqual(workspace.get_flexible_model(workspace_path, "mid"), "sonnet")
 
-            workspace.set_flexible_backend_name(ws, "mid", "codex")
-            self.assertEqual(workspace.get_flexible_model(ws, "mid"), "gpt-6-sol")
+            workspace.set_flexible_backend_name(workspace_path, "mid", "codex")
+            self.assertEqual(workspace.get_flexible_model(workspace_path, "mid"), "gpt-6-sol")
 
     def test_flexible_may_not_serve_as_its_own_tier(self) -> None:
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
             with self.assertRaises(ValueError):
-                workspace.set_flexible_backend_name(ws, "low", "flexible")
+                workspace.set_flexible_backend_name(workspace_path, "low", "flexible")
 
     def test_flexible_may_not_serve_as_the_summary_agent(self) -> None:
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
             with self.assertRaises(ValueError):
-                workspace.set_summary_backend_name(ws, "flexible")
+                workspace.set_summary_backend_name(workspace_path, "flexible")
 
 
 def _worker(text: str, *, usage: dict | None = None) -> AgentResult:
@@ -299,14 +299,14 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             usage={"input_tokens": 10, "output_tokens": 5},
         ), False
 
-    async def _run(self, ws: str, *, collaborative: bool = True):
+    async def _run(self, workspace_path: str, *, collaborative: bool = True):
         with mock.patch.object(
             agent, "run_internal_backend", self._fake_internal,
         ), mock.patch.object(agent, "_drive_backend", self._fake_drive):
             return await agent._run_flexible(
                 "context + user message",
                 "user message",
-                ws,
+                workspace_path,
                 approval="auto",
                 effort=0,
                 collaborative=collaborative,
@@ -318,14 +318,14 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_pipeline_timings_pair_stage_starts_with_completion(self) -> None:
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             with self.assertLogs("Cozter.performance", level="INFO") as captured:
-                result, _ = await self._run(ws)
+                result, _ = await self._run(workspace_path)
                 with mock.patch.object(
                     agent, "run_internal_backend", mock.AsyncMock(return_value="[DONE]"),
                 ):
                     await agent._judge_draft(
-                        "user message", result.text, ws,
+                        "user message", result.text, workspace_path,
                         summary_backend_name="codex", summary_model="gpt-5.6-luna",
                         inject_queue=None, injected=[],
                     )
@@ -364,7 +364,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             append_detached_task(result, "claude_code", "task-123")
             return result, False
 
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             for plan_output in (
                 self.plan_output,
                 "[PLAN]\n1. [low] perform the work\n[/PLAN]",
@@ -376,7 +376,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
                         mock.patch.object(agent, "_drive_backend", detached_worker),
                     ):
                         result, restarting = await agent._run_flexible(
-                            "context", "request", ws, approval="auto", effort=0,
+                            "context", "request", workspace_path, approval="auto", effort=0,
                             collaborative=False, summary_backend_name="codex",
                             summary_model="summary", on_event=None,
                             inject_queue=None, injected=[],
@@ -387,9 +387,9 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_worker_attachments_survive_the_merge(self) -> None:
         self.worker_texts = ["made a chart [[attach: chart.png]]", "done"]
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
-            result, _ = await self._run(ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
+            result, _ = await self._run(workspace_path)
 
         self.assertIn("[[attach: chart.png]]", result.text)
 
@@ -397,9 +397,9 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         self.plan_output = "[QUESTION]\nWhich retry path?\n[/QUESTION]"
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
-            result, restarting = await self._run(ws, collaborative=True)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
+            result, restarting = await self._run(workspace_path, collaborative=True)
 
         self.assertFalse(restarting)
         self.assertIn("Which retry path?", result.text)
@@ -409,9 +409,9 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_autonomous_turn_never_stops_to_ask(self) -> None:
         self.plan_output = "[QUESTION]\nWhich retry path?\n[/QUESTION]"
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
-            result, _ = await self._run(ws, collaborative=False)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
+            result, _ = await self._run(workspace_path, collaborative=False)
 
         self.assertNotIn("[[await]]", result.text)
         self.assertEqual(self.driven, [("codex", "gpt-6-luna")])
@@ -420,9 +420,9 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         self.merge_output = "Done, but which retry path?\n\n[[await]]"
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
-            result, _ = await self._run(ws, collaborative=False)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
+            result, _ = await self._run(workspace_path, collaborative=False)
 
         self.assertNotIn("[[await]]", result.text)
         self.assertIn("which retry path?", result.text)
@@ -435,9 +435,9 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             "Blocked. Which retry path?\n\n[[await]]", "high report",
         ]
         self.merge_output = "I need to know: which retry path should I use?"
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
-            result, _ = await self._run(ws, collaborative=True)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
+            result, _ = await self._run(workspace_path, collaborative=True)
 
         _, awaiting = agent.extract_await(result.text)
         self.assertTrue(awaiting)
@@ -452,18 +452,18 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             "Blocked. Which retry path?\n\n[[await]]", "high report",
         ]
         self.merge_output = "Which retry path?\n\n[[await]]"
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
-            result, _ = await self._run(ws, collaborative=False)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
+            result, _ = await self._run(workspace_path, collaborative=False)
 
         self.assertNotIn("[[await]]", result.text)
 
     async def test_an_optional_offer_does_not_pause_the_turn(self) -> None:
         # No marker = suggestion, not blocker; pausing would wedge the queue.
         self.merge_output = "Fixed the check. Want me to add tests too?"
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
-            result, _ = await self._run(ws, collaborative=True)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
+            result, _ = await self._run(workspace_path, collaborative=True)
 
         _, awaiting = agent.extract_await(result.text)
         self.assertFalse(awaiting)
@@ -479,13 +479,13 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
                 return self.plan_output
             return None
 
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
             with mock.patch.object(
                 agent, "run_internal_backend", missing_merge,
             ), mock.patch.object(agent, "_drive_backend", self._fake_drive):
                 result, _ = await agent._run_flexible(
-                    "context", "user message", ws,
+                    "context", "user message", workspace_path,
                     approval="auto", effort=0, collaborative=False,
                     summary_backend_name="codex",
                     summary_model="gpt-5.6-luna",
@@ -499,9 +499,9 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
         """One sub-task returns the worker report with no merge model call."""
         self.plan_output = "[PLAN]\n1. [low] tweak the check\n[/PLAN]"
         self.worker_texts = ["solo report"]
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
-            result, restarting = await self._run(ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
+            result, restarting = await self._run(workspace_path)
 
         self.assertFalse(restarting)
         self.assertEqual(result.text, "solo report")
@@ -596,18 +596,18 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
         seen: list[str] = []
 
         async def capture_drive(
-            backend, _ws, prompt, _model, _approval, **kwargs,
+            backend, _workspace_path, prompt, _model, _approval, **kwargs,
         ):
             seen.append(prompt)
             return _worker("done", usage={}), False
 
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
             with mock.patch.object(
                 agent, "run_internal_backend", self._fake_internal,
             ), mock.patch.object(agent, "_drive_backend", capture_drive):
                 await agent._run_flexible(
-                    "FULL HISTORY + user message", "user message", ws,
+                    "FULL HISTORY + user message", "user message", workspace_path,
                     approval="auto", effort=0, collaborative=False,
                     summary_backend_name="codex",
                     summary_model="gpt-5.6-luna",
@@ -628,12 +628,12 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             seen.append(args[2])
             return _worker("remaining evidence added", usage={}), False
 
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             with mock.patch.object(
                 agent, "run_internal_backend", self._fake_internal,
             ), mock.patch.object(agent, "_drive_backend", capture_drive):
                 await agent._run_flexible(
-                    "context", "add remaining evidence", ws,
+                    "context", "add remaining evidence", workspace_path,
                     approval="auto", effort=100, collaborative=False,
                     summary_backend_name="codex", summary_model="gpt-5.6-luna",
                     on_event=None, inject_queue=None, injected=[],
@@ -670,14 +670,14 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
                 return self.plan_output
             return ""
 
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
-            low_agent, low_model = workspace.get_flexible_run_config(ws)["low"]
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
+            low_agent, low_model = workspace.get_flexible_run_config(workspace_path)["low"]
             with mock.patch.object(
                 agent, "run_internal_backend", silent_merge,
             ), mock.patch.object(agent, "_drive_backend", silent_worker):
                 result, _ = await agent._run_flexible(
-                    "context", "user message", ws,
+                    "context", "user message", workspace_path,
                     approval="auto", effort=0, collaborative=False,
                     summary_backend_name="codex",
                     summary_model="gpt-5.6-luna",
@@ -691,12 +691,12 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
         async def failing_worker(*_args, **_kwargs):
             return AgentResult(error="429 usage limit reached"), False
 
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             with mock.patch.object(
                 agent, "run_internal_backend", self._fake_internal,
             ), mock.patch.object(agent, "_drive_backend", failing_worker):
                 result, _ = await agent._run_flexible(
-                    "context", "user message", ws,
+                    "context", "user message", workspace_path,
                     approval="auto", effort=0, collaborative=False,
                     summary_backend_name="codex", summary_model="gpt-5.6-luna",
                     on_event=None, inject_queue=None, injected=[],
@@ -719,12 +719,12 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
         async def fallback_merge(*args, **kwargs):
             return self.plan_output if kwargs["label"] == "Flexible planner" else ""
 
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             with mock.patch.object(
                 agent, "run_internal_backend", fallback_merge,
             ), mock.patch.object(agent, "_drive_backend", mixed_workers):
                 result, _ = await agent._run_flexible(
-                    "context", "user message", ws,
+                    "context", "user message", workspace_path,
                     approval="auto", effort=0, collaborative=False,
                     summary_backend_name="codex", summary_model="gpt-5.6-luna",
                     on_event=None, inject_queue=None, injected=[],
@@ -744,7 +744,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(other_target=other_target, error=error):
                     calls = []
 
-                    async def drive(backend, _ws, _prompt, model, _approval, **kwargs):
+                    async def drive(backend, _workspace_path, _prompt, model, _approval, **kwargs):
                         self.assertEqual(kwargs["effort"], 100)
                         calls.append((backend.name, model))
                         if len(calls) == 2:
@@ -757,14 +757,14 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
 
                     tiers = {"low": ("meta", "blocked-model"), "mid": ("meta", "blocked-model"),
                              "high": other_target}
-                    with tempfile.TemporaryDirectory() as ws:
+                    with tempfile.TemporaryDirectory() as workspace_path:
                         with (
                             mock.patch.object(workspace, "get_flexible_run_config", return_value=tiers),
                             mock.patch.object(agent, "run_internal_backend", self._fake_internal),
                             mock.patch.object(agent, "_drive_backend", side_effect=drive),
                         ):
                             result, restarting = await agent._run_flexible(
-                                "context", "inspect and repair", ws, approval="full", effort=100,
+                                "context", "inspect and repair", workspace_path, approval="full", effort=100,
                                 collaborative=False, summary_backend_name="codex", summary_model="summary",
                                 on_event=None, inject_queue=None, injected=[],
                             )
@@ -794,7 +794,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
                     calls.append(1)
                     return (AgentResult(error=error) if len(calls) == 1 else _worker("second completed")), False
 
-                with tempfile.TemporaryDirectory() as ws:
+                with tempfile.TemporaryDirectory() as workspace_path:
                     with (
                         mock.patch.object(workspace, "get_flexible_run_config", return_value={
                             "low": ("meta", "same-model"), "mid": ("meta", "same-model"),
@@ -803,7 +803,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
                         mock.patch.object(agent, "_drive_backend", side_effect=drive),
                     ):
                         result, _ = await agent._run_flexible(
-                            "context", "request", ws, approval="full", effort=100,
+                            "context", "request", workspace_path, approval="full", effort=100,
                             collaborative=False, summary_backend_name="codex", summary_model="summary",
                             on_event=None, inject_queue=None, injected=[],
                         )
@@ -820,7 +820,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             if "skipping unavailable" in event.content:
                 queue.put_nowait("use another authorized model")
 
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             with (
                 mock.patch.object(workspace, "get_flexible_run_config", return_value={
                     "low": ("meta", "same-model"), "mid": ("meta", "same-model"),
@@ -829,7 +829,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(agent, "_drive_backend", return_value=(AgentResult(error="quota exhausted"), False)) as drive,
             ):
                 _, restarting = await agent._run_flexible(
-                    "context", "request", ws, approval="full", effort=100,
+                    "context", "request", workspace_path, approval="full", effort=100,
                     collaborative=False, summary_backend_name="codex", summary_model="summary",
                     on_event=on_event, inject_queue=queue, injected=injected,
                 )
@@ -844,7 +844,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             if "skipping unavailable" in event.content:
                 asyncio.current_task().cancel()
 
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             with (
                 mock.patch.object(workspace, "get_flexible_run_config", return_value={
                     "low": ("meta", "same-model"), "mid": ("meta", "same-model"),
@@ -854,7 +854,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             ):
                 with self.assertRaises(asyncio.CancelledError):
                     await agent._run_flexible(
-                        "context", "request", ws, approval="full", effort=100,
+                        "context", "request", workspace_path, approval="full", effort=100,
                         collaborative=False, summary_backend_name="codex", summary_model="summary",
                         on_event=on_event, inject_queue=None, injected=[],
                     )
@@ -867,7 +867,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
         statuses: list[str] = []
 
         async def followup_worker(
-            _backend, _ws, _prompt, model, _approval, **kwargs,
+            _backend, _workspace_path, _prompt, model, _approval, **kwargs,
         ):
             call_index = len(calls)
             calls.append(model)
@@ -882,13 +882,13 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             if event.kind == "tool":
                 statuses.append(event.content)
 
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
             with mock.patch.object(
                 agent, "run_internal_backend", self._fake_internal,
             ), mock.patch.object(agent, "_drive_backend", followup_worker):
                 result, restarting = await agent._run_flexible(
-                    "context", "user message", ws,
+                    "context", "user message", workspace_path,
                     approval="auto", effort=0, collaborative=False,
                     summary_backend_name="codex",
                     summary_model="gpt-5.6-luna", on_event=on_event,
@@ -910,15 +910,15 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             planner_started.set()
             await asyncio.Event().wait()
 
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
             inject_q: asyncio.Queue[str] = asyncio.Queue()
             injected: list[str] = []
             with mock.patch.object(
                 agent, "run_internal_backend", blocked_planner,
             ):
                 turn = asyncio.create_task(agent._run_flexible(
-                    "context", "original request", ws,
+                    "context", "original request", workspace_path,
                     approval="auto", effort=0, collaborative=False,
                     summary_backend_name="codex",
                     summary_model="gpt-5.6-luna", on_event=None,
@@ -946,15 +946,15 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             merge_started.set()
             await asyncio.Event().wait()
 
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
             inject_q: asyncio.Queue[str] = asyncio.Queue()
             injected: list[str] = []
             with mock.patch.object(
                 agent, "run_internal_backend", planner_then_blocked_merge,
             ), mock.patch.object(agent, "_drive_backend", self._fake_drive):
                 turn = asyncio.create_task(agent._run_flexible(
-                    "context", "original request", ws,
+                    "context", "original request", workspace_path,
                     approval="auto", effort=0, collaborative=False,
                     summary_backend_name="codex",
                     summary_model="gpt-5.6-luna", on_event=None,
@@ -1019,14 +1019,14 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             def close(self) -> None:
                 self.closed = True
 
-        with tempfile.TemporaryDirectory() as ws:
-            workspace.ensure_cozter_dir(ws)
+        with tempfile.TemporaryDirectory() as workspace_path:
+            workspace.ensure_cozter_dir(workspace_path)
             inject_q = ClosingQueue()
             with mock.patch.object(
                 agent, "run_internal_backend", self._fake_internal,
             ), mock.patch.object(agent, "_drive_backend", self._fake_drive):
                 _, restarting = await agent._run_flexible(
-                    "context", "user message", ws,
+                    "context", "user message", workspace_path,
                     approval="auto", effort=0, collaborative=False,
                     summary_backend_name="codex",
                     summary_model="gpt-5.6-luna", on_event=None,
@@ -1037,7 +1037,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(inject_q.closed)
 
 
-class CoveragePromptTests(unittest.TestCase):
+class PlanCapacityTests(unittest.TestCase):
     def test_plan_cap_surfaces_partial_remainder(self) -> None:
         lines = [
             f"{index + 1}. [{['low', 'mid', 'high'][index % 3]}] task {index + 1}"
@@ -1053,7 +1053,7 @@ class CoveragePromptTests(unittest.TestCase):
         self.assertIn("remainder", plan.understanding)
 
 
-class JudgeVerdictTests(unittest.TestCase):
+class JudgePromptTests(unittest.TestCase):
     def test_long_judge_excerpt_retains_opening_and_final_evidence(self) -> None:
         draft = "REQUEST COVERAGE: all targets checked.\n" + "detail\n" * 3_000
         draft += "FINAL: every target passed; no remaining work."
@@ -1101,13 +1101,13 @@ class FlexibleTurnCompletionTests(unittest.IsolatedAsyncioTestCase):
             (flexible.JudgeVerdict(True, "runtime evidence", "verify runtime"), False),
             (flexible.JudgeVerdict(False), False),
         ]
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             from Cozter import session
-            data = await asyncio.to_thread(session.create_session, ws, name="Retry work")
-            await asyncio.to_thread(workspace.set_reasoning_effort, ws, 100)
+            data = await asyncio.to_thread(session.create_session, workspace_path, name="Retry work")
+            await asyncio.to_thread(workspace.set_reasoning_effort, workspace_path, 100)
             for tier in flexible.TIERS:
                 await asyncio.to_thread(
-                    workspace.set_flexible_backend_name, ws, tier, "meta",
+                    workspace.set_flexible_backend_name, workspace_path, tier, "meta",
                 )
             with (
                 mock.patch.object(agent, "run_internal_backend", planner),
@@ -1116,7 +1116,7 @@ class FlexibleTurnCompletionTests(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(agent, "_run_post_turn_maintenance", mock.AsyncMock()),
             ):
                 result = await agent.run(
-                    "fix and verify retries", ws, 1, backend_name="flexible",
+                    "fix and verify retries", workspace_path, 1, backend_name="flexible",
                     summary_backend_name="meta", session_id=data["id"],
                 )
                 await asyncio.sleep(0)
@@ -1131,9 +1131,9 @@ class FlexibleTurnCompletionTests(unittest.IsolatedAsyncioTestCase):
         async def planner(*_args, **kwargs):
             return "[PLAN]\n1. [low] inspect status\n[/PLAN]"
 
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             from Cozter import session
-            data = await asyncio.to_thread(session.create_session, ws, name="Status work")
+            data = await asyncio.to_thread(session.create_session, workspace_path, name="Status work")
             with (
                 mock.patch.object(agent, "run_internal_backend", planner),
                 mock.patch.object(
@@ -1147,7 +1147,7 @@ class FlexibleTurnCompletionTests(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(agent, "_run_post_turn_maintenance", mock.AsyncMock()),
             ):
                 result = await agent.run(
-                    "inspect status", ws, 1, backend_name="flexible",
+                    "inspect status", workspace_path, 1, backend_name="flexible",
                     summary_backend_name="meta", session_id=data["id"],
                 )
                 await asyncio.sleep(0)
@@ -1175,9 +1175,9 @@ class FlexibleTurnCompletionTests(unittest.IsolatedAsyncioTestCase):
                         if calls == 1 else AgentResult(error=error)
                     ), False
 
-                with tempfile.TemporaryDirectory() as ws:
+                with tempfile.TemporaryDirectory() as workspace_path:
                     from Cozter import session
-                    data = await asyncio.to_thread(session.create_session, ws, name="Retry work")
+                    data = await asyncio.to_thread(session.create_session, workspace_path, name="Retry work")
                     with (
                         mock.patch.object(agent, "run_internal_backend", planner),
                         mock.patch.object(agent, "_drive_backend", worker),
@@ -1188,7 +1188,7 @@ class FlexibleTurnCompletionTests(unittest.IsolatedAsyncioTestCase):
                         mock.patch.object(agent, "_run_post_turn_maintenance", mock.AsyncMock()),
                     ):
                         result = await agent.run(
-                            "inspect and repair retries", ws, 1, backend_name="flexible",
+                            "inspect and repair retries", workspace_path, 1, backend_name="flexible",
                             summary_backend_name="meta", session_id=data["id"],
                         )
                         await asyncio.sleep(0)
@@ -1341,9 +1341,9 @@ class JudgeLoopTests(unittest.IsolatedAsyncioTestCase):
     async def _run_judge_turn(
         self, prompt: str, drive_func, judge_func,
     ) -> AgentResult:
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             from Cozter import session
-            data = await asyncio.to_thread(session.create_session, ws, name="Work")
+            data = await asyncio.to_thread(session.create_session, workspace_path, name="Work")
             backend = type(
                 "JudgeTestBackend", (),
                 {
@@ -1370,7 +1370,7 @@ class JudgeLoopTests(unittest.IsolatedAsyncioTestCase):
                 ),
             ):
                 return await agent.run(
-                    prompt, ws, 1,
+                    prompt, workspace_path, 1,
                     backend_name="judge-test", session_id=data["id"],
                 )
 

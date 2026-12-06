@@ -20,18 +20,9 @@ def lease(question):
     )
 
 
-class FlexibleLeaseNativeContinuityTests(unittest.IsolatedAsyncioTestCase):
-    _started = staticmethod(native_flexible.FlexibleNativeSessionsTests._started)
-    _answer = staticmethod(native_flexible.FlexibleNativeSessionsTests._answer)
-    _missing = staticmethod(native_flexible.FlexibleNativeSessionsTests._missing)
-    _turn = native_flexible.FlexibleNativeSessionsTests._turn
-    _conversation = native_flexible.FlexibleNativeSessionsTests._conversation
-    _select_workers = native_flexible.FlexibleNativeSessionsTests._select_workers
-    _create_process = native_flexible.FlexibleNativeSessionsTests._create_process
-    _internal = native_flexible.FlexibleNativeSessionsTests._internal
-
+class FlexibleLeaseNativeContinuityTests(native_flexible.FlexibleNativeSessionsMixin, unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        await native_flexible.FlexibleNativeSessionsTests.asyncSetUp(self)
+        await super().asyncSetUp()
         self.plan = "[PLAN]\n1. [high] Repair the cross-thread cache ordering and verify it.\n[/PLAN]"
         self.parent_calls = 0
         self.helper_calls = 0
@@ -82,21 +73,21 @@ class FlexibleLeaseNativeContinuityTests(unittest.IsolatedAsyncioTestCase):
             "SUMMARY-CONTEXT-MARKER", "MEMORY-CONTEXT-MARKER", "COLONY-CONTEXT-MARKER",
         )
         cases = ((case, approval) for case in native_flexible.CASES for approval in ("full", "confirm"))
-        for (module, cls, _model), approval in cases:
-            with self.subTest(backend=cls.name, approval=approval):
-                self._select_workers(cls.name)
+        for (module, backend_class, _model), approval in cases:
+            with self.subTest(backend=backend_class.name, approval=approval):
+                self._select_workers(backend_class.name)
                 self.parent_calls = self.helper_calls = 0
-                sid = self._conversation()
+                session_id = self._conversation()
                 start = len(self.attempts)
                 launch_start = len(self.launches)
-                result = await self._turn("flexible", "PARENT-REQUEST-MARKER", sid=sid, approval=approval)
+                result = await self._turn("flexible", "PARENT-REQUEST-MARKER", session_id=session_id, approval=approval)
                 attempts = self.attempts[start:]
                 self.assertEqual([attempt["helper"] for attempt in attempts], [False, True, False, True, False])
                 parent, helper, resumed, helper_again, finished = attempts
                 self.assertEqual(self.parent_calls, 3)
                 self.assertEqual(self.helper_calls, 2)
                 self.assertFalse(result.error)
-                self.assertEqual(result.session_id, sid)
+                self.assertEqual(result.session_id, session_id)
                 self.assertNotEqual(parent["native_id"], helper["native_id"])
                 for later in (resumed, finished):
                     self.assertEqual(later["previous_id"], parent["native_id"])

@@ -25,46 +25,46 @@ class CliCommandOrderingTests(unittest.IsolatedAsyncioTestCase):
             pythonpath = existing_pythonpath
         else:
             pythonpath = package_parent + os.pathsep + existing_pythonpath
-        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONPATH=pythonpath)
+        environment = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONPATH=pythonpath)
         child = (
             "import asyncio\n"
             "from Cozter.backends_bot.cli import CliBot\n"
             "asyncio.run(CliBot()._input_loop())\n"
         )
-        proc = await asyncio.create_subprocess_exec(
+        process = await asyncio.create_subprocess_exec(
             sys.executable, "-u", "-c", child,
-            cwd=package_parent, env=env,
+            cwd=package_parent, env=environment,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
         try:
-            proc.stdin.write(b"/version\n")
-            await proc.stdin.drain()
-            first = await asyncio.wait_for(proc.stdout.readline(), timeout=8)
+            process.stdin.write(b"/version\n")
+            await process.stdin.drain()
+            first = await asyncio.wait_for(process.stdout.readline(), timeout=8)
             self.assertIn(b"Version:", first)
-            second = await asyncio.wait_for(proc.stdout.readline(), timeout=8)
+            second = await asyncio.wait_for(process.stdout.readline(), timeout=8)
             self.assertIn(b"Updated:", second)
             # The response was checked with stdin still open. Now let the
             # reader observe EOF so its daemon thread ends before shutdown.
-            proc.stdin.close()
-            await asyncio.wait_for(proc.communicate(), timeout=8)
-            self.assertEqual(proc.returncode, 0)
+            process.stdin.close()
+            await asyncio.wait_for(process.communicate(), timeout=8)
+            self.assertEqual(process.returncode, 0)
         finally:
-            if proc.stdin is not None:
-                proc.stdin.close()
-            if proc.returncode is None:
-                await kill_and_wait(proc)
-            close_subprocess_pipe(proc, 1)
-            close_subprocess_pipe(proc, 2)
+            if process.stdin is not None:
+                process.stdin.close()
+            if process.returncode is None:
+                await kill_and_wait(process)
+            close_subprocess_pipe(process, 1)
+            close_subprocess_pipe(process, 2)
 
     async def test_picker_answer_finishes_before_next_command(self):
         bot = CliBot()
         answers = []
 
-        async def receive(ctx):
+        async def receive(context):
             await asyncio.sleep(0)
-            answers.append(ctx.text)
+            answers.append(context.text)
 
         bot._expect_input("local", receive)
         with mock.patch("Cozter.backends_bot.cli.create_background_task") as schedule:
@@ -77,10 +77,10 @@ class CliCommandOrderingTests(unittest.IsolatedAsyncioTestCase):
         bot = CliBot()
         answers = []
 
-        async def receive(ctx):
-            answers.append(ctx.text)
+        async def receive(context):
+            answers.append(context.text)
 
-        async def show(_bot, _ctx):
+        async def show(_bot, _context):
             bot._expect_input("local", receive)
 
         with mock.patch.object(bot, "_COMMANDS", {"model": show}):
@@ -94,12 +94,12 @@ class CliCommandOrderingTests(unittest.IsolatedAsyncioTestCase):
         release = asyncio.Event()
         tasks = []
 
-        async def dispatch(_ctx):
+        async def dispatch(_context):
             entered.set()
             await release.wait()
 
-        def start(coro, **_kwargs):
-            task = asyncio.create_task(coro)
+        def start(coroutine, **_kwargs):
+            task = asyncio.create_task(coroutine)
             tasks.append(task)
             return task
 

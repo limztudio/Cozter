@@ -137,9 +137,9 @@ def _parse_models_output(output: str | bytes) -> tuple[str, ...]:
 
 def _write_prompt_file(prompt: str, *, suffix: str = "") -> str:
     """Write *prompt* to a private temp file and return its path."""
-    fd, path = tempfile.mkstemp(prefix=_PROMPT_FILE_PREFIX, suffix=suffix)
+    file_descriptor, path = tempfile.mkstemp(prefix=_PROMPT_FILE_PREFIX, suffix=suffix)
     try:
-        with os.fdopen(fd, "wb") as handle:
+        with os.fdopen(file_descriptor, "wb") as handle:
             handle.write(prompt.encode("utf-8"))
     except Exception:
         try:
@@ -200,7 +200,7 @@ class GrokBackend(CachedModelCatalog, Backend):
             logger.debug("grok not on PATH; using fallback model list")
             return _FALLBACK_MODELS
         try:
-            proc = subprocess.run(
+            process = subprocess.run(
                 [*executable_command(self.executable), "models"],
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
@@ -210,10 +210,10 @@ class GrokBackend(CachedModelCatalog, Backend):
         except (subprocess.TimeoutExpired, OSError) as exc:
             logger.debug("grok models probe failed (%s); using fallback", exc)
             return _FALLBACK_MODELS
-        if proc.returncode != 0:
-            logger.debug("grok models exited %s; using fallback", proc.returncode)
+        if process.returncode != 0:
+            logger.debug("grok models exited %s; using fallback", process.returncode)
             return _FALLBACK_MODELS
-        models = _parse_models_output(proc.stdout)
+        models = _parse_models_output(process.stdout)
         if not models:
             logger.debug("grok models output was unrecognised; using fallback")
             return _FALLBACK_MODELS
@@ -250,16 +250,16 @@ class GrokBackend(CachedModelCatalog, Backend):
 
         record = None if compaction else execution_state.current_run()
         native_id = native_session_id(record.get("native_session_id")) if record else None
-        cmd: list[str] = [
+        command: list[str] = [
             *executable_command(self.executable),
             "--cwd",
             workspace_path,
             "--output-format",
             "streaming-messages-json",
         ]
-        self.append_launch_options(cmd, model, effort, approval)
+        self.append_launch_options(command, model, effort, approval)
         if native_id is not None:
-            cmd += ["--resume", native_id]
+            command += ["--resume", native_id]
         if record is not None:
             await record.save(native_session_id=native_id, native_resume_supported=True,
                               native_resume_attempted=native_id is not None,
@@ -277,10 +277,10 @@ class GrokBackend(CachedModelCatalog, Backend):
             return _write_prompt_file(prompt)
 
         prompt_path = await asyncio.to_thread(prepare_prompt_file)
-        cmd += ["--prompt-file", prompt_path]
+        command += ["--prompt-file", prompt_path]
         try:
-            proc = await create_captured_subprocess(
-                cmd,
+            process = await create_captured_subprocess(
+                command,
                 cwd=workspace_path,
                 # Own process group so /stop//inject kills the tree.
                 start_new_session=os.name != "nt",
@@ -289,14 +289,14 @@ class GrokBackend(CachedModelCatalog, Backend):
             if prompt_path:
                 _remove_prompt_file(prompt_path)
             raise
-        self._prompt_files.remember(proc, prompt_path)
-        return proc
+        self._prompt_files.remember(process, prompt_path)
+        return process
 
     async def cleanup_process(
-        self, proc: asyncio.subprocess.Process,
+        self, process: asyncio.subprocess.Process,
     ) -> None:
         """Remove this launch's prompt file after the process exits."""
-        path = self._prompt_files.pop(proc)
+        path = self._prompt_files.pop(process)
         if path is not None:
             _remove_prompt_file(path)
 

@@ -523,9 +523,9 @@ async def collect_cleanup_errors(
 class _RecoverableTurnStatus:
     """Own an editable status without letting slow creation block agent work."""
 
-    def __init__(self, platform: BotPlatform, uid: str, chat_id: str) -> None:
+    def __init__(self, platform: BotPlatform, user_id: str, chat_id: str) -> None:
         self.platform = platform
-        self.uid = uid
+        self.user_id = user_id
         self.chat_id = chat_id
         self.handle: MessageHandle | None = None
         self.pending: str | None = None
@@ -543,7 +543,7 @@ class _RecoverableTurnStatus:
     async def start(self) -> None:
         started = time.monotonic()
         self.worker = create_background_task(
-            self._run(), name=f"{self.platform.platform_id}:status-owner:{self.uid}", log=logger,
+            self._run(), name=f"{self.platform.platform_id}:status-owner:{self.user_id}", log=logger,
         )
         # wait() leaves creation owned by this turn after its short foreground
         # allowance. A late acknowledgement can still supply the edit handle.
@@ -607,7 +607,7 @@ class _RecoverableTurnStatus:
             self.platform._run_status_operation(
                 self.platform.delete_message(handle), action="deleting the Thinking status",
             ),
-            name=f"{self.platform.platform_id}:status-delete:{self.uid}", log=logger,
+            name=f"{self.platform.platform_id}:status-delete:{self.user_id}", log=logger,
         )
 
     async def _run(self) -> None:
@@ -871,16 +871,16 @@ class BotPlatform(ABC):
         if upload_size_exceeds_limit(size, self.max_upload_bytes):
             raise UploadTooLargeError(self.max_upload_bytes)
 
-    async def _attachment_upload_dir(self, ctx: BotContext) -> str | None:
+    async def _attachment_upload_dir(self, context: BotContext) -> str | None:
         """Return a safe upload directory, replying when no workspace exists."""
-        ws = workspace.get_current(ctx.user_id, self.platform_id)
-        if not ws or not os.path.isdir(ws):
-            await ctx.reply_text(NO_WORKSPACE_TEXT)
+        workspace_path = workspace.get_current(context.user_id, self.platform_id)
+        if not workspace_path or not os.path.isdir(workspace_path):
+            await context.reply_text(NO_WORKSPACE_TEXT)
             return None
         try:
-            return ensure_upload_dir(ws)
+            return ensure_upload_dir(workspace_path)
         except (OSError, ValueError) as exc:
-            await ctx.reply_text(f"Workspace state is unsafe: {exc}")
+            await context.reply_text(f"Workspace state is unsafe: {exc}")
             return None
 
     def _check_upload_path(self, path: str) -> None:
@@ -1047,31 +1047,31 @@ class BotPlatform(ABC):
             message="Queue consumer cleanup failed",
         )
 
-    def _start_queue_drain(self, uid: str) -> asyncio.Task[None] | None:
-        if self._stopping or uid in self._paused_jobs or uid in self._manually_paused:
+    def _start_queue_drain(self, user_id: str) -> asyncio.Task[None] | None:
+        if self._stopping or user_id in self._paused_jobs or user_id in self._manually_paused:
             return None
-        current = self._queue_drain_tasks.get(uid)
+        current = self._queue_drain_tasks.get(user_id)
         if current is not None and not current.done():
             # A wake can arrive while the current consumer is exiting or
             # handling cancellation. Its completion callback owns that wake.
-            self._queue_drain_requests.add(uid)
+            self._queue_drain_requests.add(user_id)
             return current
-        self._queue_drain_requests.discard(uid)
+        self._queue_drain_requests.discard(user_id)
         task = create_background_task(
-            self._drain_message_queue(uid),
-            name=f"{self.platform_id}:drain:{uid}",
+            self._drain_message_queue(user_id),
+            name=f"{self.platform_id}:drain:{user_id}",
             log=logger,
         )
-        self._queue_drain_tasks[uid] = task
+        self._queue_drain_tasks[user_id] = task
 
         def finished(done: asyncio.Task[None]) -> None:
-            if self._queue_drain_tasks.get(uid) is not done:
+            if self._queue_drain_tasks.get(user_id) is not done:
                 return
-            self._queue_drain_tasks.pop(uid, None)
-            requested = uid in self._queue_drain_requests
-            self._queue_drain_requests.discard(uid)
+            self._queue_drain_tasks.pop(user_id, None)
+            requested = user_id in self._queue_drain_requests
+            self._queue_drain_requests.discard(user_id)
             if requested:
-                self._start_queue_drain(uid)
+                self._start_queue_drain(user_id)
 
         task.add_done_callback(finished)
         return task
@@ -1085,10 +1085,10 @@ class BotPlatform(ABC):
         notify target is a specific user (Telegram) may override to
         include per-user workspace info.
         """
-        msg = (
+        message = (
             f"Cozter started.\nVersion: {version}\nUpdated: {commit_date}"
         )
-        await self.notify_users(msg)
+        await self.notify_users(message)
 
     async def begin_update_restart(self) -> None:
         """Freeze new execution for the final update handoff."""
@@ -1102,8 +1102,8 @@ class BotPlatform(ABC):
         if self._daemon_services_started:
             await self.start_scheduler()
         if not self._stopping:
-            for uid in list(self._message_queues):
-                self._start_queue_drain(uid)
+            for user_id in list(self._message_queues):
+                self._start_queue_drain(user_id)
 
     async def request_update_handoff(self) -> None:
         """Ask active multi-attempt turns to yield cleanly at their next checkpoint."""
@@ -1113,8 +1113,8 @@ class BotPlatform(ABC):
         """Resume any turns that yielded before an update restart began."""
         self._update_handoff_pending = False
         if not self._stopping:
-            for uid in list(self._message_queues):
-                self._start_queue_drain(uid)
+            for user_id in list(self._message_queues):
+                self._start_queue_drain(user_id)
 
     def has_active_turns(self) -> bool:
         """Return True while a reply or cancellation cleanup is in progress.
@@ -1169,17 +1169,17 @@ class BotPlatform(ABC):
         except RuntimeError:
             now = time.monotonic()
         tasks = {
-            uid: task for uid, task in self._running_tasks.items()
+            user_id: task for user_id, task in self._running_tasks.items()
             if not task.done()
         }
         locks = {
-            uid for uid, lock in self._task_locks.items() if lock.locked()
+            user_id for user_id, lock in self._task_locks.items() if lock.locked()
         }
         parts: list[str] = []
         if tasks:
             names = [
-                self._describe_running_task(uid, task, now)
-                for uid, task in tasks.items()
+                self._describe_running_task(user_id, task, now)
+                for user_id, task in tasks.items()
             ]
             parts.append("running_tasks=[" + ", ".join(names) + "]")
         pending_uploads = {
@@ -1215,11 +1215,11 @@ class BotPlatform(ABC):
         return "; ".join(parts) or "<no stuck state found>"
 
     def _describe_running_task(
-        self, uid: str, task: asyncio.Task, now: float,
+        self, user_id: str, task: asyncio.Task, now: float,
     ) -> str:
         """Render one running turn with a consistent non-sensitive attribution."""
-        base = f"{uid}(cancelled={task.cancelled()})"
-        progress = self._turn_progress.get(uid, _TurnProgress())
+        base = f"{user_id}(cancelled={task.cancelled()})"
+        progress = self._turn_progress.get(user_id, _TurnProgress())
         elapsed = max(0.0, now - progress.started) if progress.started else 0.0
         detail = f"backend={progress.backend or '?'}"
         detail += f" model={progress.model or '?'}"
@@ -1239,28 +1239,28 @@ class BotPlatform(ABC):
         return f"{base}[{detail}]"
 
     def _begin_turn_progress(
-        self, uid: str, *, backend: str, model: str,
+        self, user_id: str, *, backend: str, model: str,
     ) -> None:
-        """Start (or restart) the non-sensitive progress record for *uid*."""
+        """Start (or restart) the non-sensitive progress record for *user_id*."""
         try:
             started = asyncio.get_running_loop().time()
         except RuntimeError:
             started = time.monotonic()
-        self._turn_progress[uid] = _TurnProgress(
+        self._turn_progress[user_id] = _TurnProgress(
             backend=backend if isinstance(backend, str) else str(backend),
             model=model if isinstance(model, str) else str(model),
             started=started,
             last_at=started,
         )
 
-    def _note_turn_process(self, uid: str, pid: object) -> None:
-        """Record the backend subprocess id for *uid* when it is numeric.
+    def _note_turn_process(self, user_id: str, pid: object) -> None:
+        """Record the backend subprocess id for *user_id* when it is numeric.
 
         In-process HTTP agents report ``pid=-1`` (``HttpAgentProcess``);
         that sentinel — and any non-integer value — is stored as ``None``
         so diagnostics render ``pid=?`` instead of a bogus id.
         """
-        progress = self._turn_progress.get(uid)
+        progress = self._turn_progress.get(user_id)
         if progress is None:
             return
         if isinstance(pid, bool):
@@ -1270,8 +1270,8 @@ class BotPlatform(ABC):
         elif pid is None:
             progress.pid = None
 
-    def record_turn_progress(self, uid: str, *, kind: str, label: str) -> None:
-        """Record one non-sensitive progress event for *uid*'s turn.
+    def record_turn_progress(self, user_id: str, *, kind: str, label: str) -> None:
+        """Record one non-sensitive progress event for *user_id*'s turn.
 
         *kind* is the event kind (``"tool"`` / ``"file"`` / ...);
         *label* must already be redacted by the caller — a tool/file
@@ -1279,7 +1279,7 @@ class BotPlatform(ABC):
         or credentials. Unknown/empty kinds are ignored so a malformed
         event can never poison the attribution record.
         """
-        progress = self._turn_progress.get(uid)
+        progress = self._turn_progress.get(user_id)
         if progress is None:
             return
         if not isinstance(kind, str) or not kind.strip():
@@ -1293,12 +1293,12 @@ class BotPlatform(ABC):
         progress.event_count += 1
         progress.last_at = now
 
-    def _clear_turn_progress(self, uid: str) -> None:
+    def _clear_turn_progress(self, user_id: str) -> None:
         """Drop the attribution record for *uid* (turn finished/cancelled)."""
-        self._turn_progress.pop(uid, None)
+        self._turn_progress.pop(user_id, None)
 
-    def _record_turn_event_progress(self, uid: str, event: object) -> None:
-        """Fold one streamed event into *uid*'s attribution record.
+    def _record_turn_event_progress(self, user_id: str, event: object) -> None:
+        """Fold one streamed event into *user_id*'s attribution record.
 
         Only the event *kind* plus a redacted label are kept. The label
         is the leading tool-name token of the event's first line
@@ -1329,15 +1329,15 @@ class BotPlatform(ABC):
                     label = "tool"
         elif kind == "file":
             label = "file: change"
-        self.record_turn_progress(uid, kind=kind, label=label)
+        self.record_turn_progress(user_id, kind=kind, label=label)
 
-    async def _cleanup_failed_start(self, label: str, exc: BaseException) -> None:
+    async def _cleanup_failed_start(self, label: str, error: BaseException) -> None:
         try:
             await self.stop()
         except BaseException as cleanup_error:
             raise BaseExceptionGroup(
                 f"{label} startup failed and its cleanup failed",
-                [exc, cleanup_error],
+                [error, cleanup_error],
             ) from None
 
     def authorized(self, user_id: str, _chat_id: str) -> bool:
@@ -1348,113 +1348,113 @@ class BotPlatform(ABC):
         """
         return str(user_id) in self.notify_targets
 
-    async def dispatch_command(self, ctx: BotContext) -> None:
+    async def dispatch_command(self, context: BotContext) -> None:
         """Entry point for slash commands."""
-        if not self.authorized(ctx.user_id, ctx.chat_id):
+        if not self.authorized(context.user_id, context.chat_id):
             logger.warning(
                 "Unauthorized command from user=%s chat=%s",
-                ctx.user_id, ctx.chat_id,
+                context.user_id, context.chat_id,
             )
             return
-        handler = self._COMMANDS.get((ctx.command or "").lower())
+        handler = self._COMMANDS.get((context.command or "").lower())
         if handler is None:
-            pending = self._pending_input.pop(ctx.user_id, None)
+            pending = self._pending_input.pop(context.user_id, None)
             if pending is not None:
-                ctx.text = "/" + (ctx.command or "")
-                if ctx.args:
-                    ctx.text += f" {ctx.args}"
-                ctx.command = None
-                ctx.args = ""
-                await pending(ctx)
+                context.text = "/" + (context.command or "")
+                if context.args:
+                    context.text += f" {context.args}"
+                context.command = None
+                context.args = ""
+                await pending(context)
                 return
-            await ctx.reply_text(
-                f"Unknown command: /{ctx.command}."
+            await context.reply_text(
+                f"Unknown command: /{context.command}."
                 f" Available: /{' /'.join(sorted(self._COMMANDS))}"
             )
             return
-        ctx.had_pending = (
-            self._pending_input.pop(ctx.user_id, None) is not None
+        context.had_pending = (
+            self._pending_input.pop(context.user_id, None) is not None
         )
-        await handler(self, ctx)
+        await handler(self, context)
 
-    async def _dispatch_known_command_text(self, ctx: BotContext) -> bool:
-        text = ctx.text.strip()
+    async def _dispatch_known_command_text(self, context: BotContext) -> bool:
+        text = context.text.strip()
         if not text.startswith(("/", "\\")):
             return False
         parts = text[1:].split(None, 1)
         command = parts[0].split("@", 1)[0].lower() if parts else ""
         if command not in self._COMMANDS:
             return False
-        ctx.text = ""
-        ctx.command = command
-        ctx.args = parts[1] if len(parts) > 1 else ""
-        await self.dispatch_command(ctx)
+        context.text = ""
+        context.command = command
+        context.args = parts[1] if len(parts) > 1 else ""
+        await self.dispatch_command(context)
         return True
 
-    async def dispatch_text(self, ctx: BotContext) -> None:
+    async def dispatch_text(self, context: BotContext) -> None:
         """Entry point for plain text and command aliases."""
-        if not self.authorized(ctx.user_id, ctx.chat_id):
+        if not self.authorized(context.user_id, context.chat_id):
             return
-        text = ctx.text.strip()
-        if not text or await self._dispatch_known_command_text(ctx):
+        text = context.text.strip()
+        if not text or await self._dispatch_known_command_text(context):
             return
 
-        pending = self._pending_input.pop(ctx.user_id, None)
+        pending = self._pending_input.pop(context.user_id, None)
         if pending is not None:
-            await pending(ctx)
+            await pending(context)
             return
-        if ctx.user_id in self._manually_paused and text.lower() in _RESUME_ONLY_TEXTS:
-            self._resume_manual_pause(ctx.user_id)
-            await ctx.reply_text("Resumed.")
+        if context.user_id in self._manually_paused and text.lower() in _RESUME_ONLY_TEXTS:
+            self._resume_manual_pause(context.user_id)
+            await context.reply_text("Resumed.")
             return
-        if self._resume_manual_pause(ctx.user_id):
-            await ctx.reply_text("Resumed.")
-        await self._ai_chat(ctx)
+        if self._resume_manual_pause(context.user_id):
+            await context.reply_text("Resumed.")
+        await self._ai_chat(context)
 
-    async def dispatch_file(self, ctx: BotContext) -> None:
+    async def dispatch_file(self, context: BotContext) -> None:
         """Entry point for file/attachment uploads."""
-        if not self.authorized(ctx.user_id, ctx.chat_id):
+        if not self.authorized(context.user_id, context.chat_id):
             return
-        if ctx.attachment is None:
+        if context.attachment is None:
             return
-        self._pending_input.pop(ctx.user_id, None)
-        resumed = self._resume_manual_pause(ctx.user_id)
+        self._pending_input.pop(context.user_id, None)
+        resumed = self._resume_manual_pause(context.user_id)
         if resumed:
-            await ctx.reply_text("Resumed.")
-        attachment = ctx.attachment
+            await context.reply_text("Resumed.")
+        attachment = context.attachment
         assert attachment is not None
         if resumed:
             caption = (attachment.caption or "").strip().lower()
             if not caption or caption in _RESUME_ONLY_TEXTS:
                 # A bare resume photo/file only wakes held work; nothing queued.
                 return
-        await self._ai_file(ctx)
+        await self._ai_file(context)
 
     def _expect_input(self, user_id: str, callback: Handler) -> None:
         """Arm a one-shot text-input handler for *user_id*."""
         self._pending_input[user_id] = callback
 
-    def _ensure_task_lock(self, uid: str) -> asyncio.Lock:
-        return ensure_lock(self._task_locks, uid)
+    def _ensure_task_lock(self, user_id: str) -> asyncio.Lock:
+        return ensure_lock(self._task_locks, user_id)
 
-    def _ensure_dispatch_admission_lock(self, uid: str) -> asyncio.Lock:
+    def _ensure_dispatch_admission_lock(self, user_id: str) -> asyncio.Lock:
         """Return the per-user barrier for durable inbound queue writes."""
-        return ensure_lock(self._dispatch_admission_locks, uid)
+        return ensure_lock(self._dispatch_admission_locks, user_id)
 
-    def _ensure_message_queue(self, uid: str) -> asyncio.Queue:
+    def _ensure_message_queue(self, user_id: str) -> asyncio.Queue:
         """Return the runnable cache; capacity is enforced at admission.
 
         Restored, already accepted work must fit even when configuration has
         lowered the admission limit. Publication never waits for a consumer.
         """
-        msg_queue = self._message_queues.get(uid)
-        if msg_queue is None:
-            msg_queue = asyncio.Queue()
-            self._message_queues[uid] = msg_queue
-        return msg_queue
+        message_queue = self._message_queues.get(user_id)
+        if message_queue is None:
+            message_queue = asyncio.Queue()
+            self._message_queues[user_id] = message_queue
+        return message_queue
 
     @staticmethod
-    def _has_pending_normal_entries(msg_queue: asyncio.Queue) -> bool:
+    def _has_pending_normal_entries(message_queue: asyncio.Queue) -> bool:
         """True if *msg_queue* holds at least one non-ephemeral queued entry.
 
         ``QueueEntry`` is ``(text, chat_id, entry_id, ephemeral)``.
@@ -1462,7 +1462,7 @@ class BotPlatform(ABC):
         pause when the user already sent follow-up messages during the
         turn, which would strand that backlog forever.
         """
-        for entry in msg_queue._queue:  # type: ignore[attr-defined]
+        for entry in message_queue._queue:  # type: ignore[attr-defined]
             if (
                 isinstance(entry, tuple)
                 and len(entry) == 4
@@ -1473,7 +1473,7 @@ class BotPlatform(ABC):
 
     @staticmethod
     def _select_queue_entry(
-        msg_queue: asyncio.Queue,
+        message_queue: asyncio.Queue,
         predicate: Callable[[QueueEntry], bool],
         *,
         requeue_selected: bool = False,
@@ -1486,22 +1486,22 @@ class BotPlatform(ABC):
         """
         selected: QueueEntry | None = None
         buffered: list[QueueEntry] = []
-        while not msg_queue.empty():
-            entry = msg_queue.get_nowait()
+        while not message_queue.empty():
+            entry = message_queue.get_nowait()
             if selected is None and predicate(entry):
                 selected = entry
             else:
                 buffered.append(entry)
 
         if selected is not None and requeue_selected:
-            msg_queue.put_nowait(selected)
+            message_queue.put_nowait(selected)
         for entry in buffered:
-            msg_queue.put_nowait(entry)
+            message_queue.put_nowait(entry)
         return selected
 
     @staticmethod
     def _pop_next_queue_entry(
-        msg_queue: asyncio.Queue, *, ephemeral_only: bool = False,
+        message_queue: asyncio.Queue, *, ephemeral_only: bool = False,
     ) -> QueueEntry | None:
         """Pop the next runnable queue entry.
 
@@ -1510,10 +1510,10 @@ class BotPlatform(ABC):
         are independent ephemeral runs and may continue.
         """
         if not ephemeral_only:
-            return msg_queue.get_nowait()
+            return message_queue.get_nowait()
         # Guard the shape: skip malformed entries.
         return BotPlatform._select_queue_entry(
-            msg_queue,
+            message_queue,
             lambda entry: (
                 isinstance(entry, tuple)
                 and len(entry) == 4
@@ -1523,11 +1523,11 @@ class BotPlatform(ABC):
 
     @staticmethod
     def _promote_queue_entry(
-        msg_queue: asyncio.Queue, entry_id: str,
+        message_queue: asyncio.Queue, entry_id: str,
     ) -> None:
         """Move a queued entry to the front, preserving all others."""
         BotPlatform._select_queue_entry(
-            msg_queue,
+            message_queue,
             lambda entry: (
                 isinstance(entry, tuple)
                 and len(entry) == 4
@@ -1538,12 +1538,12 @@ class BotPlatform(ABC):
         )
 
     async def _persist_promote(
-        self, uid: str, entry_id: str,
+        self, user_id: str, entry_id: str,
     ) -> None:
         """Move a persisted queue entry to the front for restart parity."""
         def promote() -> None:
             data = self._read_queue_file()
-            entries = self._queue_entries(data.get(uid))
+            entries = self._queue_entries(data.get(user_id))
             selected: dict | None = None
             remaining: list[dict] = []
             for entry in entries:
@@ -1553,47 +1553,47 @@ class BotPlatform(ABC):
                     remaining.append(entry)
             if selected is None:
                 return
-            data[uid] = [selected, *remaining]
+            data[user_id] = [selected, *remaining]
             self._write_queue_file(data)
 
         await run_durable_file_operation(self._queue_file_lock, promote)
 
     async def _resume_awaiting_answer(
-        self, uid: str, msg_queue: asyncio.Queue, entry_id: str, *,
+        self, user_id: str, message_queue: asyncio.Queue, entry_id: str, *,
         reason: str,
     ) -> bool:
         """Clear an answer pause and promote the answer before backlog."""
-        if uid not in self._awaiting_answer:
+        if user_id not in self._awaiting_answer:
             return False
-        self._awaiting_answer.discard(uid)
-        self._promote_queue_entry(msg_queue, entry_id)
-        await self._persist_promote(uid, entry_id)
-        logger.info("User %s answered while %s; queue resumed", uid, reason)
+        self._awaiting_answer.discard(user_id)
+        self._promote_queue_entry(message_queue, entry_id)
+        await self._persist_promote(user_id, entry_id)
+        logger.info("User %s answered while %s; queue resumed", user_id, reason)
         return True
 
-    async def cmd_start(self, ctx: BotContext) -> None:
-        await ctx.reply_text("Cozter bot is running.")
+    async def cmd_start(self, context: BotContext) -> None:
+        await context.reply_text("Cozter bot is running.")
 
-    async def cmd_version(self, ctx: BotContext) -> None:
+    async def cmd_version(self, context: BotContext) -> None:
         version, date = await asyncio.gather(
             asyncio.to_thread(updater.get_current_version),
             asyncio.to_thread(updater.get_last_commit_date),
         )
-        await ctx.reply_text(f"Version: {version}\nUpdated: {date}")
+        await context.reply_text(f"Version: {version}\nUpdated: {date}")
 
-    async def cmd_doctor(self, ctx: BotContext) -> None:
+    async def cmd_doctor(self, context: BotContext) -> None:
         """Report readiness of every backend (CLI on PATH / server up)."""
         lines = ["Backend readiness:"]
         # Only direct backends have anything to probe.
         for name in backends_agent.DIRECT_BACKENDS:
             backend = backends_agent.get_backend(name)
-            ok, detail = await asyncio.to_thread(backend.health_check)
-            lines.append(f"  {'ok' if ok else 'XX'} {name}: {detail}")
+            healthy, detail = await asyncio.to_thread(backend.health_check)
+            lines.append(f"  {'ok' if healthy else 'XX'} {name}: {detail}")
 
-        ws = workspace.get_current(ctx.user_id, self.platform_id)
-        if ws and os.path.isdir(ws):
-            chat_backend = workspace.get_backend_name(ws)
-            summary_backend = workspace.get_summary_backend_name(ws)
+        workspace_path = workspace.get_current(context.user_id, self.platform_id)
+        if workspace_path and os.path.isdir(workspace_path):
+            chat_backend = workspace.get_backend_name(workspace_path)
+            summary_backend = workspace.get_summary_backend_name(workspace_path)
             lines.append("")
             lines.append(
                 f"This workspace: chat={chat_backend},"
@@ -1601,24 +1601,24 @@ class BotPlatform(ABC):
             )
             if chat_backend == workspace.FLEXIBLE_BACKEND:
                 for tier, (name, model) in workspace.get_flexible_run_config(
-                    ws,
+                    workspace_path,
                 ).items():
                     lines.append(f"  flexible {tier:<4} = {name}/{model}"
-                                 f" · effort {self._flexible_effort_text(ws, tier)}")
-        await ctx.reply_text("\n".join(lines))
+                                 f" · effort {self._flexible_effort_text(workspace_path, tier)}")
+        await context.reply_text("\n".join(lines))
 
-    async def cmd_cancel(self, ctx: BotContext) -> None:
-        if ctx.had_pending:
-            await ctx.reply_text("Cancelled.")
+    async def cmd_cancel(self, context: BotContext) -> None:
+        if context.had_pending:
+            await context.reply_text("Cancelled.")
             return
 
-        task_running, cancelled_work = await self._cancel_user_work(ctx.user_id)
+        task_running, cancelled_work = await self._cancel_user_work(context.user_id)
         if task_running or cancelled_work:
-            await ctx.reply_text("Cancelled.")
+            await context.reply_text("Cancelled.")
             return
-        await ctx.reply_text("Nothing to cancel.")
+        await context.reply_text("Nothing to cancel.")
 
-    async def _cancel_user_work(self, uid: str) -> tuple[bool, bool]:
+    async def _cancel_user_work(self, user_id: str) -> tuple[bool, bool]:
         """Cancel a user's foreground turn and discard its queued work.
 
         Return whether a foreground task was running and whether any paused,
@@ -1626,60 +1626,60 @@ class BotPlatform(ABC):
         ``/stop`` use the same cleanup; only their no-work reply differs.
         """
         # Advance pre-await so suspended dispatches notice /stop.
-        self._cancel_generations[uid] = (
-            self._cancel_generations.get(uid, 0) + 1
+        self._cancel_generations[user_id] = (
+            self._cancel_generations.get(user_id, 0) + 1
         )
-        self._cancel_work_depths[uid] = self._cancel_work_depths.get(uid, 0) + 1
+        self._cancel_work_depths[user_id] = self._cancel_work_depths.get(user_id, 0) + 1
         try:
-            task = self._running_tasks.get(uid)
+            task = self._running_tasks.get(user_id)
             task_running = task is not None and not task.done()
             if task_running:
-                self._cancel_acknowledged.add(uid)
+                self._cancel_acknowledged.add(user_id)
                 task.cancel()
 
-            launches = tuple(task for task in self._detached_launch_tasks.get(uid, ())
+            launches = tuple(task for task in self._detached_launch_tasks.get(user_id, ())
                              if not task.done())
             for launch in launches:
                 launch.cancel()
 
             # Signal outbound work before durable cleanup yields to the loop.
             for owned_tasks in (self._reply_delivery_tasks, self._detached_delivery_tasks):
-                for delivery in tuple(owned_tasks.get(uid, ())):
+                for delivery in tuple(owned_tasks.get(user_id, ())):
                     delivery.cancel()
             # Hold uploads while a file write settles.
             uploads = tuple(
-                task for task in self._attachment_tasks.get(uid, ())
+                task for task in self._attachment_tasks.get(user_id, ())
                 if not task.done()
             )
             for upload in uploads:
                 upload.cancel()
 
             # Settle provider handoffs before clearing their possible ledger rows.
-            await self._cancel_owned_deliveries(uid, self._detached_launch_tasks)
+            await self._cancel_owned_deliveries(user_id, self._detached_launch_tasks)
 
             deferred_sessions: list[tuple[str, str]] = []
             # Order the bump + clear against persists; delete workspace sessions
             # only after releasing admission_lock to keep lock order acyclic.
-            admission_lock = self._ensure_dispatch_admission_lock(uid)
+            admission_lock = self._ensure_dispatch_admission_lock(user_id)
             try:
                 async with admission_lock:
                     cancelled_uploads = max(
-                        len(uploads), await self._cancel_attachment_uploads(uid),
+                        len(uploads), await self._cancel_attachment_uploads(user_id),
                     )
-                    was_awaiting = uid in self._awaiting_answer
-                    was_manually_paused = uid in self._manually_paused
-                    self._awaiting_answer.discard(uid)
-                    self._manually_paused.discard(uid)
+                    was_awaiting = user_id in self._awaiting_answer
+                    was_manually_paused = user_id in self._manually_paused
+                    self._awaiting_answer.discard(user_id)
+                    self._manually_paused.discard(user_id)
                     drained: list = []
-                    _drain_queue(self._message_queues.get(uid), collect=drained)
+                    _drain_queue(self._message_queues.get(user_id), collect=drained)
                     # Dropped work must not return after restart.
                     persisted = await self._clear_persistent_queue(
-                        uid, defer_session_cleanup=deferred_sessions,
+                        user_id, defer_session_cleanup=deferred_sessions,
                     )
                     # Admit the next prompt only after its predecessor's entire
                     # cancellation is finished, including delayed outbound work.
-                    delayed_replies = await self._clear_reply_deliveries(uid)
-                    detached_cancelled = await self._cancel_detached_tasks(uid)
+                    delayed_replies = await self._clear_reply_deliveries(user_id)
+                    detached_cancelled = await self._cancel_detached_tasks(user_id)
             finally:
                 if deferred_sessions:
                     await self._delete_ephemeral_sessions(deferred_sessions)
@@ -1689,60 +1689,60 @@ class BotPlatform(ABC):
                 or cancelled_uploads or launches
             )
         finally:
-            depth = self._cancel_work_depths[uid] - 1
+            depth = self._cancel_work_depths[user_id] - 1
             if depth:
-                self._cancel_work_depths[uid] = depth
+                self._cancel_work_depths[user_id] = depth
             else:
-                self._cancel_work_depths.pop(uid, None)
+                self._cancel_work_depths.pop(user_id, None)
 
-    async def cmd_new(self, ctx: BotContext) -> None:
-        current = workspace.get_current(ctx.user_id, self.platform_id)
-        await ctx.reply_text(
+    async def cmd_new(self, context: BotContext) -> None:
+        current = workspace.get_current(context.user_id, self.platform_id)
+        await context.reply_text(
             f"Current workspace: {current or '(none)'}\n\n"
             "Enter the full path for the new workspace directory"
             " (or /cancel):"
         )
-        self._expect_input(ctx.user_id, self._receive_new_dir)
+        self._expect_input(context.user_id, self._receive_new_dir)
 
-    async def _receive_new_dir(self, ctx: BotContext) -> None:
-        path = ctx.text.strip()
+    async def _receive_new_dir(self, context: BotContext) -> None:
+        path = context.text.strip()
         if os.path.exists(path):
-            await ctx.reply_text(
+            await context.reply_text(
                 f"Directory already exists:\n{path}\n\n"
                 "Please choose a different path (or /cancel):"
             )
-            self._expect_input(ctx.user_id, self._receive_new_dir)
+            self._expect_input(context.user_id, self._receive_new_dir)
             return
         try:
             os.makedirs(path)
         except OSError as exc:
-            await ctx.reply_text(
+            await context.reply_text(
                 f"Failed to create directory: {exc}\n\n"
                 "Please try again (or /cancel):"
             )
-            self._expect_input(ctx.user_id, self._receive_new_dir)
+            self._expect_input(context.user_id, self._receive_new_dir)
             return
         try:
             workspace.ensure_cozter_dir(path)
         except ValueError as exc:
-            await ctx.reply_text(
+            await context.reply_text(
                 f"Failed to initialize secure workspace state: {exc}\n\n"
                 "Please choose a different directory (or /cancel):"
             )
-            self._expect_input(ctx.user_id, self._receive_new_dir)
+            self._expect_input(context.user_id, self._receive_new_dir)
             return
-        workspace.select_workspace(ctx.user_id, path, self.platform_id)
-        await ctx.reply_text(f"Workspace created and selected:\n{path}")
+        workspace.select_workspace(context.user_id, path, self.platform_id)
+        await context.reply_text(f"Workspace created and selected:\n{path}")
 
-    async def cmd_open(self, ctx: BotContext) -> None:
-        if ctx.args.strip():
+    async def cmd_open(self, context: BotContext) -> None:
+        if context.args.strip():
             await self._open_workspace_from_text(
-                ctx, ctx.args.strip(), rearm_on_error=False,
+                context, context.args.strip(), rearm_on_error=False,
             )
             return
 
-        current = workspace.get_current(ctx.user_id, self.platform_id)
-        recent = workspace.get_recent(ctx.user_id, self.recent_limit)
+        current = workspace.get_current(context.user_id, self.platform_id)
+        recent = workspace.get_recent(context.user_id, self.recent_limit)
         lines = [f"Current workspace: {current or '(none)'}"]
         if recent:
             lines.append("\nRecent workspaces:")
@@ -1753,18 +1753,18 @@ class BotPlatform(ABC):
         lines.append(
             "\nEnter a directory path or number from the list (or /cancel):"
         )
-        await ctx.reply_text("\n".join(lines))
-        self._expect_input(ctx.user_id, self._receive_open_dir)
+        await context.reply_text("\n".join(lines))
+        self._expect_input(context.user_id, self._receive_open_dir)
 
-    async def _receive_open_dir(self, ctx: BotContext) -> None:
+    async def _receive_open_dir(self, context: BotContext) -> None:
         await self._open_workspace_from_text(
-            ctx, ctx.text.strip(), rearm_on_error=True,
+            context, context.text.strip(), rearm_on_error=True,
         )
 
     async def _open_workspace_from_text(
-        self, ctx: BotContext, text: str, *, rearm_on_error: bool,
+        self, context: BotContext, text: str, *, rearm_on_error: bool,
     ) -> None:
-        recent = workspace.get_recent(ctx.user_id, self.recent_limit)
+        recent = workspace.get_recent(context.user_id, self.recent_limit)
         if text.isdecimal():
             number = parse_decimal_int(text)
             index = -1 if number is None else number - 1
@@ -1772,12 +1772,12 @@ class BotPlatform(ABC):
                 path = recent[index]
             else:
                 if rearm_on_error:
-                    await ctx.reply_text(
+                    await context.reply_text(
                         "Invalid number. Please try again (or /cancel):"
                     )
-                    self._expect_input(ctx.user_id, self._receive_open_dir)
+                    self._expect_input(context.user_id, self._receive_open_dir)
                 else:
-                    await ctx.reply_text(
+                    await context.reply_text(
                         "Invalid number. Use /open to choose from recent"
                         " workspaces."
                     )
@@ -1786,13 +1786,13 @@ class BotPlatform(ABC):
             path = text
         if not os.path.isdir(path):
             if rearm_on_error:
-                await ctx.reply_text(
+                await context.reply_text(
                     f"Directory does not exist:\n{path}\n\n"
                     "Please enter a valid directory (or /cancel):"
                 )
-                self._expect_input(ctx.user_id, self._receive_open_dir)
+                self._expect_input(context.user_id, self._receive_open_dir)
             else:
-                await ctx.reply_text(
+                await context.reply_text(
                     f"Directory does not exist:\n{path}\n\n"
                     "Use /open to choose from recent workspaces."
                 )
@@ -1803,75 +1803,75 @@ class BotPlatform(ABC):
             message = f"Workspace state is unsafe: {exc}"
             if rearm_on_error:
                 message += "\n\nPlease enter a different directory (or /cancel):"
-                self._expect_input(ctx.user_id, self._receive_open_dir)
+                self._expect_input(context.user_id, self._receive_open_dir)
             else:
                 message += "\n\nUse /open to choose a different workspace."
-            await ctx.reply_text(message)
+            await context.reply_text(message)
             return
-        workspace.select_workspace(ctx.user_id, path, self.platform_id)
-        await ctx.reply_text(f"Workspace selected:\n{path}")
+        workspace.select_workspace(context.user_id, path, self.platform_id)
+        await context.reply_text(f"Workspace selected:\n{path}")
 
-    async def cmd_model(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def cmd_model(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        backend_name = workspace.get_backend_name(ws)
+        backend_name = workspace.get_backend_name(workspace_path)
         if backend_name == workspace.FLEXIBLE_BACKEND:
-            await ctx.reply_text(self._flexible_summary(ws))
+            await context.reply_text(self._flexible_summary(workspace_path))
             return
-        current = workspace.get_model(ws)
-        options = await asyncio.to_thread(workspace.get_available_models, ws)
-        await ctx.reply_text("\n".join([
+        current = workspace.get_model(workspace_path)
+        options = await asyncio.to_thread(workspace.get_available_models, workspace_path)
+        await context.reply_text("\n".join([
             f"Current model: {current} (backend: {backend_name})\n",
             *self._picker_list(options, current, noun="model"),
         ]))
-        self._expect_input(ctx.user_id, self._receive_model)
+        self._expect_input(context.user_id, self._receive_model)
 
     async def _receive_model(
-        self, ctx: BotContext,
+        self, context: BotContext,
     ) -> None:
         await self._apply_model_choice(
-            ctx,
+            context,
             fetch_options=workspace.get_available_models,
             retry_handler=self._receive_model,
             set_model=workspace.set_model,
             success_text="Model set to: {model}",
         )
 
-    async def cmd_summary_model(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def cmd_summary_model(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        current = workspace.get_summary_model(ws)
-        summary_backend = workspace.get_summary_backend_name(ws)
+        current = workspace.get_summary_model(workspace_path)
+        summary_backend = workspace.get_summary_backend_name(workspace_path)
         options = await asyncio.to_thread(
-            workspace.get_available_summary_models, ws,
+            workspace.get_available_summary_models, workspace_path,
         )
-        await ctx.reply_text("\n".join([
+        await context.reply_text("\n".join([
             f"Current summary model: {current}"
             f" (summary agent: {summary_backend})\n",
             *self._picker_list(options, current, noun="model"),
         ]))
-        self._expect_input(ctx.user_id, self._receive_summary_model)
+        self._expect_input(context.user_id, self._receive_summary_model)
 
     async def _receive_summary_model(
-        self, ctx: BotContext,
+        self, context: BotContext,
     ) -> None:
         await self._apply_model_choice(
-            ctx,
+            context,
             fetch_options=workspace.get_available_summary_models,
             retry_handler=self._receive_summary_model,
             set_model=workspace.set_summary_model,
             success_text="Summary model set to: {model}",
         )
 
-    async def cmd_agent(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def cmd_agent(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        current = workspace.get_backend_name(ws)
+        current = workspace.get_backend_name(workspace_path)
         options = workspace.AVAILABLE_BACKENDS
-        await ctx.reply_text("\n".join([
+        await context.reply_text("\n".join([
             f"Current agent: {current}\n",
             *self._picker_list(
                 options, current, noun="agent", first_number=0,
@@ -1879,28 +1879,28 @@ class BotPlatform(ABC):
             f"\n{workspace.FLEXIBLE_BACKEND} splits each request by"
             " difficulty and routes the parts to its low/mid/high agents.",
         ]))
-        self._expect_input(ctx.user_id, self._receive_agent)
+        self._expect_input(context.user_id, self._receive_agent)
 
-    async def _receive_agent(self, ctx: BotContext) -> None:
+    async def _receive_agent(self, context: BotContext) -> None:
         selected = await self._receive_backend_choice(
-            ctx,
+            context,
             options=workspace.AVAILABLE_BACKENDS,
             retry_handler=self._receive_agent,
             first_number=0,
         )
         if selected is None:
             return
-        ws, name = selected
-        workspace.set_backend_name(ws, name)
+        workspace_path, name = selected
+        workspace.set_backend_name(workspace_path, name)
         if name == workspace.FLEXIBLE_BACKEND:
-            await ctx.reply_text(
-                f"Agent set to: {name}\n\n{self._flexible_summary(ws)}"
+            await context.reply_text(
+                f"Agent set to: {name}\n\n{self._flexible_summary(workspace_path)}"
             )
             return
         _, model, summary_model, _, summary_backend = (
-            workspace.get_run_config(ws)
+            workspace.get_run_config(workspace_path)
         )
-        await ctx.reply_text(
+        await context.reply_text(
             f"Agent set to: {name}\n"
             f"Model: {model}\n"
             f"Summary agent: {summary_backend}\n"
@@ -1909,28 +1909,28 @@ class BotPlatform(ABC):
 
     async def _receive_backend_choice(
         self,
-        ctx: BotContext,
+        context: BotContext,
         *,
         options: list[str],
         retry_handler: Callable[[BotContext], Awaitable[None]],
         first_number: int = 1,
     ) -> tuple[str, str] | None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return None
-        text = ctx.text.strip()
+        text = context.text.strip()
         name = self._pick_option(text, options, first_number=first_number)
         if name is None:
-            await ctx.reply_text(
+            await context.reply_text(
                 f"Unknown agent: {text}\nTry again (or /cancel):"
             )
-            self._expect_input(ctx.user_id, retry_handler)
+            self._expect_input(context.user_id, retry_handler)
             return None
-        return ws, name
+        return workspace_path, name
 
     async def _receive_model_choice(
         self,
-        ctx: BotContext,
+        context: BotContext,
         *,
         fetch_options: Callable[[str], list[str]],
         retry_handler: Callable[[BotContext], Awaitable[None]],
@@ -1942,23 +1942,23 @@ class BotPlatform(ABC):
         *retry_handler* on an unknown name. Returns ``(ws, model)`` or
         ``None`` when the workspace is gone or the input did not match.
         """
-        ws = await self._require_ws(ctx)
-        if ws is None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return None
-        text = ctx.text.strip()
-        options = await asyncio.to_thread(fetch_options, ws)
+        text = context.text.strip()
+        options = await asyncio.to_thread(fetch_options, workspace_path)
         model = self._pick_option(text, options)
         if model is None:
-            await ctx.reply_text(
+            await context.reply_text(
                 f"Unknown model: {text}\nTry again (or /cancel):"
             )
-            self._expect_input(ctx.user_id, retry_handler)
+            self._expect_input(context.user_id, retry_handler)
             return None
-        return ws, model
+        return workspace_path, model
 
     async def _apply_model_choice(
         self,
-        ctx: BotContext,
+        context: BotContext,
         *,
         fetch_options: Callable[[str], list[str]],
         retry_handler: Callable[[BotContext], Awaitable[None]],
@@ -1967,7 +1967,7 @@ class BotPlatform(ABC):
     ) -> None:
         """Resolve a model-picker input, save it, and confirm the choice."""
         selected = await self._receive_model_choice(
-            ctx,
+            context,
             fetch_options=fetch_options,
             retry_handler=retry_handler,
         )
@@ -1975,7 +1975,7 @@ class BotPlatform(ABC):
             return
         workspace_path, model = selected
         set_model(workspace_path, model)
-        await ctx.reply_text(success_text.format(model=model))
+        await context.reply_text(success_text.format(model=model))
 
     @staticmethod
     def _option_lines(
@@ -2003,7 +2003,7 @@ class BotPlatform(ABC):
         ]
 
     @staticmethod
-    def _flexible_summary(ws: str) -> str:
+    def _flexible_summary(workspace_path: str) -> str:
         """Describe how the flexible agent is currently wired up."""
         lines = [
             "The flexible agent has no single model — it splits your"
@@ -2011,17 +2011,17 @@ class BotPlatform(ABC):
             "",
         ]
         for tier, (name, model) in workspace.get_flexible_run_config(
-            ws,
+            workspace_path,
         ).items():
             lines.append(
                 f"  {tier:<4} {name}/{model}"
-                f" · effort {BotPlatform._flexible_effort_text(ws, tier)}"
+                f" · effort {BotPlatform._flexible_effort_text(workspace_path, tier)}"
                 f" — {workspace.FLEXIBLE_TIER_DESCRIPTIONS[tier]}"
             )
         lines.append(
             "\nPlanning and merging run on the summary agent:"
-            f" {workspace.get_summary_backend_name(ws)}"
-            f"/{workspace.get_summary_model(ws)}"
+            f" {workspace.get_summary_backend_name(workspace_path)}"
+            f"/{workspace.get_summary_model(workspace_path)}"
         )
         lines.append(
             "\nRebind a tier with /agent_flexible_<tier> or"
@@ -2033,37 +2033,37 @@ class BotPlatform(ABC):
         return "\n".join(lines)
 
     @staticmethod
-    def _flexible_effort_text(ws: str, tier: str) -> str:
-        value = workspace.get_flexible_reasoning_effort(ws, tier)
-        inherited = workspace.get_flexible_reasoning_effort_override(ws, tier) is None
+    def _flexible_effort_text(workspace_path: str, tier: str) -> str:
+        value = workspace.get_flexible_reasoning_effort(workspace_path, tier)
+        inherited = workspace.get_flexible_reasoning_effort_override(workspace_path, tier) is None
         return f"{value}%" + (" (inherited from workspace)" if inherited else " (tier override)")
 
     @staticmethod
-    def _effort_resolution_text(ws: str, tier: str | None = None) -> str:
+    def _effort_resolution_text(workspace_path: str, tier: str | None = None) -> str:
         """Show the native request level for the current backend or tiers."""
-        name = workspace.get_backend_name(ws)
+        name = workspace.get_backend_name(workspace_path)
         if tier is not None or name == workspace.FLEXIBLE_BACKEND:
-            tiers = workspace.get_flexible_run_config(ws)
-            efforts = workspace.get_flexible_reasoning_efforts(ws)
+            tiers = workspace.get_flexible_run_config(workspace_path)
+            efforts = workspace.get_flexible_reasoning_efforts(workspace_path)
             lines = []
             for selected in ([tier] if tier is not None else workspace.FLEXIBLE_TIERS):
                 backend_name, model = tiers[selected]
                 native = backends_agent.get_backend(backend_name).describe_effort(efforts[selected], model)
-                inherited = workspace.get_flexible_reasoning_effort_override(ws, selected) is None
+                inherited = workspace.get_flexible_reasoning_effort_override(workspace_path, selected) is None
                 source = "inherited from workspace" if inherited else "tier override"
                 label = f"{backend_name}/{model} — {efforts[selected]}% ({source}) → {native}"
                 if tier is None:
                     label = f"{selected}: {label}"
                 lines.append(label)
             return "\n".join(lines)
-        model = workspace.get_model(ws)
-        native = backends_agent.get_backend(name).describe_effort(workspace.get_reasoning_effort(ws), model)
+        model = workspace.get_model(workspace_path)
+        native = backends_agent.get_backend(name).describe_effort(workspace.get_reasoning_effort(workspace_path), model)
         return f"{name}/{model} → {native}"
 
     async def _show_flexible_picker(
         self,
-        ctx: BotContext,
-        ws: str,
+        context: BotContext,
+        workspace_path: str,
         tier: str,
         summary_line: str,
         options: Sequence[str],
@@ -2071,24 +2071,24 @@ class BotPlatform(ABC):
         noun: str,
         handler: Callable[[BotContext], Awaitable[None]],
     ) -> None:
-        await ctx.reply_text("\n".join([
+        await context.reply_text("\n".join([
             f"Flexible {tier} tier —"
             f" {workspace.FLEXIBLE_TIER_DESCRIPTIONS[tier]}",
             summary_line,
-            f"Reasoning effort: {self._flexible_effort_text(ws, tier)}\n",
+            f"Reasoning effort: {self._flexible_effort_text(workspace_path, tier)}\n",
             *self._picker_list(options, current, noun=noun),
         ]))
-        self._expect_input(ctx.user_id, handler)
+        self._expect_input(context.user_id, handler)
 
-    async def _show_flexible_agent(self, ctx: BotContext, tier: str) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def _show_flexible_agent(self, context: BotContext, tier: str) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        current = workspace.get_flexible_backend_name(ws, tier)
+        current = workspace.get_flexible_backend_name(workspace_path, tier)
         # Exclude flexible to avoid tier loops.
         await self._show_flexible_picker(
-            ctx,
-            ws,
+            context,
+            workspace_path,
             tier,
             f"Current agent: {current}\n",
             workspace.DIRECT_BACKENDS,
@@ -2098,10 +2098,10 @@ class BotPlatform(ABC):
         )
 
     async def _receive_flexible_agent(
-        self, ctx: BotContext, *, tier: str,
+        self, context: BotContext, *, tier: str,
     ) -> None:
         selected = await self._receive_backend_choice(
-            ctx,
+            context,
             options=workspace.DIRECT_BACKENDS,
             retry_handler=functools.partial(
                 self._receive_flexible_agent, tier=tier,
@@ -2109,25 +2109,25 @@ class BotPlatform(ABC):
         )
         if selected is None:
             return
-        ws, name = selected
-        workspace.set_flexible_backend_name(ws, tier, name)
-        await ctx.reply_text(
+        workspace_path, name = selected
+        workspace.set_flexible_backend_name(workspace_path, tier, name)
+        await context.reply_text(
             f"Flexible {tier} agent set to: {name}\n"
-            f"Flexible {tier} model: {workspace.get_flexible_model(ws, tier)}"
+            f"Flexible {tier} model: {workspace.get_flexible_model(workspace_path, tier)}"
         )
 
-    async def _show_flexible_model(self, ctx: BotContext, tier: str) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def _show_flexible_model(self, context: BotContext, tier: str) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        current = workspace.get_flexible_model(ws, tier)
-        backend_name = workspace.get_flexible_backend_name(ws, tier)
+        current = workspace.get_flexible_model(workspace_path, tier)
+        backend_name = workspace.get_flexible_backend_name(workspace_path, tier)
         options = await asyncio.to_thread(
-            workspace.get_available_flexible_models, ws, tier,
+            workspace.get_available_flexible_models, workspace_path, tier,
         )
         await self._show_flexible_picker(
-            ctx,
-            ws,
+            context,
+            workspace_path,
             tier,
             f"Current model: {current} (agent: {backend_name})\n",
             options,
@@ -2137,13 +2137,13 @@ class BotPlatform(ABC):
         )
 
     async def _receive_flexible_model(
-        self, ctx: BotContext, *, tier: str,
+        self, context: BotContext, *, tier: str,
     ) -> None:
         def set_flexible_model(workspace_path: str, model: str) -> None:
             workspace.set_flexible_model(workspace_path, tier, model)
 
         await self._apply_model_choice(
-            ctx,
+            context,
             fetch_options=functools.partial(
                 workspace.get_available_flexible_models, tier=tier,
             ),
@@ -2155,30 +2155,30 @@ class BotPlatform(ABC):
         )
 
 
-    async def cmd_summary_agent(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def cmd_summary_agent(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        current = workspace.get_summary_backend_name(ws)
+        current = workspace.get_summary_backend_name(workspace_path)
         options = workspace.SUMMARY_BACKENDS
-        await ctx.reply_text("\n".join([
+        await context.reply_text("\n".join([
             f"Current summary agent: {current}\n",
             *self._picker_list(options, current, noun="agent"),
         ]))
-        self._expect_input(ctx.user_id, self._receive_summary_agent)
+        self._expect_input(context.user_id, self._receive_summary_agent)
 
-    async def _receive_summary_agent(self, ctx: BotContext) -> None:
+    async def _receive_summary_agent(self, context: BotContext) -> None:
         selected = await self._receive_backend_choice(
-            ctx,
+            context,
             options=workspace.SUMMARY_BACKENDS,
             retry_handler=self._receive_summary_agent,
         )
         if selected is None:
             return
-        ws, name = selected
-        workspace.set_summary_backend_name(ws, name)
-        summary_model = workspace.get_summary_model(ws)
-        await ctx.reply_text(
+        workspace_path, name = selected
+        workspace.set_summary_backend_name(workspace_path, name)
+        summary_model = workspace.get_summary_model(workspace_path)
+        await context.reply_text(
             f"Summary agent set to: {name}\n"
             f"Summary model: {summary_model}"
         )
@@ -2186,7 +2186,7 @@ class BotPlatform(ABC):
 
     async def _show_described_picker(
         self,
-        ctx: BotContext,
+        context: BotContext,
         *,
         current: str,
         current_label: str,
@@ -2203,12 +2203,12 @@ class BotPlatform(ABC):
             lines.append(f"  {option_index}. {option} - {descriptions[option]}{marker}")
         lines.extend(notes)
         lines.append(f"\nEnter a number or {noun} name (or /cancel):")
-        await ctx.reply_text("\n".join(lines))
-        self._expect_input(ctx.user_id, receiver)
+        await context.reply_text("\n".join(lines))
+        self._expect_input(context.user_id, receiver)
 
     async def _receive_described_choice(
         self,
-        ctx: BotContext,
+        context: BotContext,
         *,
         noun: str,
         options: Sequence[str],
@@ -2217,28 +2217,28 @@ class BotPlatform(ABC):
         set_label: str,
         retry_handler: Callable[[BotContext], Awaitable[None]],
     ) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        text = ctx.text.strip().lower()
+        text = context.text.strip().lower()
         choice = self._pick_option(text, options)
         if choice is None:
-            await ctx.reply_text(
+            await context.reply_text(
                 f"Unknown {noun}: {text}\nTry again (or /cancel):"
             )
-            self._expect_input(ctx.user_id, retry_handler)
+            self._expect_input(context.user_id, retry_handler)
             return
         try:
-            setter(ws, choice)
+            setter(workspace_path, choice)
         except ValueError as exc:
-            await ctx.reply_text(f"{exc}\nTry again (or /cancel):")
-            self._expect_input(ctx.user_id, retry_handler)
+            await context.reply_text(f"{exc}\nTry again (or /cancel):")
+            self._expect_input(context.user_id, retry_handler)
             return
-        await ctx.reply_text(f"{set_label} set to: {choice}\n{descriptions[choice]}")
+        await context.reply_text(f"{set_label} set to: {choice}\n{descriptions[choice]}")
 
-    async def cmd_permission(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def cmd_permission(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
         notes: list[str] = []
         ceiling = workspace.permission_ceiling()
@@ -2254,8 +2254,8 @@ class BotPlatform(ABC):
             " your reply."
         )
         await self._show_described_picker(
-            ctx,
-            current=workspace.get_permission(ws),
+            context,
+            current=workspace.get_permission(workspace_path),
             current_label="permission",
             plural_label="modes",
             noun="mode",
@@ -2265,9 +2265,9 @@ class BotPlatform(ABC):
             receiver=self._receive_permission,
         )
 
-    async def _receive_permission(self, ctx: BotContext) -> None:
+    async def _receive_permission(self, context: BotContext) -> None:
         await self._receive_described_choice(
-            ctx,
+            context,
             noun="mode",
             options=workspace.AVAILABLE_PERMISSIONS,
             descriptions=workspace.PERMISSION_DESCRIPTIONS,
@@ -2276,13 +2276,13 @@ class BotPlatform(ABC):
             retry_handler=self._receive_permission,
         )
 
-    async def cmd_style(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def cmd_style(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
         await self._show_described_picker(
-            ctx,
-            current=workspace.get_interaction_style(ws),
+            context,
+            current=workspace.get_interaction_style(workspace_path),
             current_label="interaction style",
             plural_label="styles",
             noun="style",
@@ -2297,9 +2297,9 @@ class BotPlatform(ABC):
             receiver=self._receive_style,
         )
 
-    async def _receive_style(self, ctx: BotContext) -> None:
+    async def _receive_style(self, context: BotContext) -> None:
         await self._receive_described_choice(
-            ctx,
+            context,
             noun="style",
             options=workspace.AVAILABLE_STYLES,
             descriptions=workspace.STYLE_DESCRIPTIONS,
@@ -2309,18 +2309,18 @@ class BotPlatform(ABC):
         )
 
 
-    async def cmd_effort(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def cmd_effort(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        if ctx.args.strip():
-            ctx.text = ctx.args
-            await self._receive_effort(ctx)
+        if context.args.strip():
+            context.text = context.args
+            await self._receive_effort(context)
             return
-        current = workspace.get_reasoning_effort(ws)
-        await ctx.reply_text(
+        current = workspace.get_reasoning_effort(workspace_path)
+        await context.reply_text(
             f"Current reasoning effort: {current}%\n"
-            f"{self._effort_resolution_text(ws)}\n\n"
+            f"{self._effort_resolution_text(workspace_path)}\n\n"
             "Pick a percentage 0-100. Higher = more reasoning,"
             " slower & costlier. 0 = no override (server picks).\n\n"
             "100% selects the highest reasoning-effort level supported by"
@@ -2333,98 +2333,98 @@ class BotPlatform(ABC):
             "Applies to your chat turns (not compaction/routing)."
             "\nEnter a number 0-100 (or /cancel):"
         )
-        self._expect_input(ctx.user_id, self._receive_effort)
+        self._expect_input(context.user_id, self._receive_effort)
 
-    async def cmd_summary_effort(self, ctx: BotContext) -> None:
-        if ctx.args.strip():
-            ctx.text = ctx.args
-            await self._receive_effort(ctx, summary=True)
+    async def cmd_summary_effort(self, context: BotContext) -> None:
+        if context.args.strip():
+            context.text = context.args
+            await self._receive_effort(context, summary=True)
             return
-        ws = await self._require_ws(ctx)
-        if ws is None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        current = workspace.get_summary_reasoning_effort(ws)
-        await ctx.reply_text(
+        current = workspace.get_summary_reasoning_effort(workspace_path)
+        await context.reply_text(
             f"Current summary reasoning effort: {current}%\n"
-            f"{self._summary_effort_resolution_text(ws, current)}\n\n"
+            f"{self._summary_effort_resolution_text(workspace_path, current)}\n\n"
             "0 uses the backend default. 100 selects the model's highest supported effort."
             "\nEnter a number 0-100 (or /cancel):"
         )
-        self._expect_input(ctx.user_id, functools.partial(self._receive_effort, summary=True))
+        self._expect_input(context.user_id, functools.partial(self._receive_effort, summary=True))
 
     @staticmethod
-    def _summary_effort_resolution_text(ws: str, value: int) -> str:
-        name = workspace.get_summary_backend_name(ws)
-        model = workspace.get_summary_model(ws)
+    def _summary_effort_resolution_text(workspace_path: str, value: int) -> str:
+        name = workspace.get_summary_backend_name(workspace_path)
+        model = workspace.get_summary_model(workspace_path)
         native = backends_agent.get_backend(name).describe_effort(value, model)
         return f"{name}/{model} → {native}"
 
-    async def _receive_effort(self, ctx: BotContext, *, summary: bool = False) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def _receive_effort(self, context: BotContext, *, summary: bool = False) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        text = ctx.text.strip().rstrip("%").strip()
+        text = context.text.strip().rstrip("%").strip()
         value = try_parse_int(text)
         if value is None or not 0 <= value <= 100:
-            error = f"Not a number: {ctx.text!r}" if value is None else f"Out of range: {value}"
-            await ctx.reply_text(f"{error}\nEnter 0-100 (or /cancel):")
-            self._expect_input(ctx.user_id, functools.partial(self._receive_effort, summary=summary))
+            error = f"Not a number: {context.text!r}" if value is None else f"Out of range: {value}"
+            await context.reply_text(f"{error}\nEnter 0-100 (or /cancel):")
+            self._expect_input(context.user_id, functools.partial(self._receive_effort, summary=summary))
             return
         if summary:
-            workspace.set_summary_reasoning_effort(ws, value)
-            await ctx.reply_text(
+            workspace.set_summary_reasoning_effort(workspace_path, value)
+            await context.reply_text(
                 f"Summary reasoning effort set to: {value}%\n"
-                + self._summary_effort_resolution_text(ws, value)
+                + self._summary_effort_resolution_text(workspace_path, value)
             )
             return
-        workspace.set_reasoning_effort(ws, value)
-        await ctx.reply_text(
+        workspace.set_reasoning_effort(workspace_path, value)
+        await context.reply_text(
             f"Reasoning effort set to: {value}%\n"
-            + self._effort_resolution_text(ws)
+            + self._effort_resolution_text(workspace_path)
         )
 
-    async def _show_flexible_effort(self, ctx: BotContext, tier: str) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def _show_flexible_effort(self, context: BotContext, tier: str) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        if ctx.args.strip():
-            ctx.text = ctx.args
-            await self._receive_flexible_effort(ctx, tier=tier)
+        if context.args.strip():
+            context.text = context.args
+            await self._receive_flexible_effort(context, tier=tier)
             return
-        await ctx.reply_text(
-            f"Flexible {tier} reasoning effort: {self._flexible_effort_text(ws, tier)}\n"
-            f"{self._effort_resolution_text(ws, tier)}\n\n"
+        await context.reply_text(
+            f"Flexible {tier} reasoning effort: {self._flexible_effort_text(workspace_path, tier)}\n"
+            f"{self._effort_resolution_text(workspace_path, tier)}\n\n"
             "Enter 0-100, or default to inherit the workspace effort."
             " 0 explicitly uses the backend default; 100 selects the model's"
             " highest supported effort.\nEnter a value (or /cancel):"
         )
-        self._expect_input(ctx.user_id, functools.partial(self._receive_flexible_effort, tier=tier))
+        self._expect_input(context.user_id, functools.partial(self._receive_flexible_effort, tier=tier))
 
-    async def _receive_flexible_effort(self, ctx: BotContext, *, tier: str) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def _receive_flexible_effort(self, context: BotContext, *, tier: str) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        text = ctx.text.strip().rstrip("%").strip()
+        text = context.text.strip().rstrip("%").strip()
         if text.casefold() == "default":
             value = None
         else:
             value = try_parse_int(text)
             if value is None or not 0 <= value <= 100:
-                await ctx.reply_text("Enter 0-100, or default to inherit (or /cancel):")
-                self._expect_input(ctx.user_id, functools.partial(self._receive_flexible_effort, tier=tier))
+                await context.reply_text("Enter 0-100, or default to inherit (or /cancel):")
+                self._expect_input(context.user_id, functools.partial(self._receive_flexible_effort, tier=tier))
                 return
-        workspace.set_flexible_reasoning_effort(ws, tier, value)
-        await ctx.reply_text(f"Flexible {tier} reasoning effort set to: {self._flexible_effort_text(ws, tier)}"
-                             + f"\n{self._effort_resolution_text(ws, tier)}")
+        workspace.set_flexible_reasoning_effort(workspace_path, tier, value)
+        await context.reply_text(f"Flexible {tier} reasoning effort set to: {self._flexible_effort_text(workspace_path, tier)}"
+                             + f"\n{self._effort_resolution_text(workspace_path, tier)}")
 
 
-    async def cmd_refresh(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def cmd_refresh(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
         names = workspace.DIRECT_BACKENDS
         catalogs = await asyncio.gather(*(
-            asyncio.to_thread(workspace.refresh_available_models_for_backend, name, ws)
+            asyncio.to_thread(workspace.refresh_available_models_for_backend, name, workspace_path)
             for name in names
         ), return_exceptions=True)
         lines = [
@@ -2432,7 +2432,7 @@ class BotPlatform(ABC):
             else f"{name}: {len(models)} model(s)"
             for name, models in zip(names, catalogs)
         ]
-        await ctx.reply_text(
+        await context.reply_text(
             "Model catalogs refreshed for chat, summaries, and Flexible.\n"
             + "\n".join(lines)
             + "\nSelected models, configuration, and native conversations are preserved."
@@ -2440,14 +2440,14 @@ class BotPlatform(ABC):
 
 
     @staticmethod
-    def _first_command_argument(ctx: BotContext) -> str:
+    def _first_command_argument(context: BotContext) -> str:
         """Return the normalized first argument supplied to a command."""
-        arguments = ctx.args.strip().lower().split()
+        arguments = context.args.strip().lower().split()
         return arguments[0] if arguments else ""
 
     @staticmethod
     async def _set_decimal_workspace_setting(
-        ctx: BotContext,
+        context: BotContext,
         workspace_path: str,
         argument: str,
         *,
@@ -2459,48 +2459,48 @@ class BotPlatform(ABC):
             return False
         value = parse_decimal_int(argument)
         if value is None:
-            await ctx.reply_text("Error: number is too large.")
+            await context.reply_text("Error: number is too large.")
             return True
         try:
             setter(workspace_path, value)
         except ValueError as exc:
-            await ctx.reply_text(f"Error: {exc}")
+            await context.reply_text(f"Error: {exc}")
             return True
-        await ctx.reply_text(success_message.format(value=value))
+        await context.reply_text(success_message.format(value=value))
         return True
 
     async def _workspace_for_decimal_setting(
         self,
-        ctx: BotContext,
+        context: BotContext,
         *,
         setter: Callable[[str, int], None],
         success_message: str,
     ) -> str | None:
         """Return the workspace when a decimal setting was not handled."""
-        ws = await self._require_ws(ctx)
-        if ws is None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return None
         if await self._set_decimal_workspace_setting(
-            ctx,
-            ws,
-            self._first_command_argument(ctx),
+            context,
+            workspace_path,
+            self._first_command_argument(context),
             setter=setter,
             success_message=success_message,
         ):
             return None
-        return ws
+        return workspace_path
 
-    async def cmd_compact(self, ctx: BotContext) -> None:
-        ws = await self._workspace_for_decimal_setting(
-            ctx,
+    async def cmd_compact(self, context: BotContext) -> None:
+        workspace_path = await self._workspace_for_decimal_setting(
+            context,
             setter=workspace.set_compact_interval,
             success_message="Fallback compact interval set to {value} messages.",
         )
-        if ws is None:
+        if workspace_path is None:
             return
 
-        current = workspace.get_compact_interval(ws)
-        sessions = session.list_sessions(ws)
+        current = workspace.get_compact_interval(workspace_path)
+        sessions = session.list_sessions(workspace_path)
         total_messages = sum(session.get("message_count", 0) for session in sessions)
         lines = [
             f"Fallback compact interval: {current} messages",
@@ -2514,19 +2514,19 @@ class BotPlatform(ABC):
             "Usage:",
             "  /compact <number> - set fallback interval",
         ]
-        await ctx.reply_text("\n".join(lines))
+        await context.reply_text("\n".join(lines))
 
 
-    async def cmd_context(self, ctx: BotContext) -> None:
-        ws = await self._workspace_for_decimal_setting(
-            ctx,
+    async def cmd_context(self, context: BotContext) -> None:
+        workspace_path = await self._workspace_for_decimal_setting(
+            context,
             setter=workspace.set_history_budget,
             success_message="Context budget set to {value} characters.",
         )
-        if ws is None:
+        if workspace_path is None:
             return
 
-        current = workspace.get_history_budget(ws)
+        current = workspace.get_history_budget(workspace_path)
         lines = [
             f"Context budget: {current} characters",
             "",
@@ -2540,10 +2540,10 @@ class BotPlatform(ABC):
             "Usage:",
             "  /context <number> - set the budget (characters)",
         ]
-        await ctx.reply_text("\n".join(lines))
+        await context.reply_text("\n".join(lines))
 
 
-    async def cmd_new_session(self, ctx: BotContext) -> None:
+    async def cmd_new_session(self, context: BotContext) -> None:
         """Start a fresh session in the current workspace.
 
         Normally every turn continues the user's last-active session
@@ -2553,12 +2553,12 @@ class BotPlatform(ABC):
         message starts a clean conversation without affecting any
         existing session's history.
         """
-        ws = await self._require_ws(ctx)
-        if ws is None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        data = session.create_session(ws)
-        session.set_last_session(ws, ctx.user_id, data["id"])
-        await ctx.reply_text(
+        data = session.create_session(workspace_path)
+        session.set_last_session(workspace_path, context.user_id, data["id"])
+        await context.reply_text(
             f"Started new session: {data['name']}\n"
             "Your next message goes into this fresh session.",
         )
@@ -2591,21 +2591,21 @@ class BotPlatform(ABC):
                 return named_session
         return None
 
-    async def cmd_sessions(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def cmd_sessions(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        arg = ctx.args.strip()
-        if arg:
-            await self._switch_session(ctx, ws, arg)
+        argument = context.args.strip()
+        if argument:
+            await self._switch_session(context, workspace_path, argument)
             return
-        sessions = session.list_sessions(ws)
+        sessions = session.list_sessions(workspace_path)
         if not sessions:
-            await ctx.reply_text(
+            await context.reply_text(
                 "No sessions yet — send a message to start one.",
             )
             return
-        current = session.get_last_session(ws, ctx.user_id)
+        current = session.get_last_session(workspace_path, context.user_id)
         lines = ["Sessions (newest first):"]
         for session_index, existing in enumerate(sessions, 1):
             marker = " <-" if existing["id"] == current else ""
@@ -2616,67 +2616,67 @@ class BotPlatform(ABC):
             "\nReply with a number or name to switch, /newsession for a"
             " fresh one (or /cancel):"
         )
-        await ctx.reply_text("\n".join(lines))
-        self._expect_input(ctx.user_id, self._receive_session_switch)
+        await context.reply_text("\n".join(lines))
+        self._expect_input(context.user_id, self._receive_session_switch)
 
-    async def _receive_session_switch(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def _receive_session_switch(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        await self._switch_session(ctx, ws, ctx.text.strip())
+        await self._switch_session(context, workspace_path, context.text.strip())
 
     async def _switch_session(
-        self, ctx: BotContext, ws: str, choice: str,
+        self, context: BotContext, workspace_path: str, choice: str,
     ) -> None:
-        sessions = session.list_sessions(ws)
+        sessions = session.list_sessions(workspace_path)
         target = self._pick_session(choice, sessions)
         if target is None:
-            await ctx.reply_text(
+            await context.reply_text(
                 f"No session matches {choice!r}. Use /sessions to list them.",
             )
             return
-        session.set_last_session(ws, ctx.user_id, target["id"])
-        await ctx.reply_text(
+        session.set_last_session(workspace_path, context.user_id, target["id"])
+        await context.reply_text(
             f"Switched to session: {target['name']}\n"
             "Your next message continues this conversation.",
         )
 
-    async def cmd_colony(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def cmd_colony(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        first = self._first_command_argument(ctx)
+        first = self._first_command_argument(context)
 
         if first == "now":
-            await ctx.reply_text("Consolidating colony...")
-            summary_model = workspace.get_summary_model(ws)
-            summary_backend = workspace.get_summary_backend_name(ws)
-            ok = await colony.consolidate(
-                ws, summary_model, backend_name=summary_backend,
+            await context.reply_text("Consolidating colony...")
+            summary_model = workspace.get_summary_model(workspace_path)
+            summary_backend = workspace.get_summary_backend_name(workspace_path)
+            consolidated = await colony.consolidate(
+                workspace_path, summary_model, backend_name=summary_backend,
             )
-            if ok:
-                items = colony.get_items(ws)
-                await ctx.reply_text(
+            if consolidated:
+                items = colony.get_items(workspace_path)
+                await context.reply_text(
                     f"Colony consolidated ({len(items)} item(s))."
                 )
             else:
-                await ctx.reply_text(
+                await context.reply_text(
                     "Colony pass produced no changes (see logs)."
                 )
             return
 
         if await self._set_decimal_workspace_setting(
-            ctx,
-            ws,
+            context,
+            workspace_path,
             first,
             setter=workspace.set_colony_interval,
             success_message="Colony interval set to {value} compaction(s).",
         ):
             return
 
-        items = colony.get_items(ws)
-        count = colony.get_compact_count(ws)
-        interval = workspace.get_colony_interval(ws)
+        items = colony.get_items(workspace_path)
+        count = colony.get_compact_count(workspace_path)
+        interval = workspace.get_colony_interval(workspace_path)
         remainder = count % interval if interval > 0 else 0
         until = interval - remainder if interval > 0 else 0
         lines = [
@@ -2695,12 +2695,12 @@ class BotPlatform(ABC):
             "  /colony <number> - set interval (compactions per pass)",
             "  /colony now - run consolidation immediately",
         ])
-        await ctx.reply_text("\n".join(lines))
+        await context.reply_text("\n".join(lines))
 
-    def _holds_queue(self, uid: str) -> bool:
-        return uid in self._paused_jobs or uid in self._manually_paused
+    def _holds_queue(self, user_id: str) -> bool:
+        return user_id in self._paused_jobs or user_id in self._manually_paused
 
-    def _requeue_active_entry_for_pause(self, uid: str, entry_id: str) -> None:
+    def _requeue_active_entry_for_pause(self, user_id: str, entry_id: str) -> None:
         """Re-queue a frozen active entry in memory from its durable row.
 
         Synchronous so ``/pause`` can run inside the dispatch while the
@@ -2713,15 +2713,15 @@ class BotPlatform(ABC):
             data = self._read_queue_file()
         except Exception:
             logger.exception(
-                "Could not read queue file for paused user=%s", uid,
+                "Could not read queue file for paused user=%s", user_id,
             )
             return
         stored = next(
-            (entry for entry in self._queue_entries(data.get(uid))
+            (entry for entry in self._queue_entries(data.get(user_id))
              if entry.get("id") == entry_id),
             None,
         )
-        queue = self._ensure_message_queue(uid)
+        queue = self._ensure_message_queue(user_id)
         if any(
             isinstance(item, tuple) and len(item) == 4 and item[2] == entry_id
             for item in queue._queue
@@ -2735,7 +2735,7 @@ class BotPlatform(ABC):
                               entry_id, stored.get("ephemeral") is True))
         self._promote_queue_entry(queue, entry_id)
 
-    def _freeze_active_turn_for_pause(self, uid: str) -> None:
+    def _freeze_active_turn_for_pause(self, user_id: str) -> None:
         """Cancel only the in-flight drain/turn tasks, retaining queued work.
 
         Synchronous: cancelling here avoids awaiting the turn's own settling
@@ -2744,12 +2744,12 @@ class BotPlatform(ABC):
         ``/pause`` re-queues it in memory so resume restarts it. Returns
         nothing; a cancelled background deliverer counts as frozen too.
         """
-        inject_queue = self._inject_queues.get(uid)
+        inject_queue = self._inject_queues.get(user_id)
         if inject_queue is not None:
             inject_queue.close()
-        active_entry = self._active_queue_entries.get(uid)
-        drain = self._queue_drain_tasks.get(uid)
-        running = self._running_tasks.get(uid)
+        active_entry = self._active_queue_entries.get(user_id)
+        drain = self._queue_drain_tasks.get(user_id)
+        running = self._running_tasks.get(user_id)
         in_flight: list = []
         for task in (drain, running):
             if (
@@ -2760,57 +2760,57 @@ class BotPlatform(ABC):
                 in_flight.append(task)
         if not in_flight and active_entry is None:
             return
-        self._cancel_acknowledged.add(uid)
+        self._cancel_acknowledged.add(user_id)
         for task in in_flight:
             task.cancel()
         if active_entry:
-            self._requeue_active_entry_for_pause(uid, active_entry)
+            self._requeue_active_entry_for_pause(user_id, active_entry)
 
-    async def cmd_pause(self, ctx: BotContext) -> None:
+    async def cmd_pause(self, context: BotContext) -> None:
         """Hold all work until next user message resumes it."""
-        self._pending_input.pop(ctx.user_id, None)
-        uid = ctx.user_id
-        self._manually_paused.add(uid)
+        self._pending_input.pop(context.user_id, None)
+        user_id = context.user_id
+        self._manually_paused.add(user_id)
         # Freeze a live turn as well: the flag alone only gates future
         # queue drain, scheduler, retries and delivery.
-        self._freeze_active_turn_for_pause(uid)
-        await ctx.reply_text(
+        self._freeze_active_turn_for_pause(user_id)
+        await context.reply_text(
             "Paused. Send 'resume', a new task message or a file to resume."
         )
 
-    def _resume_manual_pause(self, uid: str) -> bool:
-        if uid not in self._manually_paused:
+    def _resume_manual_pause(self, user_id: str) -> bool:
+        if user_id not in self._manually_paused:
             return False
-        self._manually_paused.discard(uid)
-        self._start_queue_drain(uid)
+        self._manually_paused.discard(user_id)
+        self._start_queue_drain(user_id)
         return True
 
-    async def cmd_stop(self, ctx: BotContext) -> None:
-        task_running, cancelled_work = await self._cancel_user_work(ctx.user_id)
+    async def cmd_stop(self, context: BotContext) -> None:
+        task_running, cancelled_work = await self._cancel_user_work(context.user_id)
         if task_running or cancelled_work:
-            await ctx.reply_text("Cancelled.")
+            await context.reply_text("Cancelled.")
             return
-        await ctx.reply_text("Nothing is running.")
+        await context.reply_text("Nothing is running.")
 
 
-    async def cmd_background(self, ctx: BotContext) -> None:
+    async def cmd_background(self, context: BotContext) -> None:
         """Launch a provider-owned detached task and arrange its callback."""
-        task_prompt = ctx.args.strip()
+        task_prompt = context.args.strip()
         if not task_prompt:
-            await ctx.reply_text("Usage: /bg <task>")
+            await context.reply_text("Usage: /bg <task>")
             return
         if self._stopping:
-            await ctx.reply_text("Cozter is stopping. Retry /bg after startup.")
+            await context.reply_text("Cozter is stopping. Retry /bg after startup.")
             return
         if self._update_restart_pending:
-            await ctx.reply_text("Update handoff in progress. Please retry /bg shortly.")
+            await context.reply_text("Update handoff in progress. Please retry /bg shortly.")
             return
-        if self._cancel_work_depths.get(ctx.user_id, 0):
-            await ctx.reply_text("Cancellation is still finishing. Please retry /bg afterward.")
+        if self._cancel_work_depths.get(context.user_id, 0):
+            await context.reply_text("Cancellation is still finishing. Please retry /bg afterward.")
             return
-        generation = self._cancel_generations.get(ctx.user_id, 0)
-        task = asyncio.create_task(self._run_background_command(ctx, task_prompt, generation))
-        tasks = self._detached_launch_tasks.setdefault(ctx.user_id, set())
+        generation = self._cancel_generations.get(context.user_id, 0)
+        task = asyncio.create_task(self._run_background_command(context, task_prompt, generation))
+        tasks = self._detached_launch_tasks.setdefault(context.user_id, set())
         tasks.add(task)
         try:
             await task
@@ -2826,22 +2826,22 @@ class BotPlatform(ABC):
         finally:
             tasks.discard(task)
             if not tasks:
-                self._detached_launch_tasks.pop(ctx.user_id, None)
+                self._detached_launch_tasks.pop(context.user_id, None)
 
     async def _run_background_command(
-        self, ctx: BotContext, task_prompt: str, generation: int,
+        self, context: BotContext, task_prompt: str, generation: int,
     ) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None or self._cancel_generations.get(ctx.user_id, 0) != generation:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None or self._cancel_generations.get(context.user_id, 0) != generation:
             return
         backend_name, model, summary_model, permission, summary_backend = (
-            workspace.get_run_config(ws)
+            workspace.get_run_config(workspace_path)
         )
         try:
             launch = await agent.launch_detached(
                 task_prompt,
-                ws,
-                ctx.user_id,
+                workspace_path,
+                context.user_id,
                 model=model,
                 summary_model=summary_model,
                 approval=permission,
@@ -2849,25 +2849,25 @@ class BotPlatform(ABC):
                 summary_backend_name=summary_backend,
             )
         except Exception as exc:
-            await ctx.reply_text(f"Could not start background task: {exc}")
+            await context.reply_text(f"Could not start background task: {exc}")
             return
         try:
-            if self._cancel_generations.get(ctx.user_id, 0) != generation:
+            if self._cancel_generations.get(context.user_id, 0) != generation:
                 raise asyncio.CancelledError
             tracked = await self._register_detached_task(
-                uid=ctx.user_id,
-                chat_id=ctx.chat_id,
-                workspace_path=ws,
+                user_id=context.user_id,
+                chat_id=context.chat_id,
+                workspace_path=workspace_path,
                 session_id=launch.session_id,
                 backend_name=launch.backend_name,
                 task_id=launch.task_id,
                 validate=True,
                 generation=generation,
             )
-            if self._cancel_generations.get(ctx.user_id, 0) != generation:
+            if self._cancel_generations.get(context.user_id, 0) != generation:
                 raise asyncio.CancelledError
         except asyncio.CancelledError:
-            await self._cleanup_cancelled_detached_launch(ctx.user_id, ws, launch)
+            await self._cleanup_cancelled_detached_launch(context.user_id, workspace_path, launch)
             raise
         except Exception:
             logger.exception(
@@ -2875,32 +2875,32 @@ class BotPlatform(ABC):
             )
             tracked = False
         try:
-            await self._acknowledge_background_launch(ctx, launch, tracked, generation)
+            await self._acknowledge_background_launch(context, launch, tracked, generation)
         except asyncio.CancelledError:
-            await self._cleanup_cancelled_detached_launch(ctx.user_id, ws, launch)
+            await self._cleanup_cancelled_detached_launch(context.user_id, workspace_path, launch)
             raise
 
     async def _acknowledge_background_launch(
-        self, ctx: BotContext, launch: agent.DetachedTaskLaunch, tracked: bool, generation: int,
+        self, context: BotContext, launch: agent.DetachedTaskLaunch, tracked: bool, generation: int,
     ) -> None:
-        if self._cancel_generations.get(ctx.user_id, 0) != generation:
+        if self._cancel_generations.get(context.user_id, 0) != generation:
             raise asyncio.CancelledError
         if tracked:
-            await ctx.reply_text(
+            await context.reply_text(
                 f"Started background task {launch.task_id}. "
                 "I’ll post its final result here.",
             )
             return
-        await ctx.reply_text(
+        await context.reply_text(
             f"Started background task {launch.task_id}, but Cozter could "
             "not verify it for completion delivery. Check it with "
             f"`claude agents` or `claude logs {launch.task_id}`.",
         )
 
     async def _cleanup_cancelled_detached_launch(
-        self, uid: str, ws: str, launch: agent.DetachedTaskLaunch,
+        self, user_id: str, workspace_path: str, launch: agent.DetachedTaskLaunch,
     ) -> None:
-        cleanup = asyncio.create_task(self._stop_cancelled_detached_launch(uid, ws, launch))
+        cleanup = asyncio.create_task(self._stop_cancelled_detached_launch(user_id, workspace_path, launch))
         while not cleanup.done():
             try:
                 await asyncio.wait((cleanup,))
@@ -2909,38 +2909,38 @@ class BotPlatform(ABC):
         cleanup.result()
 
     async def _stop_cancelled_detached_launch(
-        self, uid: str, ws: str, launch: agent.DetachedTaskLaunch,
+        self, user_id: str, workspace_path: str, launch: agent.DetachedTaskLaunch,
     ) -> None:
         """Stop a known provider task cancelled during validation or persistence."""
         try:
             backend = backends_agent.get_backend(launch.backend_name)
-            stopped = await backend.stop_detached_task(ws, launch.task_id)
+            stopped = await backend.stop_detached_task(workspace_path, launch.task_id)
             if stopped:
                 for record in await self._list_detached_task_records():
-                    if (record["user_id"] == uid and record["backend_name"] == launch.backend_name
+                    if (record["user_id"] == user_id and record["backend_name"] == launch.backend_name
                             and record["task_id"] == launch.task_id):
                         await self._remove_detached_task_record(record["id"])
         except Exception:
             logger.warning("Could not stop cancelled detached launch %s", launch.task_id, exc_info=True)
 
-    async def cmd_inject(self, ctx: BotContext) -> None:
-        text = ctx.args.strip()
+    async def cmd_inject(self, context: BotContext) -> None:
+        text = context.args.strip()
         if not text:
-            await ctx.reply_text("Usage: /inject <message>")
+            await context.reply_text("Usage: /inject <message>")
             return
-        if ctx.user_id in self._manually_paused:
-            await ctx.reply_text(
+        if context.user_id in self._manually_paused:
+            await context.reply_text(
                 "Paused. Your message resumes work; send it as plain text"
                 " instead of /inject.",
             )
             return
-        inject_queue = self._inject_queues.get(ctx.user_id)
+        inject_queue = self._inject_queues.get(context.user_id)
         if inject_queue is not None:
             outcome = inject_queue.put_if_active(text)
             if outcome == "accepted":
                 try:
                     await asyncio.wait_for(
-                        ctx.reply_text("Injected."),
+                        context.reply_text("Injected."),
                         timeout=_INJECT_ACK_TIMEOUT_SEC,
                     )
                 except TimeoutError:
@@ -2954,28 +2954,28 @@ class BotPlatform(ABC):
                     logger.warning("Inject ack send failed", exc_info=True)
                 return
             if outcome == "full":
-                await ctx.reply_text("Inject queue full.")
+                await context.reply_text("Inject queue full.")
                 return
             # "finished": delivery may hold the lock; queue a follow-up, don't drop.
-        uid = ctx.user_id
-        lock = self._task_locks.get(uid)
-        running = self._running_tasks.get(uid)
+        user_id = context.user_id
+        lock = self._task_locks.get(user_id)
+        running = self._running_tasks.get(user_id)
         turn_active = (
             inject_queue is not None
             or (lock is not None and lock.locked())
             or (running is not None and not running.done())
-            or uid in self._pending_reply_delivery_users
+            or user_id in self._pending_reply_delivery_users
         )
         if not turn_active:
-            await ctx.reply_text("No task is running.")
+            await context.reply_text("No task is running.")
             return
-        generation = self._cancel_generations.get(uid, 0)
-        msg_queue = self._ensure_message_queue(uid)
-        was_awaiting = uid in self._awaiting_answer
+        generation = self._cancel_generations.get(user_id, 0)
+        message_queue = self._ensure_message_queue(user_id)
+        was_awaiting = user_id in self._awaiting_answer
         try:
-            result = await self._admit_queue_entry(uid, text, ctx.chat_id, generation)
+            result = await self._admit_queue_entry(user_id, text, context.chat_id, generation)
         except QueueCapacityError:
-            await ctx.reply_text("Queue full. Wait or /stop first.")
+            await context.reply_text("Queue full. Wait or /stop first.")
             return
         if result is None or result.entry is None:
             return
@@ -2983,23 +2983,23 @@ class BotPlatform(ABC):
         try:
             if was_awaiting:
                 await self._resume_awaiting_answer(
-                    uid, msg_queue, entry_id,
+                    user_id, message_queue, entry_id,
                     reason="inject arrived after turn finished",
                 )
-            await ctx.reply_text(
-                f"Queued ({msg_queue.qsize()}/{self.max_queue_size})."
+            await context.reply_text(
+                f"Queued ({message_queue.qsize()}/{self.max_queue_size})."
                 " Running next.",
             )
         finally:
-            if self._cancel_generations.get(uid, 0) == generation:
-                self._start_queue_drain(uid)
+            if self._cancel_generations.get(user_id, 0) == generation:
+                self._start_queue_drain(user_id)
 
 
-    async def cmd_reserve(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def cmd_reserve(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        await ctx.reply_text(
+        await context.reply_text(
             "Select days for this schedule.\n"
             "Weekday names repeat weekly (e.g., 'mon,wed,fri').\n"
             "Numbers 1-31 are dates every month (e.g., '1,15').\n"
@@ -3008,52 +3008,52 @@ class BotPlatform(ABC):
             "Dates missing from a month are skipped; '02/29' uses leap years.\n\n"
             "Enter days (or /cancel):"
         )
-        self._expect_input(ctx.user_id, self._receive_reserve_days)
+        self._expect_input(context.user_id, self._receive_reserve_days)
 
-    async def _receive_reserve_days(self, ctx: BotContext) -> None:
-        text = ctx.text.strip().lower()
+    async def _receive_reserve_days(self, context: BotContext) -> None:
+        text = context.text.strip().lower()
         days = schedules.parse_days(text)
         if not days:
-            await ctx.reply_text(
+            await context.reply_text(
                 "Could not parse days. Use weekday names for weekly,"
                 " dates 1-31 for monthly, MM/dd for yearly, or 'all' for daily"
                 " (e.g., 'mon,15,12/25'). Use valid dates; '02/29' is allowed"
                 " (or /cancel):"
             )
-            self._expect_input(ctx.user_id, self._receive_reserve_days)
+            self._expect_input(context.user_id, self._receive_reserve_days)
             return
-        await ctx.reply_text(
+        await context.reply_text(
             f"Days: {schedules.format_days(days)}\n\n"
             "Enter time in HH:MM (24-hour) format (or /cancel):"
         )
 
         self._expect_input(
-            ctx.user_id,
+            context.user_id,
             functools.partial(self._receive_reserve_time, days=days),
         )
 
     async def _receive_reserve_time(
-        self, ctx: BotContext, days: list[schedules.ScheduleDay],
+        self, context: BotContext, days: list[schedules.ScheduleDay],
     ) -> None:
-        time_str = schedules.parse_time(ctx.text.strip())
+        time_str = schedules.parse_time(context.text.strip())
         if time_str is None:
-            await ctx.reply_text(
+            await context.reply_text(
                 "Invalid time. Enter HH:MM (24-hour, e.g., 09:30)"
                 " (or /cancel):"
             )
 
             self._expect_input(
-                ctx.user_id,
+                context.user_id,
                 functools.partial(self._receive_reserve_time, days=days),
             )
             return
-        await ctx.reply_text(
+        await context.reply_text(
             f"Time: {time_str}\n\n"
             "Enter the command to run at that time (or /cancel):"
         )
 
         self._expect_input(
-            ctx.user_id,
+            context.user_id,
             functools.partial(
                 self._receive_reserve_command,
                 days=days,
@@ -3062,16 +3062,16 @@ class BotPlatform(ABC):
         )
 
     async def _receive_reserve_command(
-        self, ctx: BotContext, days: list[schedules.ScheduleDay], time_str: str,
+        self, context: BotContext, days: list[schedules.ScheduleDay], time_str: str,
     ) -> None:
-        command = ctx.text.strip()
+        command = context.text.strip()
         if not command:
-            await ctx.reply_text(
+            await context.reply_text(
                 "Command cannot be empty. Try again (or /cancel):"
             )
 
             self._expect_input(
-                ctx.user_id,
+                context.user_id,
                 functools.partial(
                     self._receive_reserve_command,
                     days=days,
@@ -3080,8 +3080,8 @@ class BotPlatform(ABC):
             )
             return
 
-        ws = await self._require_ws(ctx)
-        if ws is None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
 
         schedule = {
@@ -3090,14 +3090,14 @@ class BotPlatform(ABC):
             "time": time_str,
             "command": command,
             "created": datetime.now().isoformat(),
-            "chat_id": ctx.chat_id,
-            "user_id": ctx.user_id,
+            "chat_id": context.chat_id,
+            "user_id": context.user_id,
             "platform_id": self.platform_id,
         }
         # Hold the lock against scheduler ticks.
-        async with workspace.get_lock(ws):
-            schedules.add_schedule(ws, ctx.user_id, schedule)
-        await ctx.reply_text(
+        async with workspace.get_lock(workspace_path):
+            schedules.add_schedule(workspace_path, context.user_id, schedule)
+        await context.reply_text(
             "Schedule created:\n"
             f"  Days: {schedules.format_days(days)}\n"
             f"  Time: {time_str}\n"
@@ -3105,20 +3105,20 @@ class BotPlatform(ABC):
         )
 
 
-    def _platform_schedules(self, ws: str, uid: str) -> list[dict]:
+    def _platform_schedules(self, workspace_path: str, user_id: str) -> list[dict]:
         """Return only schedules explicitly owned by this platform."""
         return [
-            record for record in schedules.list_schedules(ws, uid)
+            record for record in schedules.list_schedules(workspace_path, user_id)
             if record.get("platform_id") == self.platform_id
         ]
 
-    async def cmd_schedules(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def cmd_schedules(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        user_schedules = self._platform_schedules(ws, ctx.user_id)
+        user_schedules = self._platform_schedules(workspace_path, context.user_id)
         if not user_schedules:
-            await ctx.reply_text("No schedules.")
+            await context.reply_text("No schedules.")
             return
         lines = ["Schedules:"]
         for schedule_index, schedule in enumerate(user_schedules, 1):
@@ -3130,40 +3130,40 @@ class BotPlatform(ABC):
         lines.append(
             "\nEnter a number to delete, or /cancel to exit:"
         )
-        await ctx.reply_text("\n".join(lines))
-        self._expect_input(ctx.user_id, self._receive_schedules)
+        await context.reply_text("\n".join(lines))
+        self._expect_input(context.user_id, self._receive_schedules)
 
-    async def _receive_schedules(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def _receive_schedules(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        user_schedules = self._platform_schedules(ws, ctx.user_id)
-        text = ctx.text.strip()
+        user_schedules = self._platform_schedules(workspace_path, context.user_id)
+        text = context.text.strip()
         if not text.isdecimal():
-            await ctx.reply_text(
+            await context.reply_text(
                 "Invalid input. Enter a number or /cancel:"
             )
-            self._expect_input(ctx.user_id, self._receive_schedules)
+            self._expect_input(context.user_id, self._receive_schedules)
             return
         number = parse_decimal_int(text)
         index = -1 if number is None else number - 1
         if not (0 <= index < len(user_schedules)):
-            await ctx.reply_text(
+            await context.reply_text(
                 "Invalid number. Try again (or /cancel):"
             )
-            self._expect_input(ctx.user_id, self._receive_schedules)
+            self._expect_input(context.user_id, self._receive_schedules)
             return
         removed = user_schedules[index]
         schedule_id = removed.get("id")
         if not isinstance(schedule_id, str) or not schedule_id:
-            await ctx.reply_text(
+            await context.reply_text(
                 "That schedule entry is malformed and cannot be deleted "
                 "by id. Fix or remove it from .cozter/schedules.json."
             )
             return
-        async with workspace.get_lock(ws):
-            schedules.remove_schedule(ws, ctx.user_id, schedule_id)
-        await ctx.reply_text(
+        async with workspace.get_lock(workspace_path):
+            schedules.remove_schedule(workspace_path, context.user_id, schedule_id)
+        await context.reply_text(
             f"Removed: [{schedules.format_days(removed.get('days'))}]"
             f" {removed.get('time', '?')} — {removed.get('command', '')}"
         )
@@ -3200,9 +3200,9 @@ class BotPlatform(ABC):
     def _write_queue_file(self, data: dict) -> None:
         self._queue_store().write_entries(data)
 
-    async def _load_job_checkpoint(self, uid: str, entry_id: str) -> dict:
+    async def _load_job_checkpoint(self, user_id: str, entry_id: str) -> dict:
         def read() -> dict:
-            for entry in self._queue_entries(self._read_queue_file().get(uid)):
+            for entry in self._queue_entries(self._read_queue_file().get(user_id)):
                 if entry.get("id") == entry_id:
                     job = entry.get("job")
                     return job if isinstance(job, dict) else {}
@@ -3211,35 +3211,35 @@ class BotPlatform(ABC):
         return await run_durable_file_operation(self._queue_file_lock, read)
 
     async def _save_job_checkpoint(
-        self, uid: str, entry_id: str, job: dict,
+        self, user_id: str, entry_id: str, job: dict,
     ) -> bool:
         """Checkpoint an existing job without resurrecting a cancelled entry."""
         def save() -> bool:
             data = self._read_queue_file()
-            entries = self._queue_entries(data.get(uid))
+            entries = self._queue_entries(data.get(user_id))
             for entry in entries:
                 if entry.get("id") == entry_id:
                     entry["job"] = job
                     # The running request must win over later arrivals even
                     # if it originally entered through the direct path.
-                    data[uid] = [entry, *[item for item in entries if item is not entry]]
+                    data[user_id] = [entry, *[item for item in entries if item is not entry]]
                     self._write_queue_file(data)
                     return True
             return False
 
         return await run_durable_file_operation(self._queue_file_lock, save)
 
-    async def _retain_job_entry(self, uid: str, entry_id: str) -> None:
+    async def _retain_job_entry(self, user_id: str, entry_id: str) -> None:
         """Put unfinished work first in memory, retaining durable FIFO order."""
         def read() -> dict | None:
             return next((entry for entry in self._queue_entries(
-                self._read_queue_file().get(uid),
+                self._read_queue_file().get(user_id),
             ) if entry.get("id") == entry_id), None)
 
         entry = await run_durable_file_operation(self._queue_file_lock, read)
         if entry is None:
             return
-        queue = self._ensure_message_queue(uid)
+        queue = self._ensure_message_queue(user_id)
         if not any(isinstance(item, tuple) and len(item) == 4
                    and item[2] == entry_id for item in queue._queue):
             queue.put_nowait((entry.get("text", ""), entry.get("chat_id", ""),
@@ -3247,36 +3247,36 @@ class BotPlatform(ABC):
         self._promote_queue_entry(queue, entry_id)
 
     async def _pause_job_after_failure(
-        self, uid: str, entry_id: str, chat_id: str, error: Exception,
+        self, user_id: str, entry_id: str, chat_id: str, error: Exception,
     ) -> None:
-        async with self._ensure_dispatch_admission_lock(uid):
+        async with self._ensure_dispatch_admission_lock(user_id):
             try:
-                job = await self._load_job_checkpoint(uid, entry_id)
+                job = await self._load_job_checkpoint(user_id, entry_id)
                 job.update({"state": "paused", "instruction": f"Resolve this failure and finish the original job: {error}"})
-                await self._save_job_checkpoint(uid, entry_id, job)
-                await self._retain_job_entry(uid, entry_id)
+                await self._save_job_checkpoint(user_id, entry_id, job)
+                await self._retain_job_entry(user_id, entry_id)
             except Exception:
                 # The original inbound entry is already durable. A failed
                 # checkpoint write must never turn it into a completed request.
                 logger.exception("Could not save failure checkpoint for unfinished job")
             finally:
-                self._paused_jobs.add(uid)
+                self._paused_jobs.add(user_id)
         await self._send_text_best_effort(
             chat_id, f"Current job remains unfinished: {error}. "
             "Later jobs are held; reply with guidance or use /stop to cancel.",
         )
 
     async def _resume_paused_job(
-        self, uid: str, chat_id: str, guidance: str, generation: int,
+        self, user_id: str, chat_id: str, guidance: str, generation: int,
     ) -> bool:
-        if uid not in self._paused_jobs:
+        if user_id not in self._paused_jobs:
             return False
 
         def resume() -> bool:
-            if self._cancel_generations.get(uid, 0) != generation:
+            if self._cancel_generations.get(user_id, 0) != generation:
                 return False
             data = self._read_queue_file()
-            entries = self._queue_entries(data.get(uid))
+            entries = self._queue_entries(data.get(user_id))
             if not entries or entries[0].get("chat_id") != chat_id:
                 return False
             job = entries[0].get("job")
@@ -3298,18 +3298,18 @@ class BotPlatform(ABC):
             self._write_queue_file(data)
             return True
 
-        async with self._ensure_dispatch_admission_lock(uid):
+        async with self._ensure_dispatch_admission_lock(user_id):
             resumed = await run_durable_file_operation(self._queue_file_lock, resume)
-        if self._cancel_generations.get(uid, 0) != generation:
+        if self._cancel_generations.get(user_id, 0) != generation:
             return False
         if resumed:
-            self._paused_jobs.discard(uid)
-            self._awaiting_answer.discard(uid)
-            self._start_queue_drain(uid)
+            self._paused_jobs.discard(user_id)
+            self._awaiting_answer.discard(user_id)
+            self._start_queue_drain(user_id)
         return resumed
 
     async def _admit_queue_entry(
-        self, uid: str, text: str, chat_id: str, generation: int, *,
+        self, user_id: str, text: str, chat_id: str, generation: int, *,
         ephemeral: bool = False, workspace_path: str | None = None,
         occurrence: ScheduledOccurrence | None = None,
     ) -> AdmissionResult | None:
@@ -3322,7 +3322,7 @@ class BotPlatform(ABC):
         surviving to a separate queue.put().
         """
         if ephemeral and workspace_path is None:
-            workspace_path = await self._current_workspace_for_turn(uid, chat_id)
+            workspace_path = await self._current_workspace_for_turn(user_id, chat_id)
         if ephemeral and (not isinstance(workspace_path, str) or not workspace_path.strip()):
             raise ValueError("Scheduled queue entries require an originating workspace")
         entry = {"id": occurrence.entry_id(self.platform_id) if occurrence else uuid.uuid4().hex,
@@ -3332,56 +3332,56 @@ class BotPlatform(ABC):
         if workspace_path is not None:
             entry["job"] = {"workspace_path": workspace_path}
         if occurrence is not None:
-            if not ephemeral or occurrence.owner_id != uid:
+            if not ephemeral or occurrence.owner_id != user_id:
                 raise ValueError("Scheduled admission requires its owning user")
             entry["job"] = {"workspace_path": occurrence.workspace_path,
                             "schedule_id": occurrence.schedule_id, "schedule_slot": occurrence.slot}
-        msg_queue = self._ensure_message_queue(uid)
+        message_queue = self._ensure_message_queue(user_id)
         published = False
 
         def publish(result: AdmissionResult) -> None:
             nonlocal published
-            if self._cancel_generations.get(uid, 0) != generation or result.entry is None:
+            if self._cancel_generations.get(user_id, 0) != generation or result.entry is None:
                 return
             stored = result.entry
-            if self._active_queue_entries.get(uid) == stored["id"]:
+            if self._active_queue_entries.get(user_id) == stored["id"]:
                 return
             if not any(isinstance(item, tuple) and len(item) == 4 and item[2] == stored["id"]
-                       for item in msg_queue._queue):
-                msg_queue.put_nowait((stored["text"], stored["chat_id"], stored["id"],
+                       for item in message_queue._queue):
+                message_queue.put_nowait((stored["text"], stored["chat_id"], stored["id"],
                                       stored.get("ephemeral") is True))
             published = True
 
         try:
-            async with self._ensure_dispatch_admission_lock(uid):
-                if self._cancel_generations.get(uid, 0) != generation:
+            async with self._ensure_dispatch_admission_lock(user_id):
+                if self._cancel_generations.get(user_id, 0) != generation:
                     return None
-                if self.max_queue_size > 0 and msg_queue.qsize() >= self.max_queue_size:
+                if self.max_queue_size > 0 and message_queue.qsize() >= self.max_queue_size:
                     raise QueueCapacityError("Waiting-work queue is full")
                 result = await run_durable_file_operation(
                     self._queue_file_lock,
-                    lambda: self._queue_store().admit(uid, entry, occurrence),
+                    lambda: self._queue_store().admit(user_id, entry, occurrence),
                     on_complete=publish,
                 )
-                if self._cancel_generations.get(uid, 0) != generation:
+                if self._cancel_generations.get(user_id, 0) != generation:
                     return None
                 return result
         except BaseException:
-            if published and self._cancel_generations.get(uid, 0) == generation:
-                self._start_queue_drain(uid)
+            if published and self._cancel_generations.get(user_id, 0) == generation:
+                self._start_queue_drain(user_id)
             raise
 
     async def _persist_complete(
-        self, uid: str, entry_id: str,
+        self, user_id: str, entry_id: str,
     ) -> None:
         completed_job: tuple[str, str | None] | None = None
 
         def complete() -> tuple[str, str | None] | None:
             data = self._read_queue_file()
-            entries = self._queue_entries(data.get(uid))
+            entries = self._queue_entries(data.get(user_id))
             if not entries:
-                if uid in data:
-                    data.pop(uid, None)
+                if user_id in data:
+                    data.pop(user_id, None)
                     self._write_queue_file(data)
                 return None
             completed = next((entry for entry in entries if entry.get("id") == entry_id), {})
@@ -3391,14 +3391,14 @@ class BotPlatform(ABC):
             if len(remaining) == len(entries):
                 return None
             if remaining:
-                data[uid] = remaining
+                data[user_id] = remaining
             else:
-                data.pop(uid, None)
+                data.pop(user_id, None)
             self._write_queue_file(data)
             if not isinstance(workspace_path, str) or not workspace_path:
                 return None
-            sid = job.get("session_id") if completed.get("ephemeral") is True else None
-            return workspace_path, sid if isinstance(sid, str) and sid else None
+            session_id = job.get("session_id") if completed.get("ephemeral") is True else None
+            return workspace_path, session_id if isinstance(session_id, str) and session_id else None
 
         def committed(job: tuple[str, str | None] | None) -> None:
             nonlocal completed_job
@@ -3408,35 +3408,35 @@ class BotPlatform(ABC):
             await run_durable_file_operation(self._queue_file_lock, complete, on_complete=committed)
         finally:
             if completed_job is not None:
-                completed_workspace, sid = completed_job
+                completed_workspace, session_id = completed_job
                 from .. import execution_state
 
                 try:
-                    if sid is not None:
-                        await self._delete_ephemeral_session(completed_workspace, sid)
+                    if session_id is not None:
+                        await self._delete_ephemeral_session(completed_workspace, session_id)
                 finally:
                     try:
                         await execution_state.discard_execution(completed_workspace, entry_id)
                     except (OSError, ValueError):
                         logger.warning("Could not clean completed backend continuation", exc_info=True)
 
-    async def _delete_ephemeral_session(self, workspace_path: str, sid: str) -> None:
+    async def _delete_ephemeral_session(self, workspace_path: str, session_id: str) -> None:
         try:
             await run_durable_file_operation(
                 workspace.get_lock(workspace_path),
-                lambda: session.delete_session(workspace_path, sid),
+                lambda: session.delete_session(workspace_path, session_id),
                 required_cleanup=True,
             )
         except Exception:
-            logger.warning("Failed to delete ephemeral session %s", sid, exc_info=True)
+            logger.warning("Failed to delete ephemeral session %s", session_id, exc_info=True)
 
     async def _delete_ephemeral_sessions(
         self, sessions: list[tuple[str, str]],
     ) -> None:
         cancelled: asyncio.CancelledError | None = None
-        for workspace_path, sid in sessions:
+        for workspace_path, session_id in sessions:
             try:
-                await self._delete_ephemeral_session(workspace_path, sid)
+                await self._delete_ephemeral_session(workspace_path, session_id)
             except asyncio.CancelledError as error:
                 cancelled = error
         if cancelled is not None:
@@ -3444,7 +3444,7 @@ class BotPlatform(ABC):
 
     async def _clear_persistent_queue(
         self,
-        uid: str,
+        user_id: str,
         *,
         defer_session_cleanup: list[tuple[str, str]] | None = None,
     ) -> int:
@@ -3452,7 +3452,7 @@ class BotPlatform(ABC):
 
         def clear() -> int:
             data = self._read_queue_file()
-            removed = data.pop(uid, None)
+            removed = data.pop(user_id, None)
             if removed is None:
                 return 0
             self._write_queue_file(data)
@@ -3468,7 +3468,7 @@ class BotPlatform(ABC):
         try:
             return await run_durable_file_operation(
                 self._queue_file_lock, clear,
-                on_complete=lambda _: self._paused_jobs.discard(uid),
+                on_complete=lambda _: self._paused_jobs.discard(user_id),
             )
         finally:
             if defer_session_cleanup is not None:
@@ -3491,18 +3491,18 @@ class BotPlatform(ABC):
             return
 
         drained_users: list[str] = []
-        for uid, raw_entries in data.items():
+        for user_id, raw_entries in data.items():
             entries = self._queue_entries(raw_entries)
             if not entries:
                 continue
-            self._ensure_task_lock(uid)
-            msg_queue = self._ensure_message_queue(uid)
-            cached_ids = {item[2] for item in msg_queue._queue
+            self._ensure_task_lock(user_id)
+            message_queue = self._ensure_message_queue(user_id)
+            cached_ids = {item[2] for item in message_queue._queue
                           if isinstance(item, tuple) and len(item) == 4}
             for entry in entries:
-                if entry.get("id") in cached_ids or entry.get("id") == self._active_queue_entries.get(uid):
+                if entry.get("id") in cached_ids or entry.get("id") == self._active_queue_entries.get(user_id):
                     continue
-                msg_queue.put_nowait((
+                message_queue.put_nowait((
                     entry.get("text", ""),
                     entry.get("chat_id", ""),
                     entry.get("id", ""),
@@ -3511,11 +3511,11 @@ class BotPlatform(ABC):
                 ))
             first_job = entries[0].get("job")
             if isinstance(first_job, dict) and first_job.get("state") == "paused":
-                self._paused_jobs.add(uid)
-            drained_users.append(uid)
+                self._paused_jobs.add(user_id)
+            drained_users.append(user_id)
 
-        for uid in drained_users:
-            self._start_queue_drain(uid)
+        for user_id in drained_users:
+            self._start_queue_drain(user_id)
 
     def _reply_deliveries_file_path(self) -> str:
         """Return the per-platform ledger for completed text replies."""
@@ -3565,12 +3565,12 @@ class BotPlatform(ABC):
             self._reply_delivery_file_lock, read,
         )
 
-    def _reply_delivery_lock(self, uid: str) -> asyncio.Lock:
+    def _reply_delivery_lock(self, user_id: str) -> asyncio.Lock:
         """Return the per-user lock for delivery/cancellation ordering."""
-        return ensure_lock(self._reply_delivery_locks, uid)
+        return ensure_lock(self._reply_delivery_locks, user_id)
 
-    def _recovery_delivery_lock(self, uid: str) -> asyncio.Lock:
-        return ensure_lock(self._recovery_delivery_locks, uid)
+    def _recovery_delivery_lock(self, user_id: str) -> asyncio.Lock:
+        return ensure_lock(self._recovery_delivery_locks, user_id)
 
     async def _get_reply_delivery_record(
         self, record_id: str,
@@ -3601,7 +3601,7 @@ class BotPlatform(ABC):
         self._pending_reply_delivery_users.update(users)
 
     def _reply_delivery_payload(
-        self, ws: str, result: agent.AgentResult,
+        self, workspace_path: str, result: agent.AgentResult,
     ) -> tuple[list[str], bool]:
         """Extract the retry-safe text part of an agent result.
 
@@ -3616,7 +3616,7 @@ class BotPlatform(ABC):
         for event in result.events:
             if event.kind != "text":
                 continue
-            text, _ = agent.extract_attachment_sources(event.content, ws)
+            text, _ = agent.extract_attachment_sources(event.content, workspace_path)
             text, event_awaiting = agent.extract_await(text)
             awaiting = awaiting or event_awaiting
             if text:
@@ -3629,16 +3629,16 @@ class BotPlatform(ABC):
 
     async def _stage_reply_delivery(
         self,
-        uid: str,
+        user_id: str,
         entry_id: str,
         chat_id: str,
-        ws: str,
+        workspace_path: str,
         result: agent.AgentResult,
         *,
         allow_await: bool,
     ) -> dict:
         """Persist a final text reply before any non-idempotent send."""
-        messages, awaiting = self._reply_delivery_payload(ws, result)
+        messages, awaiting = self._reply_delivery_payload(workspace_path, result)
         awaiting = awaiting and allow_await
         def stage() -> tuple[dict, bool]:
             data = self._read_reply_deliveries_file()
@@ -3648,7 +3648,7 @@ class BotPlatform(ABC):
                     return record, False
             record = {
                 "id": entry_id,
-                "user_id": uid,
+                "user_id": user_id,
                 "chat_id": chat_id,
                 "messages": messages,
                 "awaiting": awaiting,
@@ -3660,7 +3660,7 @@ class BotPlatform(ABC):
 
         def staged(outcome: tuple[dict, bool]) -> None:
             if outcome[1]:
-                self._pending_reply_delivery_users.add(uid)
+                self._pending_reply_delivery_users.add(user_id)
                 self.start_detached_task_watcher()
 
         record, _ = await run_durable_file_operation(
@@ -3684,10 +3684,10 @@ class BotPlatform(ABC):
                 record["id"], exc_info=True,
             )
             return False
-        msg_queue = self._message_queues.get(record["user_id"])
-        if msg_queue is not None:
+        message_queue = self._message_queues.get(record["user_id"])
+        if message_queue is not None:
             self._select_queue_entry(
-                msg_queue,
+                message_queue,
                 lambda entry: (
                     isinstance(entry, tuple)
                     and len(entry) == 4
@@ -3712,9 +3712,9 @@ class BotPlatform(ABC):
             else:
                 data.pop("deliveries", None)
             self._write_reply_deliveries_file(data)
-            uid = removed["user_id"]
-            if not any(record["user_id"] == uid for record in remaining):
-                return uid
+            user_id = removed["user_id"]
+            if not any(record["user_id"] == user_id for record in remaining):
+                return user_id
             return None
 
         def removed(cleared_user: str | None) -> None:
@@ -3725,19 +3725,19 @@ class BotPlatform(ABC):
             self._reply_delivery_file_lock, remove, on_complete=removed,
         )
 
-    async def _clear_reply_deliveries(self, uid: str) -> int:
+    async def _clear_reply_deliveries(self, user_id: str) -> int:
         """Discard delayed replies the user explicitly cancelled.
 
         A delivery which was already accepted by the platform cannot be
         recalled, but this lock guarantees a reply which has not begun its
         outbound send cannot race past this explicit cancellation.
         """
-        await self._cancel_owned_deliveries(uid, self._reply_delivery_tasks)
+        await self._cancel_owned_deliveries(user_id, self._reply_delivery_tasks)
         def clear() -> int:
             data = self._read_reply_deliveries_file()
             records = self._reply_delivery_records(data.get("deliveries"))
             remaining = [
-                record for record in records if record["user_id"] != uid
+                record for record in records if record["user_id"] != user_id
             ]
             removed = len(records) - len(remaining)
             if removed:
@@ -3748,25 +3748,25 @@ class BotPlatform(ABC):
                 self._write_reply_deliveries_file(data)
             return removed
 
-        async with self._reply_delivery_lock(uid):
+        async with self._reply_delivery_lock(user_id):
             return await run_durable_file_operation(
                 self._reply_delivery_file_lock, clear,
-                on_complete=lambda _: self._pending_reply_delivery_users.discard(uid),
+                on_complete=lambda _: self._pending_reply_delivery_users.discard(user_id),
             )
 
     async def _run_owned_delivery(
         self,
-        uid: str,
+        user_id: str,
         registry: dict[str, set[asyncio.Task[Any]]],
-        coro: Coroutine[Any, Any, _DeliveryResult],
+        coroutine: Coroutine[Any, Any, _DeliveryResult],
         cancelled_default: _DeliveryResult,
     ) -> _DeliveryResult:
         """Own an outbound task so /stop can cancel stalled delivery I/O."""
-        if self._cancel_work_depths.get(uid, 0):
-            coro.close()
+        if self._cancel_work_depths.get(user_id, 0):
+            coroutine.close()
             return cancelled_default
-        task = asyncio.create_task(coro)
-        tasks = registry.setdefault(uid, set())
+        task = asyncio.create_task(coroutine)
+        tasks = registry.setdefault(user_id, set())
         tasks.add(task)
         try:
             return await task
@@ -3778,27 +3778,27 @@ class BotPlatform(ABC):
         finally:
             tasks.discard(task)
             if not tasks:
-                registry.pop(uid, None)
+                registry.pop(user_id, None)
 
     async def _deliver_staged_reply(
-        self, record: dict, *, ws: str | None = None,
+        self, record: dict, *, workspace_path: str | None = None,
         result: agent.AgentResult | None = None,
-        awaiting_uid: str | None = None,
+        awaiting_user_id: str | None = None,
     ) -> bool:
         """Own each delivery so explicit cancellation can interrupt its I/O."""
         return await self._run_owned_delivery(
             record["user_id"],
             self._reply_delivery_tasks,
             self._deliver_current_staged_reply(
-                record, ws=ws, result=result, awaiting_uid=awaiting_uid,
+                record, workspace_path=workspace_path, result=result, awaiting_user_id=awaiting_user_id,
             ),
             False,
         )
 
     async def _deliver_current_staged_reply(
-        self, record: dict, *, ws: str | None = None,
+        self, record: dict, *, workspace_path: str | None = None,
         result: agent.AgentResult | None = None,
-        awaiting_uid: str | None = None,
+        awaiting_user_id: str | None = None,
     ) -> bool:
         """Deliver a staged reply once, retaining it after a send failure.
 
@@ -3807,11 +3807,11 @@ class BotPlatform(ABC):
         staged text payload and never invoke an agent again.
         """
         record_id = record["id"]
-        uid = record["user_id"]
-        if uid in self._manually_paused:
+        user_id = record["user_id"]
+        if user_id in self._manually_paused:
             return False
         # Re-check under the lock before sending.
-        async with self._recovery_delivery_lock(uid), self._reply_delivery_lock(uid):
+        async with self._recovery_delivery_lock(user_id), self._reply_delivery_lock(user_id):
             record = await self._get_reply_delivery_record(record_id)
             if record is None:
                 return False
@@ -3830,9 +3830,9 @@ class BotPlatform(ABC):
                 if not await self._complete_reply_input(record):
                     return False
                 if result is not None:
-                    assert ws is not None
+                    assert workspace_path is not None
                     await self._send_result(
-                        record["chat_id"], ws, result, uid=awaiting_uid,
+                        record["chat_id"], workspace_path, result, user_id=awaiting_user_id,
                     )
                 else:
                     for text in record["messages"]:
@@ -3859,7 +3859,7 @@ class BotPlatform(ABC):
                     "ledger", record_id, exc_info=True,
                 )
                 return False
-        self._start_queue_drain(uid)
+        self._start_queue_drain(user_id)
         return True
 
     async def _check_reply_deliveries(self) -> None:
@@ -3973,7 +3973,7 @@ class BotPlatform(ABC):
     async def _register_detached_task(
         self,
         *,
-        uid: str,
+        user_id: str,
         chat_id: str,
         workspace_path: str,
         session_id: str | None,
@@ -3989,8 +3989,8 @@ class BotPlatform(ABC):
         ``backgrounded`` line that attaches Cozter to an unrelated session.
         """
         if generation is None:
-            generation = self._cancel_generations.get(uid, 0)
-        if self._cancel_generations.get(uid, 0) != generation:
+            generation = self._cancel_generations.get(user_id, 0)
+        if self._cancel_generations.get(user_id, 0) != generation:
             return False
         if validate:
             try:
@@ -4018,14 +4018,14 @@ class BotPlatform(ABC):
                 return False
 
         def register() -> bool:
-            if self._cancel_generations.get(uid, 0) != generation:
+            if self._cancel_generations.get(user_id, 0) != generation:
                 return False
             data = self._read_detached_tasks_file()
             records = self._detached_task_records(data.get("tasks"))
             if any(
                 item["backend_name"] == backend_name
                 and item["task_id"] == task_id
-                and item["user_id"] == uid
+                and item["user_id"] == user_id
                 and item["chat_id"] == chat_id
                 for item in records
             ):
@@ -4035,7 +4035,7 @@ class BotPlatform(ABC):
                 "backend_name": backend_name,
                 "task_id": task_id,
                 "workspace_path": workspace_path,
-                "user_id": uid,
+                "user_id": user_id,
                 "chat_id": chat_id,
                 "session_id": session_id,
             })
@@ -4044,16 +4044,16 @@ class BotPlatform(ABC):
             return True
 
         def registered(created: bool) -> None:
-            if created and self._cancel_generations.get(uid, 0) == generation:
+            if created and self._cancel_generations.get(user_id, 0) == generation:
                 self.start_detached_task_watcher()
 
-        async with self._ensure_dispatch_admission_lock(uid):
-            if self._cancel_generations.get(uid, 0) != generation:
+        async with self._ensure_dispatch_admission_lock(user_id):
+            if self._cancel_generations.get(user_id, 0) != generation:
                 return False
             await run_durable_file_operation(
                 self._detached_task_file_lock, register, on_complete=registered,
             )
-        return self._cancel_generations.get(uid, 0) == generation
+        return self._cancel_generations.get(user_id, 0) == generation
 
     async def _update_detached_task_record(
         self, record_id: str, **changes: object,
@@ -4142,10 +4142,10 @@ class BotPlatform(ABC):
             self._queue_file_lock, self._read_queue_file,
         )
         now = time.time()
-        for uid, raw_entries in data.items():
-            if uid in self._pending_reply_delivery_users:
+        for user_id, raw_entries in data.items():
+            if user_id in self._pending_reply_delivery_users:
                 continue
-            if uid in self._manually_paused:
+            if user_id in self._manually_paused:
                 continue
             entries = self._queue_entries(raw_entries)
             if not entries:
@@ -4153,18 +4153,18 @@ class BotPlatform(ABC):
             entry_id = entries[0].get("id")
             if not isinstance(entry_id, str) or not entry_id or not self._job_retry_due(entries[0], now):
                 continue
-            generation = self._cancel_generations.get(uid, 0)
-            task_lock = self._ensure_task_lock(uid)
-            async with self._ensure_dispatch_admission_lock(uid):
+            generation = self._cancel_generations.get(user_id, 0)
+            task_lock = self._ensure_task_lock(user_id)
+            async with self._ensure_dispatch_admission_lock(user_id):
                 def claim() -> bool:
                     if (self._update_restart_pending
-                            or self._cancel_work_depths.get(uid, 0)
-                            or uid in self._pending_reply_delivery_users
-                            or self._cancel_generations.get(uid, 0) != generation
+                            or self._cancel_work_depths.get(user_id, 0)
+                            or user_id in self._pending_reply_delivery_users
+                            or self._cancel_generations.get(user_id, 0) != generation
                             or task_lock.locked()):
                         return False
                     current = self._read_queue_file()
-                    rows = self._queue_entries(current.get(uid))
+                    rows = self._queue_entries(current.get(user_id))
                     if (not rows or rows[0].get("id") != entry_id
                             or not self._job_retry_due(rows[0], time.time())):
                         return False
@@ -4175,19 +4175,19 @@ class BotPlatform(ABC):
                     return True
 
                 def claimed(ready: bool) -> None:
-                    if ready and self._cancel_generations.get(uid, 0) == generation:
-                        self._paused_jobs.discard(uid)
+                    if ready and self._cancel_generations.get(user_id, 0) == generation:
+                        self._paused_jobs.discard(user_id)
 
                 ready = await run_durable_file_operation(
                     self._queue_file_lock, claim, on_complete=claimed,
                 )
-                if (ready and self._cancel_generations.get(uid, 0) == generation
-                        and not self._cancel_work_depths.get(uid, 0)):
-                    await self._retain_job_entry(uid, entry_id)
-            if (ready and self._cancel_generations.get(uid, 0) == generation
+                if (ready and self._cancel_generations.get(user_id, 0) == generation
+                        and not self._cancel_work_depths.get(user_id, 0)):
+                    await self._retain_job_entry(user_id, entry_id)
+            if (ready and self._cancel_generations.get(user_id, 0) == generation
                     and not self._update_restart_pending
-                    and not self._cancel_work_depths.get(uid, 0)):
-                self._start_queue_drain(uid)
+                    and not self._cancel_work_depths.get(user_id, 0)):
+                self._start_queue_drain(user_id)
 
     @staticmethod
     def _job_retry_due(entry: dict, now: float) -> bool:
@@ -4299,17 +4299,17 @@ class BotPlatform(ABC):
             record["user_id"], self._report_live_blocked_detached_task(record, message),
         )
 
-    def _detached_task_delivery_lock(self, uid: str) -> asyncio.Lock:
-        return ensure_lock(self._detached_delivery_locks, uid)
+    def _detached_task_delivery_lock(self, user_id: str) -> asyncio.Lock:
+        return ensure_lock(self._detached_delivery_locks, user_id)
 
-    async def _run_detached_delivery(self, uid: str, delivery: Coroutine[None, None, None]) -> None:
+    async def _run_detached_delivery(self, user_id: str, delivery: Coroutine[None, None, None]) -> None:
         """Own each outbound callback so cancellation can interrupt stalled I/O."""
-        await self._run_owned_delivery(uid, self._detached_delivery_tasks, delivery, None)
+        await self._run_owned_delivery(user_id, self._detached_delivery_tasks, delivery, None)
 
     async def _report_live_blocked_detached_task(self, record: dict, message: str) -> None:
-        uid = record["user_id"]
-        async with self._recovery_delivery_lock(uid), self._detached_task_delivery_lock(uid):
-            if uid in self._pending_reply_delivery_users:
+        user_id = record["user_id"]
+        async with self._recovery_delivery_lock(user_id), self._detached_task_delivery_lock(user_id):
+            if user_id in self._pending_reply_delivery_users:
                 return  # Keep the notification eligible after the owed reply.
             record = await self._get_detached_task_record(record["id"])
             if record is None or record.get("last_reported_state") == "blocked":
@@ -4346,11 +4346,11 @@ class BotPlatform(ABC):
         )
 
     async def _deliver_current_detached_task(self, record: dict, message: str) -> None:
-        uid = record["user_id"]
-        if uid in self._manually_paused:
+        user_id = record["user_id"]
+        if user_id in self._manually_paused:
             return
-        async with self._recovery_delivery_lock(uid), self._detached_task_delivery_lock(uid):
-            if uid in self._pending_reply_delivery_users:
+        async with self._recovery_delivery_lock(user_id), self._detached_task_delivery_lock(user_id):
+            if user_id in self._pending_reply_delivery_users:
                 return  # Its staged payload remains durable for the next poll.
             live = await self._get_detached_task_record(record["id"])
             if live is None:
@@ -4382,7 +4382,7 @@ class BotPlatform(ABC):
 
     async def _register_result_detached_tasks(
         self,
-        uid: str,
+        user_id: str,
         chat_id: str,
         workspace_path: str,
         result: agent.AgentResult,
@@ -4391,7 +4391,7 @@ class BotPlatform(ABC):
     ) -> None:
         for task in result.detached_tasks:
             await self._register_detached_task(
-                uid=uid,
+                user_id=user_id,
                 chat_id=chat_id,
                 workspace_path=workspace_path,
                 session_id=session_id,
@@ -4402,7 +4402,7 @@ class BotPlatform(ABC):
 
     async def _launch_result_detached_tasks(
         self,
-        uid: str,
+        user_id: str,
         chat_id: str,
         workspace_path: str,
         result: agent.AgentResult,
@@ -4434,12 +4434,12 @@ class BotPlatform(ABC):
             return
 
         for request in requests:
-            generation = self._cancel_generations.get(uid, 0)
+            generation = self._cancel_generations.get(user_id, 0)
             try:
                 launch = await agent.launch_detached(
                     request.prompt,
                     workspace_path,
-                    uid,
+                    user_id,
                     model=model,
                     summary_model=summary_model,
                     approval=approval,
@@ -4454,7 +4454,7 @@ class BotPlatform(ABC):
                 continue
             try:
                 tracked = await self._register_detached_task(
-                    uid=uid,
+                    user_id=user_id,
                     chat_id=chat_id,
                     workspace_path=workspace_path,
                     session_id=launch.session_id,
@@ -4463,10 +4463,10 @@ class BotPlatform(ABC):
                     validate=True,
                     generation=generation,
                 )
-                if self._cancel_generations.get(uid, 0) != generation:
+                if self._cancel_generations.get(user_id, 0) != generation:
                     raise asyncio.CancelledError
             except asyncio.CancelledError:
-                await self._cleanup_cancelled_detached_launch(uid, workspace_path, launch)
+                await self._cleanup_cancelled_detached_launch(user_id, workspace_path, launch)
                 raise
             except Exception:
                 logger.exception(
@@ -4488,26 +4488,26 @@ class BotPlatform(ABC):
                     f"with `claude agents` or `claude logs {launch.task_id}`.",
                 )
 
-    async def _cancel_detached_tasks(self, uid: str) -> int:
+    async def _cancel_detached_tasks(self, user_id: str) -> int:
         """Cancel/dismiss every tracked detached task owned by one user."""
-        await self._cancel_owned_deliveries(uid, self._detached_delivery_tasks)
-        async with self._detached_task_delivery_lock(uid):
-            return await self._cancel_detached_tasks_locked(uid)
+        await self._cancel_owned_deliveries(user_id, self._detached_delivery_tasks)
+        async with self._detached_task_delivery_lock(user_id):
+            return await self._cancel_detached_tasks_locked(user_id)
 
     async def _cancel_owned_deliveries(
-        self, uid: str, owned_tasks: dict[str, set[asyncio.Task]],
+        self, user_id: str, owned_tasks: dict[str, set[asyncio.Task]],
     ) -> None:
-        tasks = tuple(owned_tasks.get(uid, ()))
+        tasks = tuple(owned_tasks.get(user_id, ()))
         for task in tasks:
             task.cancel()
         for task in tasks:
             await await_cancelled(task)
 
-    async def _cancel_detached_tasks_locked(self, uid: str) -> int:
+    async def _cancel_detached_tasks_locked(self, user_id: str) -> int:
         """Remove detached callbacks while excluding sends for this user."""
         cancelled = 0
         for record in await self._list_detached_task_records():
-            if record["user_id"] != uid:
+            if record["user_id"] != user_id:
                 continue
             # A staged terminal payload: /cancel drops the delayed message.
             if isinstance(record.get("delivery_text"), str):
@@ -4566,45 +4566,45 @@ class BotPlatform(ABC):
             self._queue_file_lock, lambda: self._queue_store().schedule_watermarks(),
         )
         to_fire: list[tuple[str, str, dict, datetime]] = []
-        for uid, ws in workspace.iter_current_workspaces(self.platform_id):
-            if not os.path.isdir(ws):
+        for user_id, workspace_path in workspace.iter_current_workspaces(self.platform_id):
+            if not os.path.isdir(workspace_path):
                 continue
-            paused = uid in self._manually_paused
+            paused = user_id in self._manually_paused
             try:
-                records = self._platform_schedules(ws, uid)
-                for sched in records:
-                    schedule_id = sched.get("id")
+                records = self._platform_schedules(workspace_path, user_id)
+                for schedule in records:
+                    schedule_id = schedule.get("id")
                     if not isinstance(schedule_id, str) or not schedule_id:
                         continue
-                    slot = schedules.most_recent_slot(sched, now)
+                    slot = schedules.most_recent_slot(schedule, now)
                     if slot is None:
                         continue
-                    occurrence = ScheduledOccurrence(ws, uid, schedule_id, slot.isoformat())
+                    occurrence = ScheduledOccurrence(workspace_path, user_id, schedule_id, slot.isoformat())
                     receipt = watermarks.get(occurrence.key())
-                    parsed_last = schedules.parse_iso(sched.get("last_fired"))
+                    parsed_last = schedules.parse_iso(schedule.get("last_fired"))
                     parsed_receipt = schedules.parse_iso(receipt)
                     if (
                         receipt is not None
                         and (parsed_last is None or parsed_receipt is None or parsed_last < parsed_receipt)
                     ):
-                        await self._project_schedule_receipt(uid, ws, schedule_id, receipt)
+                        await self._project_schedule_receipt(user_id, workspace_path, schedule_id, receipt)
                     if paused:
                         continue
                     baseline = max((value for value in (
-                        schedules.parse_iso(sched.get("last_fired")),
-                        schedules.parse_iso(receipt), schedules.parse_iso(sched.get("created")),
+                        schedules.parse_iso(schedule.get("last_fired")),
+                        schedules.parse_iso(receipt), schedules.parse_iso(schedule.get("created")),
                     ) if value is not None), default=None)
                     if baseline is None or slot > baseline:
-                        to_fire.append((uid, ws, sched, slot))
+                        to_fire.append((user_id, workspace_path, schedule, slot))
             except Exception:
-                logger.exception("Could not inspect schedules for user=%s workspace=%s", uid, ws)
+                logger.exception("Could not inspect schedules for user=%s workspace=%s", user_id, workspace_path)
         to_fire.sort(key=lambda item: str(item[2].get("created") or ""))
-        for uid, ws, sched, slot in to_fire:
+        for user_id, workspace_path, schedule, slot in to_fire:
             admission = None
             try:
-                async with workspace.get_lock(ws):
-                    current = next((record for record in self._platform_schedules(ws, uid)
-                                    if record.get("id") == sched["id"]), None)
+                async with workspace.get_lock(workspace_path):
+                    current = next((record for record in self._platform_schedules(workspace_path, user_id)
+                                    if record.get("id") == schedule["id"]), None)
                     if current is None:
                         continue
                     slot = schedules.most_recent_slot(current, now)
@@ -4617,20 +4617,20 @@ class BotPlatform(ABC):
                     if baseline is not None and slot <= baseline:
                         continue
                     admission = await self._admit_schedule(
-                        uid, current, workspace_path=ws, schedule_slot=slot.isoformat(),
+                        user_id, current, workspace_path=workspace_path, schedule_slot=slot.isoformat(),
                     )
                 if admission is not None:
-                    await self._project_schedule_receipt(uid, ws, current["id"], slot.isoformat())
-                    await self._announce_schedule(uid, current, admission)
+                    await self._project_schedule_receipt(user_id, workspace_path, current["id"], slot.isoformat())
+                    await self._announce_schedule(user_id, current, admission)
             except Exception:
-                logger.exception("Could not admit schedule user=%s schedule=%s", uid, sched["id"])
+                logger.exception("Could not admit schedule user=%s schedule=%s", user_id, schedule["id"])
             finally:
                 if admission is not None:
-                    self._wake_schedule(uid, admission)
+                    self._wake_schedule(user_id, admission)
 
-    def _claim_scheduled_slot(self, uid: str, ws: str, schedule_id: str, slot: str) -> None:
+    def _claim_scheduled_slot(self, user_id: str, workspace_path: str, schedule_id: str, slot: str) -> None:
         """Project a committed receipt into the editable schedule document."""
-        current = next((record for record in self._platform_schedules(ws, uid)
+        current = next((record for record in self._platform_schedules(workspace_path, user_id)
                         if record.get("id") == schedule_id), None)
         if current is None:
             return
@@ -4639,41 +4639,41 @@ class BotPlatform(ABC):
             raise ValueError("Invalid scheduled admission slot")
         previous = schedules.parse_iso(current.get("last_fired"))
         if previous is None or previous < claimed_at:
-            schedules.update_schedule_fired(ws, uid, schedule_id, slot)
+            schedules.update_schedule_fired(workspace_path, user_id, schedule_id, slot)
 
-    async def _project_schedule_receipt(self, uid: str, ws: str, schedule_id: str, slot: str) -> None:
+    async def _project_schedule_receipt(self, user_id: str, workspace_path: str, schedule_id: str, slot: str) -> None:
         try:
             await run_durable_file_operation(
-                workspace.get_lock(ws),
-                lambda: self._claim_scheduled_slot(uid, ws, schedule_id, slot),
+                workspace.get_lock(workspace_path),
+                lambda: self._claim_scheduled_slot(user_id, workspace_path, schedule_id, slot),
             )
         except Exception:
             logger.exception("Could not project committed schedule receipt user=%s schedule=%s; will retry",
-                             uid, schedule_id)
+                             user_id, schedule_id)
 
     async def _admit_schedule(
-        self, uid: str, sched: dict, *, workspace_path: str,
+        self, user_id: str, schedule: dict, *, workspace_path: str,
         schedule_slot: str,
     ) -> tuple[str, int, bool] | None:
-        command = sched.get("command", "")
-        chat_id = sched.get("chat_id", "")
-        generation = self._cancel_generations.get(uid, 0)
-        if sched.get("platform_id") != self.platform_id or not command or not chat_id:
+        command = schedule.get("command", "")
+        chat_id = schedule.get("chat_id", "")
+        generation = self._cancel_generations.get(user_id, 0)
+        if schedule.get("platform_id") != self.platform_id or not command or not chat_id:
             return None
-        if not self.authorized(uid, chat_id):
-            logger.warning("Skipping schedule for unauthorized user=%s chat=%s", uid, chat_id)
+        if not self.authorized(user_id, chat_id):
+            logger.warning("Skipping schedule for unauthorized user=%s chat=%s", user_id, chat_id)
             return None
         if not isinstance(workspace_path, str) or not workspace_path.strip():
             raise ValueError("Schedules require their source workspace")
-        occurrence = ScheduledOccurrence(workspace_path, uid, sched["id"], schedule_slot)
+        occurrence = ScheduledOccurrence(workspace_path, user_id, schedule["id"], schedule_slot)
         try:
             result = await self._admit_queue_entry(
-                uid, command, chat_id, generation, ephemeral=True,
+                user_id, command, chat_id, generation, ephemeral=True,
                 workspace_path=workspace_path, occurrence=occurrence,
             )
         except QueueCapacityError:
             logger.info("Deferring scheduled task because its queue is full user=%s schedule=%s",
-                        uid, sched.get("id"))
+                        user_id, schedule.get("id"))
             return None
         if result is None:
             return None
@@ -4681,62 +4681,62 @@ class BotPlatform(ABC):
             return None
         return result.entry["id"], generation, result.created
 
-    def _wake_schedule(self, uid: str, admission: tuple[str, int, bool]) -> None:
-        if self._cancel_generations.get(uid, 0) == admission[1]:
-            self._start_queue_drain(uid)
+    def _wake_schedule(self, user_id: str, admission: tuple[str, int, bool]) -> None:
+        if self._cancel_generations.get(user_id, 0) == admission[1]:
+            self._start_queue_drain(user_id)
 
     async def _announce_schedule(
-        self, uid: str, sched: dict, admission: tuple[str, int, bool],
+        self, user_id: str, schedule: dict, admission: tuple[str, int, bool],
     ) -> None:
         _entry_id, generation, created = admission
-        if self._cancel_generations.get(uid, 0) != generation:
+        if self._cancel_generations.get(user_id, 0) != generation:
             return
 
         if created:
             await self._run_status_operation(
-                self.send_text(sched["chat_id"], f"⏰ Queued scheduled task: {sched['command']}"),
+                self.send_text(schedule["chat_id"], f"⏰ Queued scheduled task: {schedule['command']}"),
                 action="announcing a queued scheduled task",
             )
 
-    async def _require_ws(self, ctx: BotContext) -> str | None:
-        ws = workspace.get_current(ctx.user_id, self.platform_id)
-        if not ws or not os.path.isdir(ws):
-            await ctx.reply_text(NO_WORKSPACE_TEXT)
+    async def _require_workspace(self, context: BotContext) -> str | None:
+        workspace_path = workspace.get_current(context.user_id, self.platform_id)
+        if not workspace_path or not os.path.isdir(workspace_path):
+            await context.reply_text(NO_WORKSPACE_TEXT)
             return None
         try:
-            workspace.ensure_cozter_dir(ws)
+            workspace.ensure_cozter_dir(workspace_path)
         except ValueError:
-            await ctx.reply_text(
+            await context.reply_text(
                 "Workspace state is unsafe. Choose another workspace with /open."
             )
             return None
-        return ws
+        return workspace_path
 
-    async def _ai_chat(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def _ai_chat(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        await self._dispatch_ai(ctx, ctx.text.strip())
+        await self._dispatch_ai(context, context.text.strip())
 
-    async def _ai_file(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
+    async def _ai_file(self, context: BotContext) -> None:
+        workspace_path = await self._require_workspace(context)
+        if workspace_path is None:
             return
-        attachment = ctx.attachment
+        attachment = context.attachment
         assert attachment is not None
 
-        rel_path = os.path.relpath(attachment.local_path, ws)
+        relative_path = os.path.relpath(attachment.local_path, workspace_path)
         parts: list[str] = []
         if attachment.caption:
             parts.append(attachment.caption)
         parts.append(
-            f"[{attachment.kind.capitalize()} attachment saved to: {rel_path}]"
+            f"[{attachment.kind.capitalize()} attachment saved to: {relative_path}]"
         )
 
-        ext = os.path.splitext(attachment.filename)[1].lower()
+        extension = os.path.splitext(attachment.filename)[1].lower()
         if (
-            ext in IMAGE_EXTENSIONS or attachment.kind in ("photo", "video")
-        ) and ext not in _TEXT_EXTENSIONS:
+            extension in IMAGE_EXTENSIONS or attachment.kind in ("photo", "video")
+        ) and extension not in _TEXT_EXTENSIONS:
             try:
                 dimensions = await asyncio.to_thread(
                     probe_image_dimensions, attachment.local_path,
@@ -4750,7 +4750,7 @@ class BotPlatform(ABC):
                     width, height, image_format = dimensions
                     parts.append(
                         f"[Image: {attachment.filename} is a {width}x{height} {image_format}"
-                        f" ({size:,} bytes) at {rel_path}."
+                        f" ({size:,} bytes) at {relative_path}."
                         " Vision-capable backends receive these pixels"
                         " natively: describe what is actually in the image."
                         " If your backend cannot see pixels, say what you"
@@ -4760,14 +4760,14 @@ class BotPlatform(ABC):
                 elif size:
                     parts.append(
                         f"[Image: {attachment.filename} ({size:,} bytes) at"
-                        f" {rel_path}. Vision-capable backends receive its"
+                        f" {relative_path}. Vision-capable backends receive its"
                         " pixels natively; otherwise say what you verified"
                         " and ask the user to describe the"
                         " content if needed.]"
                     )
             except OSError:
                 pass
-        if ext in _TEXT_EXTENSIONS:
+        if extension in _TEXT_EXTENSIONS:
             try:
                 # Check size off-loop so huge files never block.
                 content = await asyncio.to_thread(
@@ -4783,55 +4783,55 @@ class BotPlatform(ABC):
                     parts.append(
                         "[File too large to inline (over "
                         f"{_INLINE_SIZE_LIMIT:,} chars);"
-                        f" read it from {rel_path}]"
+                        f" read it from {relative_path}]"
                     )
             except OSError:
                 pass
 
-        await self._dispatch_ai(ctx, "\n".join(parts))
+        await self._dispatch_ai(context, "\n".join(parts))
 
-    def _cleanup_turn(self, uid: str, lock: asyncio.Lock) -> None:
-        self._active_queue_entries.pop(uid, None)
-        self._running_tasks.pop(uid, None)
-        self._inject_queues.pop(uid, None)
-        self._cancel_acknowledged.discard(uid)
-        self._clear_turn_progress(uid)
+    def _cleanup_turn(self, user_id: str, lock: asyncio.Lock) -> None:
+        self._active_queue_entries.pop(user_id, None)
+        self._running_tasks.pop(user_id, None)
+        self._inject_queues.pop(user_id, None)
+        self._cancel_acknowledged.discard(user_id)
+        self._clear_turn_progress(user_id)
         lock.release()
 
-    async def _dispatch_ai(self, ctx: BotContext, text: str) -> None:
-        uid, chat_id = ctx.user_id, ctx.chat_id
-        generation = self._cancel_generations.get(uid, 0)
-        if await self._resume_paused_job(uid, chat_id, text, generation):
-            await ctx.reply_text("Resuming the unfinished job with your guidance.")
+    async def _dispatch_ai(self, context: BotContext, text: str) -> None:
+        user_id, chat_id = context.user_id, context.chat_id
+        generation = self._cancel_generations.get(user_id, 0)
+        if await self._resume_paused_job(user_id, chat_id, text, generation):
+            await context.reply_text("Resuming the unfinished job with your guidance.")
             return
-        lock = self._ensure_task_lock(uid)
+        lock = self._ensure_task_lock(user_id)
         queued = (lock.locked() or self._update_restart_pending
-                  or uid in self._pending_reply_delivery_users or self._holds_queue(uid))
+                  or user_id in self._pending_reply_delivery_users or self._holds_queue(user_id))
         try:
-            result = await self._admit_queue_entry(uid, text, chat_id, generation)
+            result = await self._admit_queue_entry(user_id, text, chat_id, generation)
         except QueueCapacityError:
-            await ctx.reply_text("Queue full. Wait or /stop first.")
+            await context.reply_text("Queue full. Wait or /stop first.")
             return
         if result is None or result.entry is None:
             return
         draining = False
         try:
-            msg_queue = self._ensure_message_queue(uid)
+            message_queue = self._ensure_message_queue(user_id)
             await self._resume_awaiting_answer(
-                uid, msg_queue, result.entry["id"], reason="a new message arrived",
+                user_id, message_queue, result.entry["id"], reason="a new message arrived",
             )
-            if self._cancel_generations.get(uid, 0) != generation:
+            if self._cancel_generations.get(user_id, 0) != generation:
                 return
             if queued or lock.locked() or self._update_restart_pending:
-                await ctx.reply_text(f"Queued ({msg_queue.qsize()}/{self.max_queue_size}).")
+                await context.reply_text(f"Queued ({message_queue.qsize()}/{self.max_queue_size}).")
             else:
                 draining = True
-                consumer = self._start_queue_drain(uid)
+                consumer = self._start_queue_drain(user_id)
                 if consumer is not None:
                     await asyncio.shield(consumer)
         finally:
-            if not draining and self._cancel_generations.get(uid, 0) == generation:
-                self._start_queue_drain(uid)
+            if not draining and self._cancel_generations.get(user_id, 0) == generation:
+                self._start_queue_drain(user_id)
 
     @staticmethod
     def _compose_thinking_display(
@@ -4863,7 +4863,7 @@ class BotPlatform(ABC):
         return "\n\n".join(parts)
 
     async def _run_turn(
-        self, uid: str, chat_id: str, text: str,
+        self, user_id: str, chat_id: str, text: str,
         *, session_id: str | None = None,
         queue_entry_id: str | None = None,
         is_scheduled: bool = False,
@@ -4874,16 +4874,16 @@ class BotPlatform(ABC):
         completion. The original request, progress and pinned session remain
         durable before a restart can yield to anything else.
         """
-        job = await self._load_job_checkpoint(uid, queue_entry_id) if queue_entry_id else {}
-        ws = job.get("workspace_path")
-        if not isinstance(ws, str) or not ws:
-            ws = await self._current_workspace_for_turn(uid, chat_id)
-        if ws is None or not os.path.isdir(ws):
+        job = await self._load_job_checkpoint(user_id, queue_entry_id) if queue_entry_id else {}
+        workspace_path = job.get("workspace_path")
+        if not isinstance(workspace_path, str) or not workspace_path:
+            workspace_path = await self._current_workspace_for_turn(user_id, chat_id)
+        if workspace_path is None or not os.path.isdir(workspace_path):
             if queue_entry_id:
                 job.update({"state": "paused", "request": text,
                             "instruction": "Restore the job's workspace and finish the original scope."})
-                await self._save_job_checkpoint(uid, queue_entry_id, job)
-            self._paused_jobs.add(uid)
+                await self._save_job_checkpoint(user_id, queue_entry_id, job)
+            self._paused_jobs.add(user_id)
             return False
         request = job.get("request")
         if not isinstance(request, str) or not request:
@@ -4892,13 +4892,13 @@ class BotPlatform(ABC):
         if not isinstance(pinned_session, str) or not pinned_session:
             pinned_session = session_id
         if job.get("state") == "paused":
-            self._paused_jobs.add(uid)
+            self._paused_jobs.add(user_id)
             return False
 
         while True:
-            job.update({"workspace_path": ws, "session_id": pinned_session,
+            job.update({"workspace_path": workspace_path, "session_id": pinned_session,
                         "request": request, "state": "running"})
-            if queue_entry_id and not await self._save_job_checkpoint(uid, queue_entry_id, job):
+            if queue_entry_id and not await self._save_job_checkpoint(user_id, queue_entry_id, job):
                 return False
             prompt = request
             checkpoint = job.get("checkpoint")
@@ -4923,20 +4923,20 @@ class BotPlatform(ABC):
                 nonlocal pinned_session
                 pinned_session = selected_session
                 job["session_id"] = selected_session
-                if queue_entry_id and not await self._save_job_checkpoint(uid, queue_entry_id, job):
+                if queue_entry_id and not await self._save_job_checkpoint(user_id, queue_entry_id, job):
                     raise asyncio.CancelledError
 
             with agent.turn_budget(fresh=True):
                 result = await self._run_turn_with_budget(
-                    uid, chat_id, prompt, session_id=pinned_session,
+                    user_id, chat_id, prompt, session_id=pinned_session,
                     queue_entry_id=queue_entry_id,
-                    workspace_path=ws, previous_result=previous,
+                    workspace_path=workspace_path, previous_result=previous,
                     on_session=session_ready,
                     original_request=request,
                     is_scheduled=is_scheduled,
                 )
             if result is None:
-                self._paused_jobs.discard(uid)
+                self._paused_jobs.discard(user_id)
                 return True
 
             checkpoint = result.continuation_checkpoint or {}
@@ -4945,7 +4945,7 @@ class BotPlatform(ABC):
             additions = checkpoint.get("accepted_additions", [])
             if checkpoint.get("accepted_additions_truncated"):
                 checkpoint_session = result.session_id or pinned_session
-                data = (await asyncio.to_thread(session.load_session, ws, checkpoint_session)
+                data = (await asyncio.to_thread(session.load_session, workspace_path, checkpoint_session)
                         if checkpoint_session else None)
                 messages = data.get("messages", []) if isinstance(data, dict) else []
                 full_request = next((message.get("content") for message in reversed(messages)
@@ -5024,7 +5024,7 @@ class BotPlatform(ABC):
                 "attempts": (job.get("attempts", 0) if isinstance(job.get("attempts", 0), int)
                              and not isinstance(job.get("attempts", 0), bool) else 0) + 1,
                 "state": "running" if resumable else "paused",
-                "output": self._job_output_record(result, ws),
+                "output": self._job_output_record(result, workspace_path),
             })
             if prerequisite_retry:
                 previous_retries = job.get("retry_count", 0)
@@ -5038,10 +5038,10 @@ class BotPlatform(ABC):
                     "retry_count": retries,
                     "retry_reason": result.blocked_reason or result.continue_instruction,
                 })
-            if queue_entry_id and not await self._save_job_checkpoint(uid, queue_entry_id, job):
+            if queue_entry_id and not await self._save_job_checkpoint(user_id, queue_entry_id, job):
                 return False
             if prerequisite_retry:
-                self._paused_jobs.add(uid)
+                self._paused_jobs.add(user_id)
                 self.start_detached_task_watcher()
                 await self._run_status_operation(
                     self.send_status(
@@ -5052,7 +5052,7 @@ class BotPlatform(ABC):
                 )
                 return False
             if not resumable:
-                self._paused_jobs.add(uid)
+                self._paused_jobs.add(user_id)
                 if stalled_pause:
                     explanation = (
                         f"Paused after {stall_count + 1} continuation attempts without new progress.\n\n"
@@ -5080,7 +5080,7 @@ class BotPlatform(ABC):
                 return False  # leave on disk for updater restart
             if not job.get("continued_status_sent"):
                 job["continued_status_sent"] = True
-                if queue_entry_id and not await self._save_job_checkpoint(uid, queue_entry_id, job):
+                if queue_entry_id and not await self._save_job_checkpoint(user_id, queue_entry_id, job):
                     return False
                 await self._run_status_operation(
                     self.send_status(chat_id, "Saved progress; continuing the current "
@@ -5135,10 +5135,10 @@ class BotPlatform(ABC):
         return checkpoint
 
     @staticmethod
-    def _job_output_record(result: agent.AgentResult, ws: str) -> dict:
+    def _job_output_record(result: agent.AgentResult, workspace_path: str) -> dict:
         """Keep cumulative artifacts/usage without replaying old partial replies."""
         retained = agent.AgentResult()
-        agent.carry_forward_turn_output(result, retained, ws)
+        agent.carry_forward_turn_output(result, retained, workspace_path)
         return {
             "attachments": list(dict.fromkeys(event.content for event in retained.events
                                                if event.kind == "attachment")),
@@ -5184,7 +5184,7 @@ class BotPlatform(ABC):
                     or text.lstrip().upper().startswith("PARTIAL"))
 
     async def _run_turn_with_budget(
-        self, uid: str, chat_id: str, text: str,
+        self, user_id: str, chat_id: str, text: str,
         *, session_id: str | None = None,
         queue_entry_id: str | None = None,
         workspace_path: str | None = None,
@@ -5205,21 +5205,21 @@ class BotPlatform(ABC):
         lock.acquire(), so /stop can cancel this turn during any of
         its await points.
         """
-        ws = workspace_path or await self._current_workspace_for_turn(uid, chat_id)
-        if ws is None:
+        resolved_workspace = workspace_path or await self._current_workspace_for_turn(user_id, chat_id)
+        if resolved_workspace is None:
             return
         backend_name, model, summary_model, permission, summary_backend = (
-            workspace.get_run_config(ws)
+            workspace.get_run_config(resolved_workspace)
         )
         # Start attribution before the first yield so a stuck wait can
         # name backend/model/elapsed even without a first progress event.
-        self._begin_turn_progress(uid, backend=backend_name, model=model)
+        self._begin_turn_progress(user_id, backend=backend_name, model=model)
 
         inject_queue = _InjectQueue(maxsize=self.max_queue_size)
-        self._inject_queues[uid] = inject_queue
+        self._inject_queues[user_id] = inject_queue
 
         recovering_status = (
-            _RecoverableTurnStatus(self, uid, chat_id)
+            _RecoverableTurnStatus(self, user_id, chat_id)
             if self.supports_transient_status and self.status_recovery_interval_sec is not None
             else None
         )
@@ -5295,7 +5295,7 @@ class BotPlatform(ABC):
         async def on_event(event: agent.ChatEvent) -> None:
             nonlocal latest_text, total_status_lines
             nonlocal pending_status, status_edit_task
-            self._record_turn_event_progress(uid, event)
+            self._record_turn_event_progress(user_id, event)
             if recovering_status is not None:
                 recovering_status.on_event(event)
                 return
@@ -5330,7 +5330,7 @@ class BotPlatform(ABC):
             if status_edit_task is None or status_edit_task.done():
                 status_edit_task = create_background_task(
                     flush_status_edits(),
-                    name=f"{self.platform_id}:status-edit:{uid}",
+                    name=f"{self.platform_id}:status-edit:{user_id}",
                     log=logger,
                 )
 
@@ -5338,7 +5338,7 @@ class BotPlatform(ABC):
             if recovering_status is not None:
                 await recovering_status.start()
             result = await agent.run(
-                text, ws, user_id=uid,
+                text, resolved_workspace, user_id=user_id,
                 model=model, summary_model=summary_model,
                 approval=permission,
                 on_event=on_event, inject_queue=inject_queue,
@@ -5349,12 +5349,12 @@ class BotPlatform(ABC):
                 execution_id=queue_entry_id,
                 original_request=original_request,
                 is_scheduled=is_scheduled,
-                on_process=lambda proc, uid=uid: self._note_turn_process(
-                    uid, getattr(proc, "pid", None),
+                on_process=lambda process, user_id=user_id: self._note_turn_process(
+                    user_id, getattr(process, "pid", None),
                 ),
             )
             if previous_result is not None:
-                agent.carry_forward_turn_output(previous_result, result, ws)
+                agent.carry_forward_turn_output(previous_result, result, resolved_workspace)
                 seen_attachments: set[str] = set()
                 events = []
                 for event in result.events:
@@ -5370,9 +5370,9 @@ class BotPlatform(ABC):
             if not is_scheduled:
                 try:
                     await self._launch_result_detached_tasks(
-                        uid,
+                        user_id,
                         chat_id,
-                        ws,
+                        resolved_workspace,
                         result,
                         model=model,
                         summary_model=summary_model,
@@ -5389,9 +5389,9 @@ class BotPlatform(ABC):
             # Register background ids before sending the reply.
             try:
                 await self._register_result_detached_tasks(
-                    uid,
+                    user_id,
                     chat_id,
-                    ws,
+                    resolved_workspace,
                     result,
                     session_id=(
                         None if is_scheduled else result.session_id
@@ -5405,7 +5405,7 @@ class BotPlatform(ABC):
             inject_queue.close()
             # Attribution record ends with the agent phase; delivery/post-turn
             # work no longer counts as a command-output wait.
-            self._clear_turn_progress(uid)
+            self._clear_turn_progress(user_id)
             if recovering_status is not None:
                 await recovering_status.close()
             if status_edit_task is not None and not status_edit_task.done():
@@ -5417,47 +5417,47 @@ class BotPlatform(ABC):
                         self.delete_message(thinking_handle),
                         action="deleting the Thinking status",
                     ),
-                    name=f"{self.platform_id}:status-delete:{uid}",
+                    name=f"{self.platform_id}:status-delete:{user_id}",
                     log=logger,
                 )
 
         if queue_entry_id is None:
             await self._send_result(
-                chat_id, ws, result,
-                uid=uid if not is_scheduled else None,
+                chat_id, resolved_workspace, result,
+                user_id=user_id if not is_scheduled else None,
             )
             return
 
         # Preserve the reply: a failed send must not rerun the agent.
         record = await self._stage_reply_delivery(
-            uid, queue_entry_id, chat_id, ws, result,
+            user_id, queue_entry_id, chat_id, resolved_workspace, result,
             allow_await=not is_scheduled,
         )
         await self._deliver_staged_reply(
             record,
-            ws=ws,
+            workspace_path=resolved_workspace,
             result=result,
-            awaiting_uid=uid if not is_scheduled else None,
+            awaiting_user_id=user_id if not is_scheduled else None,
         )
 
     async def _run_ephemeral_turn(
-        self, uid: str, chat_id: str, text: str,
+        self, user_id: str, chat_id: str, text: str,
         *, queue_entry_id: str | None = None,
     ) -> bool:
         """Keep a scheduled session until its job completes or is cancelled."""
-        job = await self._load_job_checkpoint(uid, queue_entry_id) if queue_entry_id else {}
-        ws = job.get("workspace_path")
-        if not isinstance(ws, str) or not ws:
+        job = await self._load_job_checkpoint(user_id, queue_entry_id) if queue_entry_id else {}
+        workspace_path = job.get("workspace_path")
+        if not isinstance(workspace_path, str) or not workspace_path:
             # A durable entry without a workspace has no trustworthy origin. Pause
             # rather than assigning the user's current workspace after restart.
-            ws = (await self._current_workspace_for_turn(uid, chat_id)
+            workspace_path = (await self._current_workspace_for_turn(user_id, chat_id)
                   if queue_entry_id is None else None)
-        if ws is None or not os.path.isdir(ws):
+        if workspace_path is None or not os.path.isdir(workspace_path):
             if queue_entry_id:
                 job.update({"state": "paused", "request": text,
                             "instruction": "Restore the scheduled job's workspace and finish its original scope."})
-                await self._save_job_checkpoint(uid, queue_entry_id, job)
-            self._paused_jobs.add(uid)
+                await self._save_job_checkpoint(user_id, queue_entry_id, job)
+            self._paused_jobs.add(user_id)
             return False
 
         # Distinctive name: avoids the auto-title race.
@@ -5465,34 +5465,34 @@ class BotPlatform(ABC):
         label = clip_status_value(
             stripped.splitlines()[0] if stripped else "scheduled", 40,
         )
-        sid = job.get("session_id")
-        if sid is not None and (
-            not isinstance(sid, str) or await asyncio.to_thread(session.load_session, ws, sid) is None
+        session_id = job.get("session_id")
+        if session_id is not None and (
+            not isinstance(session_id, str) or await asyncio.to_thread(session.load_session, workspace_path, session_id) is None
         ):
             raise RuntimeError("Saved scheduled-job session is missing or unreadable. Restore it to resume")
         completed = False
 
-        def created(sess_data: dict) -> None:
-            nonlocal sid
-            sid = sess_data["id"]
+        def created(session_data: dict) -> None:
+            nonlocal session_id
+            session_id = session_data["id"]
 
         try:
-            if sid is None:
+            if session_id is None:
                 await run_durable_file_operation(
-                    workspace.get_lock(ws),
-                    lambda: session.create_session(ws, name=f"⏰ {label}"),
+                    workspace.get_lock(workspace_path),
+                    lambda: session.create_session(workspace_path, name=f"⏰ {label}"),
                     on_complete=created,
                 )
             if queue_entry_id:
-                job.update({"workspace_path": ws, "session_id": sid})
-                if not await self._save_job_checkpoint(uid, queue_entry_id, job):
+                job.update({"workspace_path": workspace_path, "session_id": session_id})
+                if not await self._save_job_checkpoint(user_id, queue_entry_id, job):
                     return False
             await self._run_status_operation(
                 self.send_text(chat_id, f"⏰ Starting scheduled task: {text}"),
                 action="announcing a starting scheduled task",
             )
             outcome = await self._run_turn(
-                uid, chat_id, text, session_id=sid,
+                user_id, chat_id, text, session_id=session_id,
                 queue_entry_id=queue_entry_id,
                 is_scheduled=True,
             )
@@ -5500,25 +5500,25 @@ class BotPlatform(ABC):
             return completed
         finally:
             # The durable queue owns a pinned session, including during /pause.
-            if sid is not None and not (queue_entry_id and completed):
+            if session_id is not None and not (queue_entry_id and completed):
                 try:
-                    pending = await self._load_job_checkpoint(uid, queue_entry_id) if queue_entry_id else {}
-                    if pending.get("session_id") != sid:
-                        await self._delete_ephemeral_session(ws, sid)
+                    pending = await self._load_job_checkpoint(user_id, queue_entry_id) if queue_entry_id else {}
+                    if pending.get("session_id") != session_id:
+                        await self._delete_ephemeral_session(workspace_path, session_id)
                 except Exception:
-                    logger.warning("Failed to delete ephemeral session %s", sid, exc_info=True)
+                    logger.warning("Failed to delete ephemeral session %s", session_id, exc_info=True)
 
     async def _current_workspace_for_turn(
-        self, uid: str, chat_id: str,
+        self, user_id: str, chat_id: str,
     ) -> str | None:
-        ws = workspace.get_current(uid, self.platform_id)
-        if not ws or not os.path.isdir(ws):
+        workspace_path = workspace.get_current(user_id, self.platform_id)
+        if not workspace_path or not os.path.isdir(workspace_path):
             await self.send_text(
                 chat_id,
                 "Workspace not available (deleted?). Use /new or /open.",
             )
             return None
-        return ws
+        return workspace_path
 
     async def _await_attachment_tail(self, chat_id: str) -> None:
         """Give earlier pictures a short head start without stranding text.
@@ -5627,30 +5627,30 @@ class BotPlatform(ABC):
         return len(tasks)
 
     async def _send_detached_result(
-        self, chat_id: str, ws: str, result: agent.AgentResult, uid: str,
+        self, chat_id: str, workspace_path: str, result: agent.AgentResult, user_id: str,
     ) -> None:
         """Send a detached callback without arming the [[await]] pause.
 
-        Uploads stay owned by *uid* so /cancel still finds them; only
+        Uploads stay owned by *user_id* so /cancel still finds them; only
         the queue-pause side effect is suppressed, since a provider's
         textual ``[[await]]`` marker must not park the normal queue.
         A prior interactive question keeps its existing pause.
         """
-        await self._send_result(chat_id, ws, result, uid=uid, allow_await=False)
+        await self._send_result(chat_id, workspace_path, result, user_id=user_id, allow_await=False)
 
     async def _send_result(
-        self, chat_id: str, ws: str, result: agent.AgentResult,
-        *, uid: str | None = None,
+        self, chat_id: str, workspace_path: str, result: agent.AgentResult,
+        *, user_id: str | None = None,
         allow_await: bool = True,
     ) -> None:
         """Send the agent's reply (text + attachments) and honor [[await]].
 
-        ``uid`` has two jobs: it opts the user's queue into the await
+        ``user_id`` has two jobs: it opts the user's queue into the await
         pause, and it owns the background picture uploads so /cancel can
         find them. Detached callbacks pass the user id with awaiting
         disabled with ``allow_await=False`` (their textual ``[[await]]``
         marker must not pause the normal queue); ephemeral schedule turns
-        omit ``uid`` because their session is deleted right after, so
+        omit ``user_id`` because their session is deleted right after, so
         ownership falls back to the chat.
 
         Latency shape: texts (and the usage footer) send synchronously
@@ -5668,7 +5668,7 @@ class BotPlatform(ABC):
         pending_uploads: list[str] = []
 
         def collect_attachment(path: str) -> None:
-            source_path = agent.attachment_source_path(path, ws)
+            source_path = agent.attachment_source_path(path, workspace_path)
             if source_path is None:
                 logger.warning(
                     "Refusing to send missing or unsafe attachment: %s", path,
@@ -5676,7 +5676,7 @@ class BotPlatform(ABC):
                 return
             if source_path in sent_sources:
                 return
-            abs_path = agent.prepare_attachment_path(path, ws)
+            abs_path = agent.prepare_attachment_path(path, workspace_path)
             if abs_path is None:
                 logger.warning(
                     "Failed to prepare attachment for sending: %s", path,
@@ -5695,7 +5695,7 @@ class BotPlatform(ABC):
             if event.kind != "text":
                 continue
             text, attach_paths = agent.extract_attachment_sources(
-                event.content, ws,
+                event.content, workspace_path,
             )
             text, event_awaiting = agent.extract_await(text)
             if event_awaiting:
@@ -5713,55 +5713,55 @@ class BotPlatform(ABC):
                 )
 
         if pending_uploads:
-            owner = uid if uid is not None else f"chat:{chat_id}"
+            owner = user_id if user_id is not None else f"chat:{chat_id}"
             self._track_attachment_upload(owner, chat_id, pending_uploads)
 
-        if awaiting and uid is not None and allow_await:
-            self._arm_awaiting_answer(uid)
+        if awaiting and user_id is not None and allow_await:
+            self._arm_awaiting_answer(user_id)
 
-    def _arm_awaiting_answer(self, uid: str) -> None:
+    def _arm_awaiting_answer(self, user_id: str) -> None:
         """Honor a delivered ``[[await]]`` reply without stranding backlog."""
         # [[await]] parks new messages; queued turns still drain.
-        msg_queue = self._message_queues.get(uid)
-        if msg_queue is not None and self._has_pending_normal_entries(msg_queue):
+        message_queue = self._message_queues.get(user_id)
+        if message_queue is not None and self._has_pending_normal_entries(message_queue):
             logger.info(
                 "User %s reply ended with [[await]] but messages sent "
                 "earlier are queued; skipping answer pause",
-                uid,
+                user_id,
             )
             return
-        self._awaiting_answer.add(uid)
+        self._awaiting_answer.add(user_id)
         logger.info(
-            "User %s awaiting answer; queue paused until next message", uid,
+            "User %s awaiting answer; queue paused until next message", user_id,
         )
 
-    async def _drain_message_queue(self, uid: str) -> None:
+    async def _drain_message_queue(self, user_id: str) -> None:
         if self._stopping:
             return
-        msg_queue = self._message_queues.get(uid)
-        if not msg_queue:
+        message_queue = self._message_queues.get(user_id)
+        if not message_queue:
             return
         # Retry the unaccepted answer before a new turn.
-        if uid in self._pending_reply_delivery_users:
+        if user_id in self._pending_reply_delivery_users:
             return
-        lock = self._ensure_task_lock(uid)
+        lock = self._ensure_task_lock(user_id)
 
-        while not msg_queue.empty():
+        while not message_queue.empty():
             if self._stopping:
                 break
-            if uid in self._pending_reply_delivery_users:
+            if user_id in self._pending_reply_delivery_users:
                 break
             if self._update_restart_pending:
                 break
-            if uid in self._paused_jobs or uid in self._manually_paused:
+            if user_id in self._paused_jobs or user_id in self._manually_paused:
                 break
             if lock.locked():
                 break
             await lock.acquire()
             try:
                 entry = self._pop_next_queue_entry(
-                    msg_queue,
-                    ephemeral_only=uid in self._awaiting_answer,
+                    message_queue,
+                    ephemeral_only=user_id in self._awaiting_answer,
                 )
             except asyncio.QueueEmpty:
                 lock.release()
@@ -5784,19 +5784,19 @@ class BotPlatform(ABC):
             ):
                 logger.warning(
                     "Dropping malformed queue entry for user=%s: %r",
-                    uid, entry,
+                    user_id, entry,
                 )
                 lock.release()
                 continue
-            text, msg_chat_id, entry_id, ephemeral = entry
+            text, message_chat_id, entry_id, ephemeral = entry
 
-            if not self.authorized(uid, msg_chat_id):
+            if not self.authorized(user_id, message_chat_id):
                 logger.warning(
                     "Dropping queued entry for unauthorized user=%s chat=%s",
-                    uid, msg_chat_id,
+                    user_id, message_chat_id,
                 )
                 try:
-                    await self._persist_complete(uid, entry_id)
+                    await self._persist_complete(user_id, entry_id)
                 except Exception:
                     logger.exception(
                         "Failed to persist completion of unauthorized entry",
@@ -5805,40 +5805,40 @@ class BotPlatform(ABC):
                     lock.release()
                 continue
 
-            self._active_queue_entries[uid] = entry_id
-            self._running_tasks[uid] = asyncio.current_task()
+            self._active_queue_entries[user_id] = entry_id
+            self._running_tasks[user_id] = asyncio.current_task()
             try:
                 if ephemeral:
                     completed = await self._run_ephemeral_turn(
-                        uid, msg_chat_id, text, queue_entry_id=entry_id,
+                        user_id, message_chat_id, text, queue_entry_id=entry_id,
                     )
                 else:
                     completed = await self._run_turn(
-                        uid, msg_chat_id, text, queue_entry_id=entry_id,
+                        user_id, message_chat_id, text, queue_entry_id=entry_id,
                     )
             except asyncio.CancelledError:
                 # Leave on disk for restart; /pause skips "Cancelled." and re-queues.
-                if uid not in self._cancel_acknowledged:
+                if user_id not in self._cancel_acknowledged:
                     await self._send_text_best_effort(
-                        msg_chat_id, "Cancelled.",
+                        message_chat_id, "Cancelled.",
                     )
-                if uid in self._manually_paused:
-                    await self._retain_job_entry(uid, entry_id)
+                if user_id in self._manually_paused:
+                    await self._retain_job_entry(user_id, entry_id)
                 break
             except Exception as exc:
                 logger.exception("Queued AI chat failed")
-                await self._pause_job_after_failure(uid, entry_id, msg_chat_id, exc)
-                if self._update_restart_pending or self._update_handoff_pending or self._holds_queue(uid):
+                await self._pause_job_after_failure(user_id, entry_id, message_chat_id, exc)
+                if self._update_restart_pending or self._update_handoff_pending or self._holds_queue(user_id):
                     break
             else:
                 if completed is False:
-                    await self._retain_job_entry(uid, entry_id)
-                    if self._update_restart_pending or self._update_handoff_pending or self._holds_queue(uid):
+                    await self._retain_job_entry(user_id, entry_id)
+                    if self._update_restart_pending or self._update_handoff_pending or self._holds_queue(user_id):
                         break
                     continue  # guidance arrived while the pause notice was sending
-                await self._persist_complete(uid, entry_id)
+                await self._persist_complete(user_id, entry_id)
             finally:
-                self._cleanup_turn(uid, lock)
+                self._cleanup_turn(user_id, lock)
 
     @staticmethod
     def _pick_option(
@@ -5885,8 +5885,8 @@ def _flexible_tier_commands() -> dict[str, Handler]:
 
 
 def _flexible_command(show: Callable, tier: str) -> Handler:
-    async def command(self: BotPlatform, ctx: BotContext) -> None:
-        await show(self, ctx, tier)
+    async def command(self: BotPlatform, context: BotContext) -> None:
+        await show(self, context, tier)
     return command
 
 

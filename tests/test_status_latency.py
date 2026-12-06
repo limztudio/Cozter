@@ -48,7 +48,7 @@ class _StatusBot(OfflineBot):
         await self.delete_release.wait()
 
     async def _current_workspace_for_turn(
-        self, _uid: str, _chat_id: str,
+        self, _user_id: str, _chat_id: str,
     ) -> str | None:
         return self.workspace_path
 
@@ -58,8 +58,8 @@ class StatusLatencyTests(unittest.IsolatedAsyncioTestCase):
         async def never_finishes() -> None:
             await asyncio.Event().wait()
 
-        with tempfile.TemporaryDirectory() as tmp:
-            bot = _StatusBot(tmp)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            bot = _StatusBot(temp_dir)
             with mock.patch(
                 "Cozter.backends_bot.base._STATUS_OPERATION_TIMEOUT_SEC", 0.01,
             ):
@@ -75,8 +75,8 @@ class StatusLatencyTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(bot.edit_started.wait(), timeout=0.1)
             return AgentResult(events=[ChatEvent(kind="text", content="final")])
 
-        with tempfile.TemporaryDirectory() as tmp:
-            bot = _StatusBot(tmp)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            bot = _StatusBot(temp_dir)
             with (
                 mock.patch.object(agent, "run", side_effect=fake_run),
                 mock.patch.object(

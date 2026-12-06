@@ -9,26 +9,18 @@ from Cozter.tests import test_flexible_native_sessions as native_fixture
 from Cozter.tests.test_flexible_owner_runtime import owner_plan
 
 
-class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
-    _started = staticmethod(native_fixture.FlexibleNativeSessionsTests._started)
-    _answer = staticmethod(native_fixture.FlexibleNativeSessionsTests._answer)
-    _missing = staticmethod(native_fixture.FlexibleNativeSessionsTests._missing)
-    _conversation = native_fixture.FlexibleNativeSessionsTests._conversation
-    _select_workers = native_fixture.FlexibleNativeSessionsTests._select_workers
-    _internal = native_fixture.FlexibleNativeSessionsTests._internal
-    _create_process = native_fixture.FlexibleNativeSessionsTests._create_process
-
+class FlexibleOwnerNativeTests(native_fixture.FlexibleNativeSessionsMixin, unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        await native_fixture.FlexibleNativeSessionsTests.asyncSetUp(self)
+        await super().asyncSetUp()
         self.plan = owner_plan()
         self.cancel_initial_once = False
         self.record = None
-        workspace.set_flexible_reasoning_effort(self.ws, "low", 20)
-        workspace.set_flexible_reasoning_effort(self.ws, "high", 100)
+        workspace.set_flexible_reasoning_effort(self.workspace_path, "low", 20)
+        workspace.set_flexible_reasoning_effort(self.workspace_path, "high", 100)
 
     async def _drive(self, backend, workspace_path, prompt, model, approval, *, effort, **kwargs):
-        value = await native_fixture.FlexibleNativeSessionsTests._drive(
-            self, backend, workspace_path, prompt, model, approval, effort=effort, **kwargs,
+        value = await super()._drive(
+            backend, workspace_path, prompt, model, approval, effort=effort, **kwargs,
         )
         self.attempts[-1]["effort"] = effort
         if self.cancel_initial_once and approval == "confirm":
@@ -36,38 +28,38 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
             raise asyncio.CancelledError
         return value
 
-    async def invoke(self, sid, *, job, request):
-        async with execution_state.execution_scope(self.ws, job, request):
-            execution_state.bind_conversation(sid)
+    async def invoke(self, session_id, *, job, request):
+        async with execution_state.execution_scope(self.workspace_path, job, request):
+            execution_state.bind_conversation(session_id)
             try:
                 return await agent._run_flexible(
-                    request, request, self.ws, approval="full", effort=0,
+                    request, request, self.workspace_path, approval="full", effort=0,
                     collaborative=False, summary_backend_name="codex", summary_model="offline-summary",
-                    on_event=None, inject_queue=None, injected=[], session_data=session.load_session(self.ws, sid),
+                    on_event=None, inject_queue=None, injected=[], session_data=session.load_session(self.workspace_path, session_id),
                 )
             finally:
                 self.record = await execution_state.record("flexible_plan")
 
-    async def run_job(self, sid, *, job, request, original=None):
+    async def run_job(self, session_id, *, job, request, original=None):
         canonical = original or request
         result = await agent.run(
-            request, self.ws, 7, model="unused-flexible-model", approval="full",
+            request, self.workspace_path, 7, model="unused-flexible-model", approval="full",
             summary_model="offline-summary", backend_name="flexible", summary_backend_name="codex",
-            session_id=sid, execution_id=job, original_request=canonical,
+            session_id=session_id, execution_id=job, original_request=canonical,
         )
-        async with execution_state.execution_scope(self.ws, job, canonical):
+        async with execution_state.execution_scope(self.workspace_path, job, canonical):
             self.record = await execution_state.record("flexible_plan")
         return result
 
     async def test_all_four_start_specialist_first_and_reuse_separate_owner_and_helper_uuids(self):
-        for _module, cls, _model in native_fixture.CASES:
-            with self.subTest(backend=cls.name):
-                self._select_workers(cls.name)
-                sid = self._conversation()
+        for _module, backend_class, _model in native_fixture.CASES:
+            with self.subTest(backend=backend_class.name):
+                self._select_workers(backend_class.name)
+                session_id = self._conversation()
                 self.plan = owner_plan()
                 start = len(self.attempts)
 
-                result, restarting = await self.invoke(sid, job=f"first-owner-{cls.name}", request="FIRST-OWNER-REQUEST")
+                result, restarting = await self.invoke(session_id, job=f"first-owner-{backend_class.name}", request="FIRST-OWNER-REQUEST")
 
                 self.assertFalse(restarting)
                 self.assertFalse(result.error)
@@ -84,7 +76,7 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
                 }])
                 second_start = len(self.attempts)
 
-                result, restarting = await self.invoke(sid, job=f"second-owner-{cls.name}", request="SECOND-OWNER-REQUEST")
+                result, restarting = await self.invoke(session_id, job=f"second-owner-{backend_class.name}", request="SECOND-OWNER-REQUEST")
 
                 self.assertFalse(restarting)
                 self.assertFalse(result.error)
@@ -97,24 +89,24 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.merge_prompts, [])
 
     async def test_all_four_resume_interrupted_initial_specialist_before_starting_owner(self):
-        for _module, cls, _model in native_fixture.CASES:
-            with self.subTest(backend=cls.name):
-                self._select_workers(cls.name)
-                sid = self._conversation()
+        for _module, backend_class, _model in native_fixture.CASES:
+            with self.subTest(backend=backend_class.name):
+                self._select_workers(backend_class.name)
+                session_id = self._conversation()
                 self.plan = owner_plan()
                 self.cancel_initial_once = True
                 start = len(self.attempts)
-                job = f"interrupted-owner-{cls.name}"
+                job = f"interrupted-owner-{backend_class.name}"
 
                 with self.assertRaises(asyncio.CancelledError):
-                    await self.invoke(sid, job=job, request="INTERRUPTED-OWNER-REQUEST")
+                    await self.invoke(session_id, job=job, request="INTERRUPTED-OWNER-REQUEST")
                 self.assertEqual(len(self.attempts) - start, 1)
                 initial_helper = self.attempts[start]
                 self.assertEqual(initial_helper["approval"], "confirm")
                 self.assertEqual(self.record.get("cursor"), 0)
                 planner_count = len(self.planner_prompts)
 
-                result, restarting = await self.invoke(sid, job=job, request="INTERRUPTED-OWNER-REQUEST")
+                result, restarting = await self.invoke(session_id, job=job, request="INTERRUPTED-OWNER-REQUEST")
 
                 self.assertFalse(restarting)
                 self.assertFalse(result.error)
@@ -127,11 +119,11 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.merge_prompts, [])
 
     async def test_judge_reopens_same_high_owner_without_replanning_or_replaying_initial_advice(self):
-        for _module, cls, _model in native_fixture.CASES:
+        for _module, backend_class, _model in native_fixture.CASES:
             for missing in (False, True):
-                with self.subTest(backend=cls.name, missing=missing):
-                    self._select_workers(cls.name)
-                    sid = self._conversation()
+                with self.subTest(backend=backend_class.name, missing=missing):
+                    self._select_workers(backend_class.name)
+                    session_id = self._conversation()
                     self.plan = owner_plan(tier="high", specialists=[{
                         "tier": "low", "reason": "Inventory the existing cache contract",
                         "task": "Read the existing cache contract and exact paths without edits or execution",
@@ -151,7 +143,7 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
                         return flexible.JudgeVerdict(False, verified=True), False
 
                     with mock.patch.object(agent, "_judge_draft", side_effect=judge):
-                        result = await self.run_job(sid, job=f"judge-owner-{cls.name}-{missing}",
+                        result = await self.run_job(session_id, job=f"judge-owner-{backend_class.name}-{missing}",
                                                     request="FULL-ORIGINAL-CACHE-SCOPE-MARKER")
 
                     self.assertFalse(result.error)
@@ -180,7 +172,7 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_judge_limit_keeps_high_owner_and_initial_advice_for_next_allowance(self):
         self._select_workers("codex")
-        sid = self._conversation()
+        session_id = self._conversation()
         self.plan = owner_plan(tier="high", specialists=[{
             "tier": "low", "reason": "Read the cache inventory", "task": "Read existing cache paths without edits",
         }])
@@ -196,7 +188,7 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
 
         with (mock.patch.object(flexible, "JUDGE_MAX_CONTINUES", 1),
               mock.patch.object(agent, "_judge_draft", side_effect=judge)):
-            partial = await self.run_job(sid, job=job, request=original)
+            partial = await self.run_job(session_id, job=job, request=original)
 
         self.assertFalse(partial.error)
         self.assertEqual(partial.continuation_reason, "judge_limit")
@@ -210,7 +202,7 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
         self.plan = owner_plan(tier="low", specialists=[])
 
         with mock.patch.object(agent, "_judge_draft", return_value=(flexible.JudgeVerdict(False, verified=True), False)):
-            result = await self.run_job(sid, job=job, request=partial.continue_instruction, original=original)
+            result = await self.run_job(session_id, job=job, request=partial.continue_instruction, original=original)
 
         self.assertFalse(result.error)
         self.assertTrue(result.completion_verified)
@@ -224,7 +216,7 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_outer_resume_keeps_checkpoint_off_active_native_owner_and_preserves_clean_owner_request(self):
         self._select_workers("codex")
-        sid = self._conversation()
+        session_id = self._conversation()
         self.plan = owner_plan(tier="high", specialists=[])
         job = "outer-resume-strip-checkpoint"
         original = "FULL-ORIGINAL-OUTER-REQUEST"
@@ -238,9 +230,9 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
         with (mock.patch.object(flexible, "JUDGE_MAX_CONTINUES", 1),
               mock.patch.object(agent, "_judge_draft", side_effect=judge_once)):
             partial = await agent.run(
-                original, self.ws, 7, model="unused-flexible-model", approval="full",
+                original, self.workspace_path, 7, model="unused-flexible-model", approval="full",
                 summary_model="offline-summary", backend_name="flexible",
-                summary_backend_name="codex", session_id=sid, execution_id=job,
+                summary_backend_name="codex", session_id=session_id, execution_id=job,
                 original_request=original, inject_queue=inject_queue,
             )
         self.assertEqual(partial.continuation_reason, "judge_limit")
@@ -255,7 +247,7 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
             + "OLD-ENVELOPE\n[Saved progress checkpoint]:\n"
             + secret_checkpoint
         )
-        async with execution_state.execution_scope(self.ws, job, original):
+        async with execution_state.execution_scope(self.workspace_path, job, original):
             saved = await execution_state.record("flexible_plan")
             await saved.save(owner_request=polluted_owner_request)
 
@@ -268,7 +260,7 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
         )
         self.missing_provider = None
         with mock.patch.object(agent, "_judge_draft", return_value=(flexible.JudgeVerdict(False, verified=True), False)):
-            result = await self.run_job(sid, job=job, request=resumed_outer_prompt, original=folded_original)
+            result = await self.run_job(session_id, job=job, request=resumed_outer_prompt, original=folded_original)
 
         self.assertFalse(result.error)
         resumed = self.attempts[-1]
@@ -282,7 +274,7 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
         job_missing = "outer-resume-bootstrap-checkpoint"
         with (mock.patch.object(flexible, "JUDGE_MAX_CONTINUES", 1),
               mock.patch.object(agent, "_judge_draft", side_effect=judge_once)):
-            await self.run_job(sid, job=job_missing, request=original, original=original)
+            await self.run_job(session_id, job=job_missing, request=original, original=original)
         lost_native_id = self.attempts[-1]["native_id"]
         self.missing_provider = lost_native_id
         missing_outer_prompt = (
@@ -293,7 +285,7 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
             + secret_checkpoint
         )
         with mock.patch.object(agent, "_judge_draft", return_value=(flexible.JudgeVerdict(False, verified=True), False)):
-            result = await self.run_job(sid, job=job_missing, request=missing_outer_prompt, original=original)
+            result = await self.run_job(session_id, job=job_missing, request=missing_outer_prompt, original=original)
 
         self.assertFalse(result.error)
         bootstrap_attempt = self.attempts[-1]
@@ -302,16 +294,16 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_direct_native_outer_resume_strips_checkpoint_json_while_preserving_bootstrap(self):
         self._select_workers("codex")
-        sid = self._conversation()
+        session_id = self._conversation()
         job = "direct-native-checkpoint"
         original = "DIRECT-NATIVE-ORIGINAL-SCOPE"
         secret_checkpoint = '{"reports":[{"instruction":"s1","report":"DIRECT_CHECKPOINT_BLOB"}]}'
 
         with mock.patch.object(agent, "_judge_draft", return_value=(flexible.JudgeVerdict(False, verified=True), False)):
             first = await agent.run(
-                original, self.ws, 7, model="gpt-6-luna", approval="full",
+                original, self.workspace_path, 7, model="gpt-6-luna", approval="full",
                 summary_model="offline-summary", backend_name="codex",
-                summary_backend_name="codex", session_id=sid, execution_id=job,
+                summary_backend_name="codex", session_id=session_id, execution_id=job,
                 original_request=original,
             )
             self.assertFalse(first.error)
@@ -325,9 +317,9 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
                 + secret_checkpoint
             )
             second = await agent.run(
-                outer_prompt, self.ws, 7, model="gpt-6-luna", approval="full",
+                outer_prompt, self.workspace_path, 7, model="gpt-6-luna", approval="full",
                 summary_model="offline-summary", backend_name="codex",
-                summary_backend_name="codex", session_id=sid, execution_id=job,
+                summary_backend_name="codex", session_id=session_id, execution_id=job,
                 original_request=original,
             )
             self.assertFalse(second.error)
@@ -336,9 +328,9 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
 
             self.missing_provider = self.attempts[-1]["native_id"] or first_native_id
             third = await agent.run(
-                outer_prompt, self.ws, 7, model="gpt-6-luna", approval="full",
+                outer_prompt, self.workspace_path, 7, model="gpt-6-luna", approval="full",
                 summary_model="offline-summary", backend_name="codex",
-                summary_backend_name="codex", session_id=sid, execution_id=job,
+                summary_backend_name="codex", session_id=session_id, execution_id=job,
                 original_request=original,
             )
             self.assertFalse(third.error)
@@ -350,8 +342,8 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
             "mid": ("codex", "gpt-6-mid"),
             "high": ("codex", "gpt-6-high"),
         }
-        workspace.set_flexible_reasoning_effort(self.ws, "mid", 60)
-        sid = self._conversation()
+        workspace.set_flexible_reasoning_effort(self.workspace_path, "mid", 60)
+        session_id = self._conversation()
         self.plan = owner_plan(tier="low", specialists=[])
         job = "low-owner-judge-escalation"
         original = "FULL-LOW-ESCALATE-SCOPE"
@@ -365,7 +357,7 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
             return flexible.JudgeVerdict(False, verified=True), False
 
         with mock.patch.object(agent, "_judge_draft", side_effect=judge):
-            partial = await self.run_job(sid, job=job, request=original)
+            partial = await self.run_job(session_id, job=job, request=original)
 
         self.assertEqual(partial.continuation_reason, "judge_limit")
         self.assertEqual([row["effort"] for row in self.attempts], [20, 20, 60, 60])
@@ -378,7 +370,7 @@ class FlexibleOwnerNativeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row["resolved"] for row in rows], [True, True, True, False])
 
         with mock.patch.object(agent, "_judge_draft", side_effect=judge):
-            final = await self.run_job(sid, job=job, request=partial.continue_instruction, original=original)
+            final = await self.run_job(session_id, job=job, request=partial.continue_instruction, original=original)
 
         self.assertFalse(final.error)
         self.assertTrue(final.completion_verified)

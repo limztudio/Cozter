@@ -65,8 +65,8 @@ class ExecutionStateTests(unittest.IsolatedAsyncioTestCase):
             await record.save(done=True)
             temporary_path = record.path
         self.assertFalse(temporary_path.exists())
-        for ws in (self.workspace, str(second)):
-            async with execution_state.execution_scope(ws, None, "request"):
+        for workspace_path in (self.workspace, str(second)):
+            async with execution_state.execution_scope(workspace_path, None, "request"):
                 self.assertIsNone((await execution_state.record("plan")).get("done"))
 
     async def test_corrupt_or_foreign_record_does_not_silently_restart_tools(self):

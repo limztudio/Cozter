@@ -113,7 +113,7 @@ class ToolIoFailureAndShellGuardTests(unittest.TestCase):
             self.assertEqual({path.name for path in Path(workspace).iterdir()},
                              {"first.txt", "failed.txt", "last.txt"})
 
-    def test_guard_rejects_launchers_after_supported_wrapper_options(self) -> None:
+    def test_background_guard_rejects_launchers_after_supported_wrapper_options(self) -> None:
         for command in (
             "exec -- nohup task", "exec -c -l nohup task",
             "exec -a custom-name nohup task", "command -p nohup task",
@@ -127,7 +127,7 @@ class ToolIoFailureAndShellGuardTests(unittest.TestCase):
 
 
 class _FixtureHandler(BaseHTTPRequestHandler):
-    def log_message(self, _format: str, *args: object) -> None:
+    def log_message(self, _message_format: str, *args: object) -> None:
         pass
 
     def do_GET(self) -> None:
@@ -245,10 +245,10 @@ class IsolatedToolsRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 await invoke("memory", {"action": "read", "session": "last"}, "fixture transcript")
                 if shutil.which("git") is None:
                     self.fail("git is required for the complete shipped-plugin runtime audit")
-                env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                environment = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
                        "GIT_TERMINAL_PROMPT": "0"}
                 def git(*args: str) -> None:
-                    subprocess.run(["git", "-C", workspace, *args], env=env,
+                    subprocess.run(["git", "-C", workspace, *args], env=environment,
                                    capture_output=True, check=True, timeout=10)
                 def prepare_git() -> None:
                     git("init", "-q", "--initial-branch=audit-main")
@@ -256,7 +256,7 @@ class IsolatedToolsRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     git("config", "user.email", "audit@example.invalid")
                     git("config", "core.hooksPath", os.devnull)
                 await asyncio.to_thread(prepare_git)
-                with mock.patch.dict(os.environ, env):
+                with mock.patch.dict(os.environ, environment):
                     await invoke("git_ops", {"action": "add", "path": "src/a.txt"}, "OK")
                     await invoke("git_ops", {"action": "commit", "message": "isolated audit fixture"}, "isolated audit fixture")
                     await invoke("git_ops", {"action": "unstage", "path": "src/a.txt"}, "OK")
@@ -348,11 +348,11 @@ class IsolatedToolsRuntimeTests(unittest.IsolatedAsyncioTestCase):
             pythonpath = os.pathsep.join(
                 entry for entry in (package_parent, inherited_pythonpath) if entry
             )
-            env = {**os.environ, "PYTHONPATH": pythonpath,
+            environment = {**os.environ, "PYTHONPATH": pythonpath,
                    "PYTHONIOENCODING": "utf-8", "GIT_CONFIG_NOSYSTEM": "1",
                    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0"}
             await asyncio.to_thread(
-                subprocess.run, ["git", "-C", workspace, "init", "-q"], env=env,
+                subprocess.run, ["git", "-C", workspace, "init", "-q"], env=environment,
                 capture_output=True, check=True, timeout=10,
             )
             for module, (args, expected) in cases.items():
@@ -360,7 +360,7 @@ class IsolatedToolsRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     result = await asyncio.to_thread(
                         subprocess.run,
                         [sys.executable, "-m", f"Cozter.agent_tools.plugins.{module}", json.dumps(args)],
-                        cwd=workspace, env=env, capture_output=True, text=True,
+                        cwd=workspace, env=environment, capture_output=True, text=True,
                         encoding="utf-8", timeout=20,
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)

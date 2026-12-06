@@ -41,14 +41,14 @@ class _BlockingBackend:
     default_summary_model = "offline"
 
     def __init__(self):
-        self.proc = None
+        self.process = None
         self.saw_output = False
 
     async def launch(self, *_args, **_kwargs):
-        self.proc = await create_python_script_process(
+        self.process = await create_python_script_process(
             'import json,time; print(json.dumps({"text":"Active partial output"}), flush=True); time.sleep(60)'
         )
-        return self.proc
+        return self.process
 
     def parse_event(self, event, result):
         self.saw_output = True
@@ -59,27 +59,27 @@ class _BlockingBackend:
 
 class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.ws = self.tmp.name
-        self.data = await asyncio.to_thread(session.create_session, self.ws, name="Budget test")
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.workspace_path = self.temp_dir.name
+        self.data = await asyncio.to_thread(session.create_session, self.workspace_path, name="Budget test")
         for tier in flexible.TIERS:
-            workspace.set_flexible_backend_name(self.ws, tier, "meta")
-        workspace.set_reasoning_effort(self.ws, 100)
+            workspace.set_flexible_backend_name(self.workspace_path, tier, "meta")
+        workspace.set_reasoning_effort(self.workspace_path, 100)
         self.enterContext(mock.patch.object(agent, "_run_post_turn_maintenance", mock.AsyncMock()))
 
     async def asyncTearDown(self):
-        await agent._wait_for_pending_session_writes(self.ws)
+        await agent._wait_for_pending_session_writes(self.workspace_path)
         await asyncio.sleep(0)
 
     async def run_flexible(self, **kwargs):
         return await agent.run(
-            "Fix and verify requested scope", self.ws, 1, backend_name="flexible",
+            "Fix and verify requested scope", self.workspace_path, 1, backend_name="flexible",
             summary_backend_name="meta", session_id=self.data["id"], **kwargs,
         )
 
     async def test_worker_allowance_is_shared_with_judge_followup(self):
-        artifact = os.path.join(self.ws, "result.txt")
+        artifact = os.path.join(self.workspace_path, "result.txt")
         with open(artifact, "w", encoding="utf-8") as output:
             output.write("completed work")
         plans = mock.AsyncMock(side_effect=[
@@ -114,7 +114,7 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.continuation_checkpoint["reports"], [{
             "instruction": "repair retry", "report": "Retry fixed; tests passed.",
         }])
-        self.assertIn("PARTIAL", session.load_session(self.ws, self.data["id"])["messages"][-1]["content"])
+        self.assertIn("PARTIAL", session.load_session(self.workspace_path, self.data["id"])["messages"][-1]["content"])
 
     async def test_injected_replanning_does_not_reset_worker_allowance(self):
         async def interrupted(*_args, injected, **_kwargs):
@@ -165,7 +165,7 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
         backend = _BlockingBackend()
         with mock.patch.object(agent.backends_agent, "get_backend", return_value=backend):
             active = asyncio.create_task(agent.run(
-                "Keep working until completion", self.ws, 1,
+                "Keep working until completion", self.workspace_path, 1,
                 backend_name=backend.name, session_id=self.data["id"],
             ))
 
@@ -177,9 +177,9 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
             active.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await asyncio.wait_for(active, 3)
-        await agent._wait_for_pending_session_writes(self.ws)
-        self.assertIsNotNone(backend.proc.returncode)
-        messages = session.load_session(self.ws, self.data["id"])["messages"]
+        await agent._wait_for_pending_session_writes(self.workspace_path)
+        self.assertIsNotNone(backend.process.returncode)
+        messages = session.load_session(self.workspace_path, self.data["id"])["messages"]
         self.assertIn("Keep working until completion", messages[-2]["content"])
         self.assertIn("Active partial output", messages[-1]["content"])
 
@@ -229,7 +229,7 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(agent, "_judge_draft", mock.AsyncMock()) as judge,
         ):
             result = await agent.run(
-                "repair requested scope", self.ws, 1, backend_name="budget-test", session_id=self.data["id"],
+                "repair requested scope", self.workspace_path, 1, backend_name="budget-test", session_id=self.data["id"],
             )
         judge.assert_not_awaited()
         self.assertTrue(result.text.startswith("PARTIAL"))
@@ -239,13 +239,13 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.continuation_checkpoint["pending"], [agent._DEFAULT_PENDING_SCOPE])
 
     async def test_artifact_discovered_after_result_capture_survives_worker_exhaustion(self):
-        artifact = os.path.join(self.ws, "late.txt")
+        artifact = os.path.join(self.workspace_path, "late.txt")
         with open(artifact, "w", encoding="utf-8") as output:
             output.write("late artifact")
 
         async def drive(*_args, **_kwargs):
             result = AgentResult(text="Repair completed", usage={"input_tokens": 3})
-            agent._TURN_BUDGET.get().capture(result, self.ws)
+            agent._TURN_BUDGET.get().capture(result, self.workspace_path)
             return result, False
 
         async def judge(*_args, **_kwargs):
@@ -258,15 +258,15 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(agent, "_judge_draft", judge),
         ):
             result = await agent.run(
-                "repair requested scope", self.ws, 1, backend_name="budget-test", session_id=self.data["id"],
+                "repair requested scope", self.workspace_path, 1, backend_name="budget-test", session_id=self.data["id"],
             )
         self.assertEqual(result.usage, {"input_tokens": 3})
         self.assertEqual([event.content for event in result.events if event.kind == "attachment"], [artifact])
 
     async def test_job_continuation_renews_budget_without_duplicating_artifacts(self):
         seen = []
-        bot = ReplyDeliveryBot(self.ws, fail_final=False)
-        artifact = os.path.join(self.ws, "result.txt")
+        bot = ReplyDeliveryBot(self.workspace_path, fail_final=False)
+        artifact = os.path.join(self.workspace_path, "result.txt")
 
         async def implementation(turn, *_args, **_kwargs):
             budget = agent._TURN_BUDGET.get()
@@ -282,7 +282,7 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
                 session_id=self.data["id"],
             )
             budget.reports.append(("initial work", "Initial evidence"))
-            budget.capture(result, self.ws)
+            budget.capture(result, self.workspace_path)
             return result
 
         with (
@@ -307,7 +307,7 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
             with mock.patch.object(agent, "_run_turn_impl", exhausted):
                 result = await self.run_flexible()
         self.assertEqual(result.session_id, self.data["id"])
-        self.assertIn("PARTIAL", session.load_session(self.ws, self.data["id"])["messages"][-1]["content"])
+        self.assertIn("PARTIAL", session.load_session(self.workspace_path, self.data["id"])["messages"][-1]["content"])
 
     async def test_fresh_attempt_replaces_allowance_and_restores_outer_scope(self):
         with agent.turn_budget() as original:
@@ -347,7 +347,7 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
         with agent.turn_budget() as budget:
             additions = ["start\n" + "x" * 100000 + "\nfinish"]
             final = budget.finish("worker cap reached", agent._TurnTrace(
-                self.ws, "request", injected=additions,
+                self.workspace_path, "request", injected=additions,
             ))
         checkpoint = final.continuation_checkpoint
         self.assertTrue(checkpoint["truncated"])
@@ -368,13 +368,13 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(agent, "_run_turn_impl", exhausted):
             result = await self.run_flexible(inject_queue=queue)
         self.assertTrue(result.continuation_checkpoint["accepted_additions_truncated"])
-        messages = session.load_session(self.ws, self.data["id"])["messages"]
+        messages = session.load_session(self.workspace_path, self.data["id"])["messages"]
         saved_request = next(message["content"] for message in reversed(messages) if message["role"] == "user")
         self.assertTrue(saved_request.endswith(addition))
         self.assertIn("Fix and verify requested scope", saved_request)
 
     async def test_routed_session_is_persisted_before_worker_work(self):
-        session.set_last_session(self.ws, 1, self.data["id"])
+        session.set_last_session(self.workspace_path, 1, self.data["id"])
         order = []
 
         async def pin_session(session_id):
@@ -395,7 +395,7 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
             ))),
         ):
             result = await agent.run(
-                "repair requested scope", self.ws, 1, backend_name="budget-test", on_session=pin_session,
+                "repair requested scope", self.workspace_path, 1, backend_name="budget-test", on_session=pin_session,
             )
         self.assertEqual(order, [("pinning", self.data["id"]), ("pinned", self.data["id"]),
                                  ("work", self.data["id"])])
@@ -419,14 +419,14 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
         with agent.turn_budget() as budget:
             result = AgentResult(events=[ChatEvent(kind="tool", content="x" * 100000)], usage={"input_tokens": 3})
             reference = weakref.ref(result)
-            budget.capture(result, self.ws)
+            budget.capture(result, self.workspace_path)
             del result
             gc.collect()
             self.assertIsNone(reference())
             self.assertEqual(budget.output.events, [])
             budget.reports = [(f"task {index}", "detail\n" * 4000) for index in range(24)]
             budget.pending = ["scope " + "long " * 1000 for _ in range(24)]
-            turn = agent._TurnTrace(self.ws, "request", events=[ChatEvent(kind="tool", content="x" * 10000)])
+            turn = agent._TurnTrace(self.workspace_path, "request", events=[ChatEvent(kind="tool", content="x" * 10000)])
             final = budget.finish("worker cap reached", turn)
         self.assertLess(len(final.text), 14000)
         self.assertIn("middle omitted", final.text)
@@ -440,7 +440,7 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
             budget.reports = [(f"task {index}", "Opening\n" + str(index) * 3500 + "\nVerified")
                               for index in range(5)]
             budget.pending = ["Finish verification and push the completed work"]
-            final = budget.finish("worker cap reached", agent._TurnTrace(self.ws, "request"))
+            final = budget.finish("worker cap reached", agent._TurnTrace(self.workspace_path, "request"))
         self.assertIn("middle omitted", final.text)
         self.assertEqual(final.continuation_checkpoint["reports"][2]["report"], budget.reports[2][1])
         self.assertEqual(final.continuation_checkpoint["pending"], budget.pending)
@@ -455,7 +455,7 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(agent, "_judge_draft", mock.AsyncMock()) as judge,
         ):
             result = await agent.run(
-                "repair requested scope", self.ws, 1, backend_name="budget-test", session_id=self.data["id"],
+                "repair requested scope", self.workspace_path, 1, backend_name="budget-test", session_id=self.data["id"],
             )
         judge.assert_not_awaited()
         self.assertEqual(result.error, "invalid API key")
@@ -478,7 +478,7 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
                 )),
             ):
                 result = await agent.run(
-                    "repair requested scope", self.ws, 1, backend_name="budget-test", session_id=self.data["id"],
+                    "repair requested scope", self.workspace_path, 1, backend_name="budget-test", session_id=self.data["id"],
                 )
             self.assertEqual(result.text, "Repaired the requested scope")
             self.assertIsNone(result.error)
@@ -498,7 +498,7 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
             ])),
         ):
             result = await agent.run(
-                "repair requested scope", self.ws, 1, backend_name="budget-test", session_id=self.data["id"],
+                "repair requested scope", self.workspace_path, 1, backend_name="budget-test", session_id=self.data["id"],
             )
         self.assertEqual(worker.await_count, 2)
         self.assertEqual(result.text, "Repaired the requested scope")
@@ -525,11 +525,11 @@ class TurnBudgetTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await asyncio.wait_for(active, timeout=1)
             write_release.set()
-            await agent._wait_for_pending_session_writes(self.ws)
+            await agent._wait_for_pending_session_writes(self.workspace_path)
 
     async def test_long_request_completes_before_next_queue_entry(self):
-        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.ws))
-        bot = ReplyDeliveryBot(self.ws, fail_final=False)
+        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.workspace_path))
+        bot = ReplyDeliveryBot(self.workspace_path, fail_final=False)
         started, release = asyncio.Event(), asyncio.Event()
         prompts = []
 

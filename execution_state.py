@@ -130,9 +130,9 @@ def _write_snapshot(path: str, snapshot: dict[str, Any]) -> None:
         raise ValueError("backend continuation exceeds the 64 MiB limit")
     directory = os.path.dirname(path) or "."
     os.makedirs(directory, exist_ok=True)
-    fd, temporary_path = tempfile.mkstemp(dir=directory, suffix=".tmp")
+    file_descriptor, temporary_path = tempfile.mkstemp(dir=directory, suffix=".tmp")
     try:
-        with os.fdopen(fd, "wb") as stream:
+        with os.fdopen(file_descriptor, "wb") as stream:
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())

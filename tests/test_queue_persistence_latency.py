@@ -24,10 +24,10 @@ class _PersistenceBot(OfflineBot):
     def start_detached_task_watcher(self) -> None:
         self.watcher_threads.append(threading.get_ident())
 
-    async def _current_workspace_for_turn(self, _uid: str, _chat: str) -> str:
+    async def _current_workspace_for_turn(self, _user_id: str, _chat: str) -> str:
         return self.path
 
-    async def _run_turn(self, _uid: str, _chat: str, text: str, **_kwargs) -> None:
+    async def _run_turn(self, _user_id: str, _chat: str, text: str, **_kwargs) -> None:
         self.turns.append(text)
 
 
@@ -110,25 +110,25 @@ class QueuePersistenceLatencyTests(unittest.IsolatedAsyncioTestCase):
         # A returned cancellation cannot leave its executor mutation live.
         self.assertTrue(self.finished.is_set())
 
-    async def _admit(self, uid, text, chat_id, *, ephemeral=False):
+    async def _admit(self, user_id, text, chat_id, *, ephemeral=False):
         result = await self.bot._admit_queue_entry(
-            uid, text, chat_id, self.bot._cancel_generations.get(uid, 0),
+            user_id, text, chat_id, self.bot._cancel_generations.get(user_id, 0),
             ephemeral=ephemeral, workspace_path=self.path if ephemeral else None,
         )
         self.assertIsNotNone(result)
         self.assertIsNotNone(result.entry)
         return result.entry["id"]
 
-    async def _stage(self, uid: str = "u1", entry_id: str = "entry") -> dict:
+    async def _stage(self, user_id: str = "u1", entry_id: str = "entry") -> dict:
         return await self.bot._stage_reply_delivery(
-            uid, entry_id, "chat", self.path,
+            user_id, entry_id, "chat", self.path,
             AgentResult(events=[ChatEvent(kind="text", content="durable reply [[await]]")]),
             allow_await=True,
         )
 
     async def _register_detached(self, task_id: str) -> bool:
         return await self.bot._register_detached_task(
-            uid="u1", chat_id="chat", workspace_path=self.path,
+            user_id="u1", chat_id="chat", workspace_path=self.path,
             session_id=None, backend_name="claude_code", task_id=task_id,
             validate=False,
         )
@@ -268,7 +268,7 @@ class QueuePersistenceLatencyTests(unittest.IsolatedAsyncioTestCase):
         release = asyncio.Event()
         calls = []
 
-        async def run(_uid, _chat, text, **_kwargs):
+        async def run(_user_id, _chat, text, **_kwargs):
             calls.append(text)
             started.set()
             await release.wait()
@@ -309,7 +309,7 @@ class QueuePersistenceLatencyTests(unittest.IsolatedAsyncioTestCase):
         output_started = asyncio.Event()
         release_output = asyncio.Event()
 
-        async def output(_ws, _task_id):
+        async def output(_workspace_path, _task_id):
             output_started.set()
             await release_output.wait()
             return "provider output completed during stop"
@@ -353,7 +353,7 @@ class QueuePersistenceLatencyTests(unittest.IsolatedAsyncioTestCase):
         callbacks: list[str] = []
         cleanup_count = 0
 
-        async def delayed_cleanup(_uid):
+        async def delayed_cleanup(_user_id):
             nonlocal cleanup_count
             index = cleanup_count
             cleanup_count += 1

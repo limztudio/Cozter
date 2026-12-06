@@ -118,9 +118,9 @@ class BashProcessOutputTests(unittest.IsolatedAsyncioTestCase):
         processes: list[asyncio.subprocess.Process] = []
 
         async def record_process(*args, **kwargs):
-            proc = await original_spawn(*args, **kwargs)
-            processes.append(proc)
-            return proc
+            process = await original_spawn(*args, **kwargs)
+            processes.append(process)
+            return process
 
         with tempfile.TemporaryDirectory() as path, mock.patch.object(
             bash, "_BASH_MAX_OUTPUT_BYTES", 16 * 1024,
@@ -139,9 +139,9 @@ class BashProcessOutputTests(unittest.IsolatedAsyncioTestCase):
         processes: list[asyncio.subprocess.Process] = []
 
         async def record_process(*args, **kwargs):
-            proc = await original_spawn(*args, **kwargs)
-            processes.append(proc)
-            return proc
+            process = await original_spawn(*args, **kwargs)
+            processes.append(process)
+            return process
 
         with tempfile.TemporaryDirectory() as path, mock.patch.object(
             asyncio, "create_subprocess_exec", record_process,
@@ -166,10 +166,10 @@ class BashProcessOutputTests(unittest.IsolatedAsyncioTestCase):
                 if not task.done():
                     task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
-                for proc in processes:
-                    if proc.returncode is None:
-                        await utils.kill_and_wait(proc)
-                    utils.close_subprocess_pipe(proc, 1)
+                for process in processes:
+                    if process.returncode is None:
+                        await utils.kill_and_wait(process)
+                    utils.close_subprocess_pipe(process, 1)
 
 
 if __name__ == "__main__":

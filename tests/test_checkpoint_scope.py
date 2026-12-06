@@ -14,22 +14,22 @@ from Cozter.tests.test_reply_delivery import ReplyDeliveryBot
 
 class CheckpointScopeTests(unittest.IsolatedAsyncioTestCase):
     async def test_repeated_real_allowance_boundaries_keep_canonical_request_and_evidence(self):
-        with tempfile.TemporaryDirectory() as ws, mock.patch.object(workspace, "CONFIG_DIR", ws):
-            bot = ReplyDeliveryBot(ws, fail_final=False)
-            sid = session.create_session(ws, name="Remaining duplicate cleanup")["id"]
+        with tempfile.TemporaryDirectory() as workspace_path, mock.patch.object(workspace, "CONFIG_DIR", workspace_path):
+            bot = ReplyDeliveryBot(workspace_path, fail_final=False)
+            session_id = session.create_session(workspace_path, name="Remaining duplicate cleanup")["id"]
             original = "Remove all duplication, preserve the documented behavior, verify and commit the result."
             addition = "Also retain the public command names."
             entry = await persist_queue_entry(bot, "u1", original, "chat")
             bot._ensure_message_queue("u1").put_nowait((original, "chat", entry, False))
             await bot._save_job_checkpoint("u1", entry, {
-                "state": "running", "request": original, "workspace_path": ws, "session_id": sid,
+                "state": "running", "request": original, "workspace_path": workspace_path, "session_id": session_id,
             })
             prompts = []
             saved_jobs = []
 
             async def execute(turn, prompt, *_args, **_kwargs):
                 prompts.append(prompt)
-                turn.session_id = sid
+                turn.session_id = session_id
                 saved_jobs.append(await bot._load_job_checkpoint("u1", entry))
                 if len(prompts) <= 3:
                     budget = agent._TURN_BUDGET.get()
@@ -38,7 +38,7 @@ class CheckpointScopeTests(unittest.IsolatedAsyncioTestCase):
                         turn.injected.append(addition)
                     raise agent._TurnBudgetExhaustedError("synthetic execution boundary")
                 return AgentResult(
-                    text="Original work completed", completion_verified=True, session_id=sid,
+                    text="Original work completed", completion_verified=True, session_id=session_id,
                     events=[ChatEvent(kind="text", content="Original work completed")],
                 )
 
@@ -47,7 +47,7 @@ class CheckpointScopeTests(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(workspace, "get_run_config", return_value=("meta", None, "summary", "full", "meta")),
             ):
                 await asyncio.wait_for(bot._drain_message_queue("u1"), timeout=3)
-                await agent._wait_for_pending_session_writes(ws)
+                await agent._wait_for_pending_session_writes(workspace_path)
             self.assertEqual(len(prompts), 4)
             self.assertEqual(prompts[0], original)
             for index, prompt in enumerate(prompts[1:], start=1):
@@ -69,9 +69,9 @@ class CheckpointScopeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(bot._read_queue_file(), {})
 
     async def test_unavailable_planner_fallback_does_not_store_full_resume_as_scope(self):
-        with tempfile.TemporaryDirectory() as ws:
+        with tempfile.TemporaryDirectory() as workspace_path:
             for tier in ("low", "mid", "high"):
-                workspace.set_flexible_backend_name(ws, tier, "meta")
+                workspace.set_flexible_backend_name(workspace_path, tier, "meta")
             original = "Finish the original duplicate cleanup and verification."
             request = original + (
                 "\n\n[Resume the SAME unfinished job; later queued jobs remain held.]\n"
@@ -90,11 +90,11 @@ class CheckpointScopeTests(unittest.IsolatedAsyncioTestCase):
                     self.assertRaises(agent._TurnBudgetExhaustedError),
                 ):
                     await agent._run_flexible(
-                        request, request, ws, approval="full", effort=100,
+                        request, request, workspace_path, approval="full", effort=100,
                         collaborative=False, summary_backend_name="meta", summary_model="summary",
                         on_event=None, inject_queue=None, injected=[],
                     )
-                checkpoint = budget.checkpoint("tool allowance", agent._TurnTrace(ws, request))
+                checkpoint = budget.checkpoint("tool allowance", agent._TurnTrace(workspace_path, request))
             self.assertEqual(checkpoint["pending"], [agent._DEFAULT_PENDING_SCOPE])
             self.assertEqual(checkpoint["reports"][0]["instruction"], agent._DEFAULT_PENDING_SCOPE)
             self.assertIn("Source repair evidence retained", checkpoint["reports"][0]["report"])

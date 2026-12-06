@@ -8,10 +8,10 @@ import unittest
 from unittest import mock
 
 from Cozter import execution_state
-from Cozter.backends_agent import _http_context as hc, _openai_agent as oa
+from Cozter.backends_agent import _http_context as http_context, _openai_agent as openai_agent
 from Cozter.tests.helpers import OfflineHttpBackend
 from Cozter.tests.test_http_execution_continuation import make_tool_call
-from Cozter.tests.test_openai_agent import EventCaptureProcess, SseResponse, SseSession
+from Cozter.tests.test_openai_agent import EventCaptureProcess, FakeSseResponse, FakeSseSession
 
 
 def _history(waves=8, body_chars=12_000):
@@ -44,8 +44,8 @@ class ContextProjectionEdgeTests(unittest.TestCase):
         payload = {"messages": [{"role": "system", "content": "current skills"}, *history],
                    "tools": [{"function": {"parameters": {"type": "object"}}}]}
         before = copy.deepcopy(payload)
-        projected = hc.project_payload(payload, 12_000, "C:/workspace/.cozter/executions/job/state.json")
-        self.assertLessEqual(hc.payload_bytes(projected), 12_000)
+        projected = http_context.project_payload(payload, 12_000, "C:/workspace/.cozter/executions/job/state.json")
+        self.assertLessEqual(http_context.payload_bytes(projected), 12_000)
         self.assertEqual(payload, before)
         self.assertEqual([row for row in projected["messages"] if row["role"] == "user"],
                          [row for row in payload["messages"] if row["role"] == "user"])
@@ -61,15 +61,15 @@ class ContextProjectionEdgeTests(unittest.TestCase):
         history = _history(waves=12, body_chars=1200)
         history[1]["reasoning_content"] = "opaque state" * 80
         payload = {"messages": [{"role": "system", "content": "skills"}, *history]}
-        projected = hc.project_payload(payload, 6500, "state.json")
-        self.assertLessEqual(hc.payload_bytes(projected), 6500)
+        projected = http_context.project_payload(payload, 6500, "state.json")
+        self.assertLessEqual(http_context.payload_bytes(projected), 6500)
         self.assertTrue(any("Earlier HTTP evidence omitted" in (row.get("content") or "")
                             for row in projected["messages"]))
         self.assertIn(history[1], projected["messages"])
         assert_pairs(self, projected["messages"])
         history[1]["reasoning_content"] = "opaque state" * 20_000
         with self.assertRaisesRegex(RuntimeError, "preserving all user instructions"):
-            hc.project_payload(payload, 6500, "state.json")
+            http_context.project_payload(payload, 6500, "state.json")
         for fixed in (
             {"messages": [{"role": "system", "content": "x" * 10_000}]},
             {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": "x" * 10_000}]}]},
@@ -77,24 +77,24 @@ class ContextProjectionEdgeTests(unittest.TestCase):
         ):
             snapshot = copy.deepcopy(fixed)
             with self.assertRaises(RuntimeError):
-                hc.project_payload(fixed, 5000, "state.json")
+                http_context.project_payload(fixed, 5000, "state.json")
             self.assertEqual(fixed, snapshot)
 
 
 class ContextRecoveryEdgeTests(unittest.IsolatedAsyncioTestCase):
     async def _run(self, workspace, prompt="ORIGINAL obligations must remain exact", *, tools_schema=None):
-        proc = EventCaptureProcess()
+        process = EventCaptureProcess()
         with (
-            mock.patch.object(oa, "_system_prompt", return_value="current system and skills"),
-            mock.patch.object(oa, "_tools_for_approval", return_value=tools_schema or []),
+            mock.patch.object(openai_agent, "_system_prompt", return_value="current system and skills"),
+            mock.patch.object(openai_agent, "_tools_for_approval", return_value=tools_schema or []),
         ):
-            await OfflineHttpBackend()._run_agent(proc, workspace, prompt, "model", "full", False, 50)
-        return proc
+            await OfflineHttpBackend()._run_agent(process, workspace, prompt, "model", "full", False, 50)
+        return process
 
     async def _seed_history(self, workspace, record, saved, *, pending=None):
         with (
-            mock.patch.object(oa, "current_run", return_value=record),
-            mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
+            mock.patch.object(openai_agent, "current_run", return_value=record),
+            mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock,
                               return_value=("seed", "", [])),
         ):
             await self._run(workspace)
@@ -123,17 +123,17 @@ class ContextRecoveryEdgeTests(unittest.IsolatedAsyncioTestCase):
                     return "continue from saved outcomes", "", []
 
                 with (
-                    mock.patch.object(oa, "current_run", return_value=record),
+                    mock.patch.object(openai_agent, "current_run", return_value=record),
                     mock.patch.object(OfflineHttpBackend, "context_window_tokens", return_value=9000),
-                    mock.patch.object(oa, "_stream_completion", side_effect=stream),
-                    mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
+                    mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+                    mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
                     self.assertLogs("Cozter.performance", "INFO") as captured,
                 ):
                     await self._run(workspace, "CURRENT-USER-INSTRUCTIONS", tools_schema=schema)
                 execute.assert_not_awaited()
                 self.assertEqual(len(requests), 1)
                 payload = requests[0]
-                self.assertGreater(hc.payload_bytes(payload), hc.context_budget(9000))
+                self.assertGreater(http_context.payload_bytes(payload), http_context.context_budget(9000))
                 self.assertEqual(payload["tools"], schema)
                 self.assertEqual(payload["messages"][0], {"role": "system", "content": "current system and skills"})
                 self.assertEqual([row for row in payload["messages"] if row["role"] == "user"],
@@ -162,19 +162,19 @@ class ContextRecoveryEdgeTests(unittest.IsolatedAsyncioTestCase):
 
                     async def stream(_endpoint, payload, *_args, **_kwargs):
                         requests.append(copy.deepcopy(payload))
-                        raise hc.ContextLengthError("provider context rejection", window)
+                        raise http_context.ContextLengthError("provider context rejection", window)
 
                     with (
-                        mock.patch.object(oa, "current_run", return_value=record),
+                        mock.patch.object(openai_agent, "current_run", return_value=record),
                         mock.patch.object(OfflineHttpBackend, "context_window_tokens", return_value=window),
-                        mock.patch.object(oa, "_stream_completion", side_effect=stream),
-                        mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
+                        mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+                        mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
                         self.assertRaisesRegex(RuntimeError, "provider rejected the required context and no smaller input"),
                     ):
                         await self._run(workspace)
                     execute.assert_not_awaited()
                     self.assertEqual(len(requests), expected_calls)
-                    sizes = [hc.payload_bytes(payload) for payload in requests]
+                    sizes = [http_context.payload_bytes(payload) for payload in requests]
                     self.assertTrue(all(after < before for before, after in zip(sizes, sizes[1:])))
                     self.assertEqual(json.loads(record.path.read_bytes())["values"]["http_messages"], saved)
 
@@ -190,19 +190,19 @@ class ContextRecoveryEdgeTests(unittest.IsolatedAsyncioTestCase):
                 async def stream(_endpoint, payload, *_args, **_kwargs):
                     requests.append(copy.deepcopy(payload))
                     if len(requests) == 1:
-                        raise hc.ContextLengthError("provider context rejection")
+                        raise http_context.ContextLengthError("provider context rejection")
                     return "accepted smaller exact input", "", []
 
                 with (
-                    mock.patch.object(oa, "current_run", return_value=record),
+                    mock.patch.object(openai_agent, "current_run", return_value=record),
                     mock.patch.object(OfflineHttpBackend, "context_window_tokens", return_value=None),
-                    mock.patch.object(oa, "_stream_completion", side_effect=stream),
-                    mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
+                    mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+                    mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
                 ):
                     await self._run(workspace)
                 execute.assert_not_awaited()
                 self.assertEqual(len(requests), 2)
-                self.assertLess(hc.payload_bytes(requests[1]), hc.payload_bytes(requests[0]))
+                self.assertLess(http_context.payload_bytes(requests[1]), http_context.payload_bytes(requests[0]))
                 self.assertIn(saved[1], requests[1]["messages"])
                 assert_pairs(self, requests[1]["messages"])
                 self.assertEqual(json.loads(record.path.read_bytes())["values"]["http_messages"][:len(saved)], saved)
@@ -223,10 +223,10 @@ class ContextRecoveryEdgeTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.Event().wait()
 
                 with (
-                    mock.patch.object(oa, "current_run", return_value=record),
+                    mock.patch.object(openai_agent, "current_run", return_value=record),
                     mock.patch.object(OfflineHttpBackend, "context_window_tokens", return_value=9000),
-                    mock.patch.object(oa, "_stream_completion", side_effect=stream),
-                    mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
+                    mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+                    mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
                 ):
                     task = asyncio.create_task(self._run(workspace))
                     await asyncio.wait_for(entered.wait(), 3)
@@ -242,8 +242,8 @@ class ContextRecoveryEdgeTests(unittest.IsolatedAsyncioTestCase):
             async with execution_state.execution_scope(workspace, "context-job", "request"):
                 record = await execution_state.record("context-backend")
                 with (
-                    mock.patch.object(oa, "current_run", return_value=record),
-                    mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
+                    mock.patch.object(openai_agent, "current_run", return_value=record),
+                    mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock,
                                       return_value=("seed", "", [])),
                 ):
                     await self._run(workspace)
@@ -256,19 +256,19 @@ class ContextRecoveryEdgeTests(unittest.IsolatedAsyncioTestCase):
                 async def stream(_endpoint, payload, *_args, **_kwargs):
                     requests.append(copy.deepcopy(payload))
                     if len(requests) == 1:
-                        raise hc.ContextLengthError("provider context rejection", 18_000)
+                        raise http_context.ContextLengthError("provider context rejection", 18_000)
                     return "saved write verified", "", []
 
                 with (
-                    mock.patch.object(oa, "current_run", return_value=record),
+                    mock.patch.object(openai_agent, "current_run", return_value=record),
                     mock.patch.object(OfflineHttpBackend, "context_window_tokens", return_value=30_000),
-                    mock.patch.object(oa, "_stream_completion", side_effect=stream),
-                    mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
+                    mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+                    mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
                 ):
                     await self._run(workspace, prompt="FRESH guidance must remain exact")
                 execute.assert_not_awaited()
                 self.assertEqual(len(requests), 2)
-                self.assertLess(hc.payload_bytes(requests[1]), hc.payload_bytes(requests[0]))
+                self.assertLess(http_context.payload_bytes(requests[1]), http_context.payload_bytes(requests[0]))
                 for payload in requests:
                     assert_pairs(self, payload["messages"])
                     self.assertIn({"role": "user", "content": "FRESH guidance must remain exact"},
@@ -286,8 +286,8 @@ class ContextRecoveryEdgeTests(unittest.IsolatedAsyncioTestCase):
             async with execution_state.execution_scope(workspace, "growth-job", "request"):
                 record = await execution_state.record("context-backend")
                 with (
-                    mock.patch.object(oa, "current_run", return_value=record),
-                    mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
+                    mock.patch.object(openai_agent, "current_run", return_value=record),
+                    mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock,
                                       return_value=("seed", "", [])),
                 ):
                     await self._run(workspace)
@@ -304,15 +304,15 @@ class ContextRecoveryEdgeTests(unittest.IsolatedAsyncioTestCase):
                     return "mutation durable evidence " * 60
 
                 with (
-                    mock.patch.object(oa, "current_run", return_value=record),
+                    mock.patch.object(openai_agent, "current_run", return_value=record),
                     mock.patch.object(OfflineHttpBackend, "context_window_tokens", return_value=20_000),
-                    mock.patch.object(oa, "_stream_completion", side_effect=stream),
-                    mock.patch.object(oa.tools, "execute_tool", side_effect=execute),
+                    mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+                    mock.patch.object(openai_agent.tools, "execute_tool", side_effect=execute),
                     self.assertLogs("Cozter.performance", "INFO") as captured,
                 ):
                     await self._run(workspace)
                 self.assertEqual(writes, ["once"])
-                self.assertLessEqual(hc.payload_bytes(requests[1]), hc.context_budget(20_000))
+                self.assertLessEqual(http_context.payload_bytes(requests[1]), http_context.context_budget(20_000))
                 self.assertEqual(requests[1]["messages"][-1]["content"], "mutation durable evidence " * 60)
                 self.assertEqual(record.get("http_messages")[-2]["content"], "mutation durable evidence " * 60)
                 context_logs = [line for line in captured.output if "stage=http_context" in line]
@@ -324,8 +324,8 @@ class ContextRecoveryEdgeTests(unittest.IsolatedAsyncioTestCase):
             async with execution_state.execution_scope(workspace, "cancel-job", "request"):
                 record = await execution_state.record("context-backend")
                 with (
-                    mock.patch.object(oa, "current_run", return_value=record),
-                    mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock, return_value=("seed", "", [])),
+                    mock.patch.object(openai_agent, "current_run", return_value=record),
+                    mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock, return_value=("seed", "", [])),
                 ):
                     await self._run(workspace)
                 saved = _history(body_chars=3000)
@@ -337,10 +337,10 @@ class ContextRecoveryEdgeTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.Event().wait()
 
                 with (
-                    mock.patch.object(oa, "current_run", return_value=record),
+                    mock.patch.object(openai_agent, "current_run", return_value=record),
                     mock.patch.object(OfflineHttpBackend, "context_window_tokens", return_value=20_000),
-                    mock.patch.object(oa, "_stream_completion", side_effect=stream),
-                    mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
+                    mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+                    mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
                 ):
                     task = asyncio.create_task(self._run(workspace))
                     await asyncio.wait_for(entered.wait(), 3)
@@ -362,25 +362,25 @@ class ContextRecoveryEdgeTests(unittest.IsolatedAsyncioTestCase):
                    b'data: {"choices":[{"delta":{},"finish_reason":"model_context_window_exceeded"}]}\n\n']),
         ):
             expected_window = None if b"finish_reason" in chunks[-1] else 1_048_576
-            response = SseResponse(chunks)
+            response = FakeSseResponse(chunks)
             response.status = status
-            with self.subTest(status=status), self.assertRaises(hc.ContextLengthError) as caught:
-                await oa._post_completion_stream(SseSession(response), "http://offline", {}, {},
-                                                 oa.aiohttp.ClientTimeout(), "meta")
+            with self.subTest(status=status), self.assertRaises(http_context.ContextLengthError) as caught:
+                await openai_agent._post_completion_stream(FakeSseSession(response), "http://offline", {}, {},
+                                                 openai_agent.aiohttp.ClientTimeout(), "meta")
             self.assertEqual(caught.exception.window, expected_window)
-        response = SseResponse([json.dumps({"error": {"code": "invalid_request_error",
+        response = FakeSseResponse([json.dumps({"error": {"code": "invalid_request_error",
                                                         "message": "arguments must be valid JSON"}}).encode()])
         response.status = 400
         with self.assertRaises(RuntimeError) as caught:
-            await oa._post_completion_stream(SseSession(response), "http://offline", {}, {},
-                                             oa.aiohttp.ClientTimeout(), "meta")
-        self.assertNotIsInstance(caught.exception, hc.ContextLengthError)
+            await openai_agent._post_completion_stream(FakeSseSession(response), "http://offline", {}, {},
+                                             openai_agent.aiohttp.ClientTimeout(), "meta")
+        self.assertNotIsInstance(caught.exception, http_context.ContextLengthError)
 
     async def test_configured_window_wins_and_irreducible_input_never_reaches_provider(self):
         with (
-            mock.patch.object(oa.cfg, "get_model_context_window", return_value=5000),
+            mock.patch.object(openai_agent.config_module, "get_model_context_window", return_value=5000),
             mock.patch.object(OfflineHttpBackend, "context_window_tokens", return_value=1_048_576) as adapter,
-            mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock) as stream,
+            mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock) as stream,
             self.assertRaisesRegex(RuntimeError, "user instructions have not been discarded"),
         ):
             await self._run(".", prompt="x" * 10_000)
@@ -392,8 +392,8 @@ class ContextRecoveryEdgeTests(unittest.IsolatedAsyncioTestCase):
             async with execution_state.execution_scope(workspace, "retry-job", "request"):
                 record = await execution_state.record("context-backend")
                 with (
-                    mock.patch.object(oa, "current_run", return_value=record),
-                    mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
+                    mock.patch.object(openai_agent, "current_run", return_value=record),
+                    mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock,
                                       return_value=("seed", "", [])),
                 ):
                     await self._run(workspace)
@@ -402,14 +402,14 @@ class ContextRecoveryEdgeTests(unittest.IsolatedAsyncioTestCase):
                 sizes = []
 
                 async def stream(_endpoint, payload, *_args, **_kwargs):
-                    sizes.append(hc.payload_bytes(payload))
-                    raise hc.ContextLengthError("context window rejected without numeric capacity")
+                    sizes.append(http_context.payload_bytes(payload))
+                    raise http_context.ContextLengthError("context window rejected without numeric capacity")
 
                 with (
-                    mock.patch.object(oa, "current_run", return_value=record),
+                    mock.patch.object(openai_agent, "current_run", return_value=record),
                     mock.patch.object(OfflineHttpBackend, "context_window_tokens", return_value=None),
-                    mock.patch.object(oa, "_stream_completion", side_effect=stream),
-                    mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
+                    mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+                    mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
                     self.assertRaisesRegex(RuntimeError, "3 generation-only retries"),
                 ):
                     await self._run(workspace)

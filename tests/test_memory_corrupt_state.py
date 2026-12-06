@@ -11,7 +11,7 @@ from Cozter.tests.test_state_integrity import INVALID_JSON_VALUES
 
 
 class MemoryCorruptStateTests(unittest.TestCase):
-    def test_deeply_nested_session_is_skipped_and_other_memory_remains_visible(self) -> None:
+    def test_invalid_json_session_is_skipped_and_other_memory_remains_visible(self) -> None:
         for raw in INVALID_JSON_VALUES:
             with self.subTest(raw_length=len(raw)), tempfile.TemporaryDirectory() as workspace:
                 sessions = Path(workspace, ".cozter", "sessions")
@@ -27,7 +27,7 @@ class MemoryCorruptStateTests(unittest.TestCase):
                 searched = asyncio.run(tool.run(workspace, {"action": "search", "query": "unique"}))
                 self.assertIn("unique saved fact", searched)
 
-    def test_deeply_nested_colony_does_not_abort_session_search_or_listing(self) -> None:
+    def test_invalid_json_colony_does_not_abort_session_search_or_listing(self) -> None:
         for raw in INVALID_JSON_VALUES:
             with self.subTest(raw_length=len(raw)), tempfile.TemporaryDirectory() as workspace:
                 sessions = Path(workspace, ".cozter", "sessions")

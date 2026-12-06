@@ -6,14 +6,14 @@ import unittest
 from unittest import mock
 
 from Cozter import agent, utils
-from Cozter.backends_agent import _http_process as hp
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _http_process as http_process
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.tests.helpers import OfflineHttpBackend
 
 
 class HttpEventFramingTests(unittest.IsolatedAsyncioTestCase):
     async def _roundtrip(self, event):
-        process = hp.HttpAgentProcess("offline framing fixture")
+        process = http_process.HttpAgentProcess("offline framing fixture")
         process.emit(event)
         process.stdout.feed_eof()
         events = [value async for value in utils.iter_json_events(process.stdout)]
@@ -22,7 +22,7 @@ class HttpEventFramingTests(unittest.IsolatedAsyncioTestCase):
     async def test_three_mib_unicode_reply_is_encoded_as_utf8_and_preserved(self):
         text = "한" * (1024 * 1024)
         self.assertEqual(len(text.encode("utf-8")), 3 * 1024 * 1024)
-        process = hp.HttpAgentProcess("offline Unicode fixture")
+        process = http_process.HttpAgentProcess("offline Unicode fixture")
         event = {"type": "assistant_text", "text": text}
         process.emit(event)
         encoded = await process.stdout.read(len(process.stdout._buffer))
@@ -31,7 +31,7 @@ class HttpEventFramingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(encoded), event)
 
     async def test_exact_allowed_control_completion_survives_sixfold_escaping(self):
-        text = "\x00" * oa._MAX_COMPLETION_TEXT_BYTES
+        text = "\x00" * openai_agent._MAX_COMPLETION_TEXT_BYTES
         self.assertLess(len(text) * 6 + 128, utils.HTTP_EVENT_LINE_MAX_BYTES)
         await self._roundtrip({"type": "assistant_text", "text": text})
 
@@ -42,13 +42,13 @@ class HttpEventFramingTests(unittest.IsolatedAsyncioTestCase):
     async def test_worst_case_tool_argument_event_is_preserved(self):
         await self._roundtrip({
             "type": "tool_use", "name": "write_file",
-            "input": {"path": "output.txt", "content": "\x01" * oa._MAX_TOOL_ARGUMENT_BYTES},
+            "input": {"path": "output.txt", "content": "\x01" * openai_agent._MAX_TOOL_ARGUMENT_BYTES},
             "file_action": "write",
         })
 
     async def test_completed_driver_drains_large_final_event_after_prior_events(self):
-        process = hp.HttpAgentProcess("offline completed driver")
-        text = "\x00" * oa._MAX_COMPLETION_TEXT_BYTES
+        process = http_process.HttpAgentProcess("offline completed driver")
+        text = "\x00" * openai_agent._MAX_COMPLETION_TEXT_BYTES
 
         async def produce():
             process.emit({"type": "assistant_text", "text": "first"})
@@ -63,10 +63,10 @@ class HttpEventFramingTests(unittest.IsolatedAsyncioTestCase):
         terminate.assert_not_awaited()
 
     async def test_model_driver_retains_full_reply_instead_of_latest_chunk(self):
-        text = "🙂" * (oa._MAX_COMPLETION_TEXT_BYTES // 4)
+        text = "🙂" * (openai_agent._MAX_COMPLETION_TEXT_BYTES // 4)
         with (
-            mock.patch.object(oa, "current_run", return_value=None),
-            mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
+            mock.patch.object(openai_agent, "current_run", return_value=None),
+            mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock,
                               return_value=(text, "", [])),
         ):
             result, restarting = await agent._drive_backend(
@@ -78,14 +78,14 @@ class HttpEventFramingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([event.content for event in result.events if event.kind == "text"], [text])
 
     async def test_oversized_emitter_event_fails_loudly_before_feeding_payload(self):
-        process = hp.HttpAgentProcess("offline oversized event")
+        process = http_process.HttpAgentProcess("offline oversized event")
 
         async def produce():
             process.emit({"type": "assistant_text", "text": "x" * 200})
 
         with (
-            mock.patch.object(hp, "HTTP_EVENT_LINE_MAX_BYTES", 128),
-            self.assertLogs(hp.logger, level="WARNING"),
+            mock.patch.object(http_process, "HTTP_EVENT_LINE_MAX_BYTES", 128),
+            self.assertLogs(http_process.logger, level="WARNING"),
         ):
             process.start(produce())
             await process.wait()

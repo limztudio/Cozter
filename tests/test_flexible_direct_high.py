@@ -18,7 +18,7 @@ class FlexibleDirectHighTests(unittest.IsolatedAsyncioTestCase):
         await low_fixture.FlexibleLowDefaultTests.asyncSetUp(self)
         self.tiers["high"] = ("codex", "gpt-6.1-sol")
         self.native_ids["gpt-6.1-sol"] = str(uuid.uuid4())
-        workspace.set_flexible_reasoning_effort(self.ws, "high", 100)
+        workspace.set_flexible_reasoning_effort(self.workspace_path, "high", 100)
         self.request = "Design and implement a coupled cache/registry transaction, balancing throughput and correctness."
         self.plan_output = (
             "[OWNER]\ntier: high\nreason: Design and implementation share coupled invariants\n"
@@ -26,7 +26,7 @@ class FlexibleDirectHighTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_direct_high_resumes_exact_native_owner_without_lower_tier_probation(self):
-        async def drive(_backend, _ws, prompt, model, approval, *, effort, on_native_activity=None, **_kwargs):
+        async def drive(_backend, _workspace_path, prompt, model, approval, *, effort, on_native_activity=None, **_kwargs):
             await self.accept_native(prompt, model, approval, effort, on_native_activity)
             self.assertEqual(model, "gpt-6.1-sol")
             if len(self.calls) == 1:

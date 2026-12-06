@@ -14,7 +14,7 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
 
-class _Client:
+class _RecordingSlackClient:
     def __init__(self) -> None:
         self.posts: list[dict] = []
         self.updates: list[dict] = []
@@ -27,7 +27,7 @@ class _Client:
         self.updates.append(kwargs)
 
 
-class _MarkdownRejectingClient(_Client):
+class _MarkdownRejectingClient(_RecordingSlackClient):
     def rejection(self) -> SlackApiError:
         response = AsyncSlackResponse(
             client=None, http_verb="POST", api_url="https://slack.com/api/chat.postMessage",
@@ -48,7 +48,7 @@ class _MarkdownRejectingClient(_Client):
 
 class SlackFormattingTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        self.client = _Client()
+        self.client = _RecordingSlackClient()
         self.bot = SlackBot("bot-token", "app-token", ["C1"])
         self.bot.app = SimpleNamespace(client=self.client)
 

@@ -9,14 +9,14 @@ import unittest
 from unittest import mock
 
 from Cozter import agent_tools, skills
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 
 
 class SkillToolTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(skills, "_native_roots", return_value=[]))
-        self.skill_dir = Path(self.ws, ".cozter", "skills")
+        self.skill_dir = Path(self.workspace_path, ".cozter", "skills")
         self.skill_dir.mkdir(parents=True)
         self.skill_file = self.skill_dir / "build.md"
         self.skill_file.write_text(
@@ -27,14 +27,14 @@ class SkillToolTests(unittest.IsolatedAsyncioTestCase):
 
     async def _execute(self, name: str, args: dict, approval: str = "auto") -> str:
         events = []
-        result = await agent_tools.execute_tool(name, args, self.ws, approval, events.append)
+        result = await agent_tools.execute_tool(name, args, self.workspace_path, approval, events.append)
         self.assertEqual(events[-1], {"type": "tool_result", "name": name, "output": result})
         return result
 
     async def test_skill_tools_are_read_only_and_available_in_normal_read_modes(self) -> None:
         for mode in ("auto", "confirm", "full"):
             with self.subTest(mode=mode):
-                schema = oa._tools_for_approval(mode, False)
+                schema = openai_agent._tools_for_approval(mode, False)
                 names = {entry["function"]["name"] for entry in schema}
                 self.assertTrue(agent_tools.SKILL_TOOL_NAMES <= names)
                 listing = await self._execute("list_skills", {}, mode)
@@ -84,14 +84,14 @@ class SkillToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, page)
         self.assertEqual(json.loads(result)["next_offset"], 48_000)
         reading.assert_called_once_with(
-            self.ws, "build", offset=12, max_chars=48_000, revision="revision", resource=None,
+            self.workspace_path, "build", offset=12, max_chars=48_000, revision="revision", resource=None,
         )
 
     async def test_supporting_reference_is_readable_but_traversal_is_not(self) -> None:
         reference = self.skill_dir / "references" / "usage.txt"
         reference.parent.mkdir()
         reference.write_text("supporting-reference-marker", encoding="utf-8")
-        private = Path(self.ws, "private.txt")
+        private = Path(self.workspace_path, "private.txt")
         private.write_text("private-outside-skill-marker", encoding="utf-8")
         for mode in ("auto", "confirm", "full"):
             with self.subTest(mode=mode):
@@ -109,7 +109,7 @@ class SkillToolTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_skill_only_scope_blocks_every_other_tool_even_with_full_permission(self) -> None:
         with agent_tools.skill_planning_scope():
-            names = {entry["function"]["name"] for entry in oa._tools_for_approval("deny", True)}
+            names = {entry["function"]["name"] for entry in openai_agent._tools_for_approval("deny", True)}
             self.assertEqual(names, set(agent_tools.SKILL_TOOL_NAMES))
             result = json.loads(await self._execute("read_skill", {"name": "build"}, "deny"))
             self.assertIn("fixture-check-marker", result["content"])
@@ -122,8 +122,8 @@ class SkillToolTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(name=name):
                     self.assertIn("skill-only planning", await self._execute(name, args, "full"))
         self.assertFalse(agent_tools.skill_planning_active())
-        self.assertIsNone(oa._tools_for_approval("deny", True))
-        self.assertFalse(Path(self.ws, "forbidden.txt").exists())
+        self.assertIsNone(openai_agent._tools_for_approval("deny", True))
+        self.assertFalse(Path(self.workspace_path, "forbidden.txt").exists())
 
     async def test_scope_is_task_local_and_plugin_shadow_cannot_gain_read_privileges(self) -> None:
         entered = asyncio.Event()

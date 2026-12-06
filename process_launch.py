@@ -21,7 +21,7 @@ ProcessCleanup = Callable[[asyncio.subprocess.Process], Awaitable[None]]
 
 
 async def create_prompt_subprocess(
-    cmd: list[str],
+    command: list[str],
     prompt: str,
     *,
     cwd: str | None = None,
@@ -44,7 +44,7 @@ async def create_prompt_subprocess(
         prompt_input.write(prompt.encode("utf-8"))
         prompt_input.seek(0)
         launch = asyncio.create_task(create_piped_subprocess(
-            cmd,
+            command,
             stdin=prompt_input.fileno(),
             cwd=cwd,
             env=env,
@@ -56,7 +56,7 @@ async def create_prompt_subprocess(
 
 
 async def create_captured_subprocess(
-    cmd: list[str],
+    command: list[str],
     *,
     cwd: str | None = None,
     env: dict[str, str] | None = None,
@@ -65,7 +65,7 @@ async def create_captured_subprocess(
 ) -> asyncio.subprocess.Process:
     """Start a captured command, settling creation and cleanup on cancellation."""
     launch = asyncio.create_task(create_piped_subprocess(
-        cmd,
+        command,
         stdin=asyncio.subprocess.DEVNULL,
         cwd=cwd,
         env=env,
@@ -92,7 +92,7 @@ async def await_process_launch(
 
 
 async def create_piped_subprocess(
-    cmd: list[str],
+    command: list[str],
     *,
     stdin: int,
     cwd: str | None = None,
@@ -100,8 +100,8 @@ async def create_piped_subprocess(
     start_new_session: bool = False,
 ) -> asyncio.subprocess.Process:
     """Spawn a process whose stdout and stderr are always captured."""
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
+    process = await asyncio.create_subprocess_exec(
+        *command,
         stdin=stdin,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -110,21 +110,21 @@ async def create_piped_subprocess(
         start_new_session=start_new_session,
     )
     if start_new_session:
-        mark_process_group_leader(proc)
-    return proc
+        mark_process_group_leader(process)
+    return process
 
 
 async def reap_failed_subprocess(
-    proc: asyncio.subprocess.Process,
+    process: asyncio.subprocess.Process,
 ) -> None:
     """Kill/reap a failed launch and close both owned output pipes."""
     try:
-        if proc.returncode is None or has_managed_process_group(proc):
-            await kill_and_wait(proc)
+        if process.returncode is None or has_managed_process_group(process):
+            await kill_and_wait(process)
         # An exited parent can still have inherited output pipes open.
     finally:
-        close_subprocess_pipe(proc, 1)
-        close_subprocess_pipe(proc, 2)
+        close_subprocess_pipe(process, 1)
+        close_subprocess_pipe(process, 2)
 
 
 async def reap_cancelled_process_launch(
@@ -133,8 +133,8 @@ async def reap_cancelled_process_launch(
 ) -> None:
     """Reap a cancelled launch once subprocess creation has settled."""
     try:
-        proc = await launch
+        process = await launch
     except (Exception, asyncio.CancelledError):
         # Failed process creation has no subprocess to transfer to a caller.
         return
-    await cancel_cleanup(proc)
+    await cancel_cleanup(process)

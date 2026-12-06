@@ -22,14 +22,9 @@ _REAL_DRIVER = agent._drive_backend_impl
 _REAL_PROMPT = agent._build_backend_prompt
 
 
-class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
-    _conversation = delta_fixture.NativeDeltaSyncTests._conversation
-    _turn = delta_fixture.NativeDeltaSyncTests._turn
-    _kill = delta_fixture.NativeDeltaSyncTests._kill
-    _disk_values = staticmethod(delta_fixture.NativeDeltaSyncTests._disk_values)
-
+class AntigravityNativeIntegrationTests(delta_fixture.NativeDeltaSyncMixin, unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        await delta_fixture.NativeDeltaSyncTests.asyncSetUp(self)
+        await super().asyncSetUp()
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(mock.patch.object(skills.Path, "home", return_value=self.home))
         self.enterContext(mock.patch.dict(os.environ, {
@@ -46,7 +41,7 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.models["flexible"] = "unused-flexible-model"
         self.tiers = {tier: ("antigravity_cli", self.backend.default_model) for tier in flexible.TIERS}
         self.tiers["mid"] = ("meta", self.models["meta"])
-        self.enterContext(mock.patch.object(agent.workspace_mod, "get_flexible_run_config", side_effect=lambda _ws: self.tiers))
+        self.enterContext(mock.patch.object(agent.workspace_module, "get_flexible_run_config", side_effect=lambda _workspace_path: self.tiers))
         self.enterContext(mock.patch.object(antigravity_cli, "_command_prefix", return_value=["agy"]))
         self.enterContext(mock.patch.object(antigravity_cli, "create_prompt_subprocess", side_effect=self._create_process))
         self.enterContext(mock.patch.object(antigravity_cli, "create_piped_subprocess", side_effect=self._create_piped_process))
@@ -72,7 +67,7 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.truncate_stream = False
         self.next_init_mismatch = False
 
-    async def _internal(self, _backend, _ws, prompt, _model, *, label, **_kwargs):
+    async def _internal(self, _backend, _workspace_path, prompt, _model, *, label, **_kwargs):
         if label == "Flexible planner":
             self.planner_prompts.append(prompt)
             return self.plan
@@ -118,7 +113,7 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         if piped:
             process.stdout = asyncio.StreamReader()
             process.stdout.feed_data((json.dumps({
-                "event": "init", "conversation_id": native_id, "init": {"cwd": self.ws},
+                "event": "init", "conversation_id": native_id, "init": {"cwd": self.workspace_path},
             }) + "\n").encode("utf-8"))
             process.stdin = SimpleNamespace(
                 write=lambda value: self._accept_wire(launch, value),
@@ -157,7 +152,7 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         failure = launch["failure"]
         if not launch["piped"]:
             yield {"event": "init", "conversation_id": native_id, "init": {
-                "cwd": self.ws, "model": self.backend.default_model, "permission_mode": "always-proceed",
+                "cwd": self.workspace_path, "model": self.backend.default_model, "permission_mode": "always-proceed",
             }}
         await launch["input_ready"].wait()
         await launch["record"].flush()
@@ -208,16 +203,16 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         process.returncode = 0
 
     async def test_http_interlude_and_flexible_helper_resume_exact_conversation_with_only_unseen_history(self):
-        sid = self._conversation()
-        await self._turn("antigravity_cli", "FIRST-ANTIGRAVITY-REQUEST-MARKER", sid=sid)
+        session_id = self._conversation()
+        await self._turn("antigravity_cli", "FIRST-ANTIGRAVITY-REQUEST-MARKER", session_id=session_id)
         first = self.launches[-1]
         self.assertIn("HISTORICAL-REQUEST-MARKER", first["prompt"])
         self.assertNotIn("--conversation", first["command"])
         self.assertIsNone(first["previous_id"])
-        await self._turn("meta", "HTTP-INTERVENING-REQUEST-MARKER", sid=sid)
+        await self._turn("meta", "HTTP-INTERVENING-REQUEST-MARKER", session_id=session_id)
         self.parent_lease = True
 
-        result = await self._turn("flexible", "FLEXIBLE-PARENT-REQUEST-MARKER", sid=sid)
+        result = await self._turn("flexible", "FLEXIBLE-PARENT-REQUEST-MARKER", session_id=session_id)
 
         self.assertFalse(result.error)
         parent, resumed = self.launches[-2:]
@@ -235,7 +230,7 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.http_calls[-1]["approval"], "confirm")
         self.assertNotIn("SYNTHETIC-PLUGIN-MARKER", self.http_calls[-1]["prompt"])
         self.assertIn("SYNTHETIC-PLUGIN-MARKER", first["prompt"])
-        await self._turn("antigravity_cli", "NEXT-ANTIGRAVITY-REQUEST-MARKER", sid=sid)
+        await self._turn("antigravity_cli", "NEXT-ANTIGRAVITY-REQUEST-MARKER", session_id=session_id)
         later = self.launches[-1]
         self.assertEqual(later["native_id"], first["native_id"])
         self.assertNotIn(result.text, later["prompt"])
@@ -245,26 +240,26 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.merges, 0)
 
     async def test_external_flexible_merge_is_supplied_once_while_native_final_reply_is_not_replayed(self):
-        sid = self._conversation()
-        await self._turn("antigravity_cli", "BEFORE-EXTERNAL-MERGE-MARKER", sid=sid)
+        session_id = self._conversation()
+        await self._turn("antigravity_cli", "BEFORE-EXTERNAL-MERGE-MARKER", session_id=session_id)
         native_id = self.launches[-1]["native_id"]
         self.plan = "[PLAN]\n1. [low] Inspect the target.\n2. [high] Repair and verify it.\n[/PLAN]"
 
-        merged = await self._turn("flexible", "EXTERNAL-MERGE-REQUEST-MARKER", sid=sid)
+        merged = await self._turn("flexible", "EXTERNAL-MERGE-REQUEST-MARKER", session_id=session_id)
 
         self.assertEqual(merged.text, "UNSEEN-ANTIGRAVITY-MERGED-ANSWER")
         self.assertEqual(self.merges, 1)
-        await self._turn("antigravity_cli", "AFTER-EXTERNAL-MERGE-MARKER", sid=sid)
+        await self._turn("antigravity_cli", "AFTER-EXTERNAL-MERGE-MARKER", session_id=session_id)
         first = self.launches[-1]
         self.assertEqual(first["native_id"], native_id)
         self.assertEqual(first["prompt"].count(merged.text), 1)
         self.assertNotIn("EXTERNAL-MERGE-REQUEST-MARKER", first["prompt"])
-        await self._turn("antigravity_cli", "AFTER-MERGE-SYNC-MARKER", sid=sid)
+        await self._turn("antigravity_cli", "AFTER-MERGE-SYNC-MARKER", session_id=session_id)
         self.assertEqual(self.launches[-1]["native_id"], native_id)
         self.assertNotIn(merged.text, self.launches[-1]["prompt"])
 
     async def test_skill_edits_and_deletion_refresh_each_role_without_resetting_native_owner(self):
-        source = Path(self.ws, ".cozter", "skills", "workflow.md")
+        source = Path(self.workspace_path, ".cozter", "skills", "workflow.md")
         native = self.home / ".gemini/antigravity-cli/skills/review/SKILL.md"
 
         def write(path, body):
@@ -276,11 +271,11 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         write(source, "WORKSPACE-INSTRUCTIONS-V1")
         write(native, "NATIVE-INSTRUCTIONS-V1")
-        initial = skills.discover(self.ws)
+        initial = skills.discover(self.workspace_path)
         first_source = next(entry for entry in initial.entries if entry.path == source.resolve())
         first_native = next(entry for entry in initial.entries if entry.path == native.resolve())
-        sid = self._conversation()
-        await self._turn("antigravity_cli", "BEFORE-SKILL-EDITS-MARKER", sid=sid)
+        session_id = self._conversation()
+        await self._turn("antigravity_cli", "BEFORE-SKILL-EDITS-MARKER", session_id=session_id)
         first = self.launches[-1]
         self.assertIn(first_source.revision, first["prompt"])
         self.assertIn(first_native.revision, first["prompt"])
@@ -300,26 +295,26 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         async def drive(backend, *args, **kwargs):
             if backend.name == "meta":
-                catalog = skills.current_catalog(self.ws)
+                catalog = skills.current_catalog(self.workspace_path)
                 self.assertTrue(execution_state._WORKER.get().startswith("flexible:lease:"))
                 for previous, body in ((first_source, "WORKSPACE-INSTRUCTIONS-V2"),
                                        (first_native, "NATIVE-INSTRUCTIONS-V2")):
                     current = next(entry for entry in catalog.entries if entry.id == previous.id)
                     helper_revisions[current.id] = current.revision
                     self.assertNotEqual(current.revision, previous.revision)
-                    self.assertIn(body, json.loads(skills.read_skill(self.ws, current.id))["content"])
+                    self.assertIn(body, json.loads(skills.read_skill(self.workspace_path, current.id))["content"])
                 write(source, "WORKSPACE-INSTRUCTIONS-V3")
                 native.unlink()
             return await self._drive(backend, *args, **kwargs)
 
         with (mock.patch.object(agent, "iter_process_json_events", side_effect=events),
               mock.patch.object(agent, "_drive_backend_impl", side_effect=drive)):
-            result = await self._turn("flexible", "WORK-THROUGH-SKILL-EDITS-MARKER", sid=sid)
+            result = await self._turn("flexible", "WORK-THROUGH-SKILL-EDITS-MARKER", session_id=session_id)
 
         self.assertFalse(result.error)
         self.assertEqual(len(helper_revisions), 2)
         parent, resumed = self.launches[-2:]
-        latest = skills.discover(self.ws)
+        latest = skills.discover(self.workspace_path)
         latest_source = next(entry for entry in latest.entries if entry.id == first_source.id)
         self.assertNotEqual(latest_source.revision, helper_revisions[first_source.id])
         self.assertFalse(any(entry.id == first_native.id for entry in latest.entries))
@@ -335,7 +330,7 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(launch["record"].path, first["record"].path)
             self.assertIn("re-read every selected skill", launch["prompt"])
 
-        await self._turn("antigravity_cli", "AFTER-SKILL-EDITS-MARKER", sid=sid)
+        await self._turn("antigravity_cli", "AFTER-SKILL-EDITS-MARKER", session_id=session_id)
         later = self.launches[-1]
         self.assertEqual(later["native_id"], first["native_id"])
         self.assertIn("re-read every selected skill", later["prompt"])
@@ -344,13 +339,13 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.planner_prompts), 1)
 
     async def test_unsupported_native_helper_cannot_launch_or_replace_existing_owner_lane(self):
-        sid = self._conversation()
-        await self._turn("antigravity_cli", "BEFORE-UNSUPPORTED-HELPER-MARKER", sid=sid)
+        session_id = self._conversation()
+        await self._turn("antigravity_cli", "BEFORE-UNSUPPORTED-HELPER-MARKER", session_id=session_id)
         first = self.launches[-1]
         self.tiers["mid"] = ("antigravity_cli", self.backend.default_model)
         self.parent_lease = True
 
-        result = await self._turn("flexible", "WORK-WITH-UNSUPPORTED-HELPER-MARKER", sid=sid)
+        result = await self._turn("flexible", "WORK-WITH-UNSUPPORTED-HELPER-MARKER", session_id=session_id)
 
         self.assertFalse(result.error)
         self.assertEqual(len(self.launches), 3)
@@ -363,17 +358,17 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(launch["record"].path, first["record"].path)
             self.assertIn("--dangerously-skip-permissions", launch["command"])
             self.assertNotIn("HISTORICAL-REQUEST-MARKER", launch["prompt"])
-        await self._turn("antigravity_cli", "AFTER-UNSUPPORTED-HELPER-MARKER", sid=sid)
+        await self._turn("antigravity_cli", "AFTER-UNSUPPORTED-HELPER-MARKER", session_id=session_id)
         self.assertEqual(self.launches[-1]["native_id"], first["native_id"])
         self.assertNotIn("WORK-WITH-UNSUPPORTED-HELPER-MARKER", self.launches[-1]["prompt"])
 
     async def test_cancel_after_native_acceptance_resumes_exact_id_without_replaying_original_work(self):
-        sid = self._conversation()
+        session_id = self._conversation()
         self.hold_after_activity = True
         task = asyncio.create_task(agent.run(
-            "ANTIGRAVITY-INTERRUPTED-REQUEST-MARKER", self.ws, 7, model=self.backend.default_model,
+            "ANTIGRAVITY-INTERRUPTED-REQUEST-MARKER", self.workspace_path, 7, model=self.backend.default_model,
             approval="full", backend_name="antigravity_cli", summary_backend_name="codex",
-            summary_model="offline-summary", session_id=sid, execution_id="antigravity-interrupted",
+            summary_model="offline-summary", session_id=session_id, execution_id="antigravity-interrupted",
         ))
         try:
             await asyncio.wait_for(self.receipt_ready.wait(), 5)
@@ -390,9 +385,9 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.hold_after_activity = False
 
         result = await agent.run(
-            "ANTIGRAVITY-INTERRUPTED-REQUEST-MARKER", self.ws, 7, model=self.backend.default_model,
+            "ANTIGRAVITY-INTERRUPTED-REQUEST-MARKER", self.workspace_path, 7, model=self.backend.default_model,
             approval="full", backend_name="antigravity_cli", summary_backend_name="codex",
-            summary_model="offline-summary", session_id=sid, execution_id="antigravity-interrupted",
+            summary_model="offline-summary", session_id=session_id, execution_id="antigravity-interrupted",
             original_request="ANTIGRAVITY-INTERRUPTED-REQUEST-MARKER",
         )
 
@@ -405,7 +400,7 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("HISTORICAL-REQUEST-MARKER", resumed["prompt"])
 
     async def test_restored_owner_delivers_changed_checkpoint_once_and_keeps_original_job_and_native_session(self):
-        sid = self._conversation()
+        session_id = self._conversation()
         original = "OWNER-ORIGINAL-SCOPE-MARKER: finish all requested targets"
         first_request = original + "\n\nInitial checkpoint: CHECKPOINT-ONE-MARKER"
         changed_request = original + "\n\nRecovery guidance: REPAIR-GUIDANCE-MARKER\nCheckpoint: CHECKPOINT-TWO-MARKER"
@@ -413,9 +408,9 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         async def run(request, execution_id=job):
             return await agent.run(
-                request, self.ws, 7, model="unused-flexible-model", approval="full",
+                request, self.workspace_path, 7, model="unused-flexible-model", approval="full",
                 backend_name="flexible", summary_backend_name="codex", summary_model="offline-summary",
-                session_id=sid, execution_id=execution_id, original_request=original,
+                session_id=session_id, execution_id=execution_id, original_request=original,
             )
 
         async def interrupt(request):
@@ -429,8 +424,8 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
-                await agent._wait_for_pending_session_writes(self.ws)
-            async with execution_state.execution_scope(self.ws, job, original):
+                await agent._wait_for_pending_session_writes(self.workspace_path)
+            async with execution_state.execution_scope(self.workspace_path, job, original):
                 saved = await execution_state.record("flexible_plan")
                 self.assertTrue(saved.get("active"))
                 self.assertEqual(saved.get("cursor"), 0)
@@ -470,19 +465,19 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.planner_prompts), 2)
 
     async def test_folded_accepted_guidance_keeps_owner_and_delivers_later_checkpoint_delta(self):
-        sid = self._conversation()
+        session_id = self._conversation()
         original = "FOLDED-OWNER-ORIGINAL-MARKER"
         guidance = "ACCEPTED-OWNER-GUIDANCE-MARKER"
         folded = original + "\n\n[Added while working]:\n" + guidance
         job = "folded-owner-resume-context"
 
         async def invoke(request, canonical, injected):
-            async with execution_state.execution_scope(self.ws, job, canonical):
-                execution_state.bind_conversation(sid)
+            async with execution_state.execution_scope(self.workspace_path, job, canonical):
+                execution_state.bind_conversation(session_id)
                 return await agent._run_flexible(
-                    request, request, self.ws, approval="full", effort=0, collaborative=False,
+                    request, request, self.workspace_path, approval="full", effort=0, collaborative=False,
                     summary_backend_name="codex", summary_model="offline-summary", on_event=None,
-                    inject_queue=None, injected=injected, session_data=session.load_session(self.ws, sid),
+                    inject_queue=None, injected=injected, session_data=session.load_session(self.workspace_path, session_id),
                 )
 
         self.hold_after_activity = True
@@ -506,16 +501,16 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.planner_prompts), 1)
 
     async def test_error_before_acceptance_keeps_unprocessed_history_for_explicit_retry(self):
-        sid = self._conversation()
+        session_id = self._conversation()
         self.next_failure = {"error": "Authentication required"}
-        rejected = await self._turn("antigravity_cli", "REJECTED-REQUEST-MARKER", sid=sid)
+        rejected = await self._turn("antigravity_cli", "REJECTED-REQUEST-MARKER", session_id=session_id)
         failed = self.launches[-1]
         self.assertTrue(rejected.error)
         self.assertEqual(len(self.launches), 1)
         self.assertFalse(self.initialization_receipts[-1].get("native_prompt_ledger"))
         self.assertFalse(failed["record"].get("native_resume_unavailable"))
 
-        accepted = await self._turn("antigravity_cli", "EXPLICIT-RETRY-REQUEST-MARKER", sid=sid)
+        accepted = await self._turn("antigravity_cli", "EXPLICIT-RETRY-REQUEST-MARKER", session_id=session_id)
 
         self.assertFalse(accepted.error)
         retried = self.launches[-1]
@@ -525,12 +520,12 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("EXPLICIT-RETRY-REQUEST-MARKER", retried["prompt"])
 
     async def test_provider_error_after_activity_preserves_receipt_without_automatic_replay(self):
-        sid = self._conversation()
-        await self._turn("antigravity_cli", "ANTIGRAVITY-SEED-REQUEST", sid=sid)
+        session_id = self._conversation()
+        await self._turn("antigravity_cli", "ANTIGRAVITY-SEED-REQUEST", session_id=session_id)
         first = self.launches[-1]
         self.next_failure = {"error": "Conversation unavailable while reading tool result", "after_activity": True}
 
-        failed = await self._turn("antigravity_cli", "FAILED-AFTER-ACTIVITY-MARKER", sid=sid)
+        failed = await self._turn("antigravity_cli", "FAILED-AFTER-ACTIVITY-MARKER", session_id=session_id)
 
         self.assertTrue(failed.error)
         self.assertEqual(len(self.launches), 2)
@@ -539,49 +534,49 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(attempt["record"].get("native_resume_unavailable"))
         self.assertEqual(self.receipts[-1]["native_prompt_ledger"]["session_id"], first["native_id"])
         self.assertNotIn("HISTORICAL-REQUEST-MARKER", attempt["prompt"])
-        await self._turn("antigravity_cli", "NEW-GUIDANCE-AFTER-FAILURE", sid=sid)
+        await self._turn("antigravity_cli", "NEW-GUIDANCE-AFTER-FAILURE", session_id=session_id)
         self.assertNotIn("FAILED-AFTER-ACTIVITY-MARKER", self.launches[-1]["prompt"])
         self.assertEqual(self.launches[-1]["native_id"], first["native_id"])
 
     async def test_failed_native_reply_is_synced_once_as_external_session_evidence(self):
-        sid = self._conversation()
-        await self._turn("antigravity_cli", "BEFORE-PARTIAL-ERROR-MARKER", sid=sid)
+        session_id = self._conversation()
+        await self._turn("antigravity_cli", "BEFORE-PARTIAL-ERROR-MARKER", session_id=session_id)
         native_id = self.launches[-1]["native_id"]
         self.next_failure = {"error": "Provider stopped after partial work", "after_activity": True,
                              "response": "FAILED-NATIVE-REPLY-MARKER"}
 
-        failed = await self._turn("flexible", "PARTIAL-ERROR-REQUEST-MARKER", sid=sid)
+        failed = await self._turn("flexible", "PARTIAL-ERROR-REQUEST-MARKER", session_id=session_id)
 
         self.assertTrue(failed.error)
-        await self._turn("antigravity_cli", "AFTER-PARTIAL-ERROR-MARKER", sid=sid)
+        await self._turn("antigravity_cli", "AFTER-PARTIAL-ERROR-MARKER", session_id=session_id)
         resumed = self.launches[-1]
         self.assertEqual(resumed["native_id"], native_id)
         self.assertEqual(resumed["prompt"].count("FAILED-NATIVE-REPLY-MARKER"), 1)
         self.assertNotIn("PARTIAL-ERROR-REQUEST-MARKER", resumed["prompt"])
-        await self._turn("antigravity_cli", "AFTER-PARTIAL-ERROR-SYNC-MARKER", sid=sid)
+        await self._turn("antigravity_cli", "AFTER-PARTIAL-ERROR-SYNC-MARKER", session_id=session_id)
         self.assertNotIn("FAILED-NATIVE-REPLY-MARKER", self.launches[-1]["prompt"])
 
     async def test_final_response_corrects_streamed_fragments_without_duplicate_reply_or_history(self):
-        sid = self._conversation()
+        session_id = self._conversation()
         self.next_response = "AUTHORITATIVE-CORRECTED-ANSWER"
 
-        result = await self._turn("antigravity_cli", "CORRECTION-REQUEST-MARKER", sid=sid)
+        result = await self._turn("antigravity_cli", "CORRECTION-REQUEST-MARKER", session_id=session_id)
 
         self.assertFalse(result.error)
         self.assertEqual(result.text, "AUTHORITATIVE-CORRECTED-ANSWER")
         self.assertNotIn("INTERIM-RESPONSE-MARKER", result.text)
         self.assertEqual(result.usage, {"input_tokens": 11, "output_tokens": 3})
-        saved = session.load_session(self.ws, sid)
+        saved = session.load_session(self.workspace_path, session_id)
         self.assertEqual(saved["messages"][-1]["content"], "AUTHORITATIVE-CORRECTED-ANSWER")
-        await self._turn("antigravity_cli", "AFTER-CORRECTION-REQUEST", sid=sid)
+        await self._turn("antigravity_cli", "AFTER-CORRECTION-REQUEST", session_id=session_id)
         self.assertNotIn("AUTHORITATIVE-CORRECTED-ANSWER", self.launches[-1]["prompt"])
         self.assertNotIn("INTERIM-RESPONSE-MARKER", self.launches[-1]["prompt"])
 
     async def test_clean_exit_without_terminal_result_preserves_partial_but_never_reports_completion(self):
-        sid = self._conversation()
+        session_id = self._conversation()
         self.truncate_stream = True
 
-        result = await self._turn("antigravity_cli", "TRUNCATED-STREAM-REQUEST-MARKER", sid=sid)
+        result = await self._turn("antigravity_cli", "TRUNCATED-STREAM-REQUEST-MARKER", session_id=session_id)
 
         self.assertTrue(result.error)
         self.assertFalse(result.completion_verified)
@@ -590,12 +585,12 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.launches[-1]["record"].get("native_resume_unavailable"))
 
     async def test_mismatched_resume_init_is_killed_before_delta_delivery_then_bootstraps_once(self):
-        sid = self._conversation()
-        first_result = await self._turn("antigravity_cli", "BEFORE-MISSING-CONVERSATION-MARKER", sid=sid)
+        session_id = self._conversation()
+        first_result = await self._turn("antigravity_cli", "BEFORE-MISSING-CONVERSATION-MARKER", session_id=session_id)
         first = self.launches[-1]
         self.next_init_mismatch = True
 
-        recovered = await self._turn("antigravity_cli", "RESUME-MISSING-CONVERSATION-MARKER", sid=sid)
+        recovered = await self._turn("antigravity_cli", "RESUME-MISSING-CONVERSATION-MARKER", session_id=session_id)
 
         self.assertFalse(recovered.error)
         self.assertEqual(len(self.launches), 3)
@@ -613,14 +608,14 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         for marker in ("HISTORICAL-REQUEST-MARKER", "HISTORICAL-ANSWER-MARKER",
                        "BEFORE-MISSING-CONVERSATION-MARKER", first_result.text, "RESUME-MISSING-CONVERSATION-MARKER"):
             self.assertEqual(replacement["prompt"].count(marker), 1, marker)
-        await self._turn("antigravity_cli", "AFTER-CONVERSATION-RECOVERY-MARKER", sid=sid)
+        await self._turn("antigravity_cli", "AFTER-CONVERSATION-RECOVERY-MARKER", session_id=session_id)
         later = self.launches[-1]
         self.assertEqual(later["command"][later["command"].index("--conversation") + 1], replacement["native_id"])
         self.assertNotIn("HISTORICAL-REQUEST-MARKER", later["prompt"])
         self.assertNotIn("RESUME-MISSING-CONVERSATION-MARKER", later["prompt"])
 
     async def test_stale_trajectory_error_on_clean_completed_turn_succeeds_while_nonzero_exit_fails(self):
-        sid = self._conversation()
+        session_id = self._conversation()
 
         async def clean_recovered_events(process, **kwargs):
             async for event in self._events(process, **kwargs):
@@ -636,7 +631,7 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 yield event
 
         with mock.patch.object(agent, "iter_process_json_events", side_effect=clean_recovered_events):
-            result = await self._turn("antigravity_cli", "RECOVERED-MID-TURN-ERROR-MARKER", sid=sid)
+            result = await self._turn("antigravity_cli", "RECOVERED-MID-TURN-ERROR-MARKER", session_id=session_id)
 
         self.assertFalse(result.error)
         self.assertEqual(result.text, "ANTIGRAVITY-ANSWER-MARKER-1")
@@ -650,14 +645,14 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
             process.returncode = 1
 
         with mock.patch.object(agent, "iter_process_json_events", side_effect=nonzero_error_events):
-            failed = await self._turn("antigravity_cli", "GENUINE-EXIT-ERROR-MARKER", sid=sid)
+            failed = await self._turn("antigravity_cli", "GENUINE-EXIT-ERROR-MARKER", session_id=session_id)
 
         self.assertTrue(failed.error)
         self.assertIn("Provider rejected final commit", failed.error)
         self.assertEqual(len(self.launches), 2)
 
     async def test_transient_stream_timeout_recovers_in_same_native_session_and_defers_when_repeated(self):
-        sid = self._conversation()
+        session_id = self._conversation()
         failures = [
             {
                 "error": "agent executor error: generating and executing: request failed: stream idle timeout (5m0s): context deadline exceeded",
@@ -672,7 +667,7 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 yield event
 
         with mock.patch.object(agent, "iter_process_json_events", side_effect=recover_once_events):
-            recovered = await self._turn("flexible", "TRANSIENT-TIMEOUT-RECOVERY-MARKER", sid=sid)
+            recovered = await self._turn("flexible", "TRANSIENT-TIMEOUT-RECOVERY-MARKER", session_id=session_id)
 
         self.assertFalse(recovered.error)
         self.assertEqual(len(self.launches), 2)
@@ -693,16 +688,16 @@ class AntigravityNativeIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(agent, "iter_process_json_events", side_effect=always_timeout_events):
             deferred = await agent.run(
-                "REPEATED-TIMEOUT-JOB-MARKER", self.ws, 7, model="unused-flexible-model",
+                "REPEATED-TIMEOUT-JOB-MARKER", self.workspace_path, 7, model="unused-flexible-model",
                 approval="full", backend_name="flexible", summary_backend_name="codex",
-                summary_model="offline-summary", session_id=sid, execution_id="agy-repeated-timeout-job",
+                summary_model="offline-summary", session_id=session_id, execution_id="agy-repeated-timeout-job",
             )
 
         self.assertEqual(deferred.continuation_reason, "prerequisite")
         self.assertIn("stream idle timeout", deferred.error)
         self.assertNotIn("Error:", deferred.text)
         self.assertEqual(len(self.launches), 5)
-        async with execution_state.execution_scope(self.ws, "agy-repeated-timeout-job", "REPEATED-TIMEOUT-JOB-MARKER"):
+        async with execution_state.execution_scope(self.workspace_path, "agy-repeated-timeout-job", "REPEATED-TIMEOUT-JOB-MARKER"):
             plan = await execution_state.record("flexible_plan")
             self.assertTrue(plan.get("active"))
             self.assertEqual(plan.get("cursor"), 0)

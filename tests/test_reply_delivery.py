@@ -38,7 +38,7 @@ class ReplyDeliveryBot(OfflineBot):
         return None
 
     async def _current_workspace_for_turn(
-        self, _uid: str, _chat_id: str,
+        self, _user_id: str, _chat_id: str,
     ) -> str | None:
         return self.workspace_path
 
@@ -49,12 +49,12 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
         return self.enterContext(tempfile.TemporaryDirectory())
 
     async def test_detached_reply_preserves_an_interactive_answer_pause(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            bot = ReplyDeliveryBot(tmp, fail_final=False)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            bot = ReplyDeliveryBot(temp_dir, fail_final=False)
             bot._awaiting_answer.add("u1")
             result = AgentResult(events=[ChatEvent(kind="text", content="background done [[await]]")])
 
-            await bot._send_detached_result("chat", tmp, result, "u1")
+            await bot._send_detached_result("chat", temp_dir, result, "u1")
 
             self.assertEqual(bot.sent, ["background done"])
             self.assertIn("u1", bot._awaiting_answer)
@@ -62,12 +62,12 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_final_send_retains_reply_and_retry_does_not_rerun_agent(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             old_config_dir = workspace.CONFIG_DIR
-            workspace.CONFIG_DIR = tmp
+            workspace.CONFIG_DIR = temp_dir
             self.addCleanup(setattr, workspace, "CONFIG_DIR", old_config_dir)
-            bot = ReplyDeliveryBot(tmp, fail_final=True)
-            ctx = BotContext(
+            bot = ReplyDeliveryBot(temp_dir, fail_final=True)
+            context = BotContext(
                 user_id="u1", chat_id="chat", text="prompt",
                 command=None, args="", attachment=None, platform=bot,
             )
@@ -91,7 +91,7 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 ),
             ):
                 with self.assertLogs("Cozter.backends_bot.base", level="WARNING"):
-                    await bot._dispatch_ai(ctx, "prompt")
+                    await bot._dispatch_ai(context, "prompt")
 
                 self.assertEqual(
                     [entry["text"] for entry in bot._read_queue_file()["u1"]],
@@ -103,7 +103,7 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 run_agent.assert_awaited_once()
                 self.assertEqual(queue.qsize(), 1)
 
-                retry_bot = ReplyDeliveryBot(tmp, fail_final=False)
+                retry_bot = ReplyDeliveryBot(temp_dir, fail_final=False)
                 await retry_bot.restore_reply_deliveries()
                 await retry_bot._check_reply_deliveries()
 
@@ -117,11 +117,11 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         """A crash between staging and queue completion must not rerun tools."""
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             old_config_dir = workspace.CONFIG_DIR
-            workspace.CONFIG_DIR = tmp
+            workspace.CONFIG_DIR = temp_dir
             self.addCleanup(setattr, workspace, "CONFIG_DIR", old_config_dir)
-            before_crash = ReplyDeliveryBot(tmp, fail_final=False)
+            before_crash = ReplyDeliveryBot(temp_dir, fail_final=False)
             entry_id = await persist_queue_entry(before_crash,
                 "u1", "prompt", "chat",
             )
@@ -131,14 +131,14 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
             # Stop after the durable write (crash before completion).
             await before_crash._stage_reply_delivery(
-                "u1", entry_id, "chat", tmp, result, allow_await=True,
+                "u1", entry_id, "chat", temp_dir, result, allow_await=True,
             )
             self.assertIn("u1", before_crash._read_queue_file())
             self.assertEqual(
                 len(await before_crash._list_reply_delivery_records()), 1,
             )
 
-            retry_bot = ReplyDeliveryBot(tmp, fail_final=False)
+            retry_bot = ReplyDeliveryBot(temp_dir, fail_final=False)
             with mock.patch.object(
                 agent, "run", new=mock.AsyncMock(),
             ) as run_agent:
@@ -158,14 +158,14 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         """A queued watcher snapshot must honor /cancel before it sends."""
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             old_config_dir = workspace.CONFIG_DIR
-            workspace.CONFIG_DIR = tmp
+            workspace.CONFIG_DIR = temp_dir
             self.addCleanup(setattr, workspace, "CONFIG_DIR", old_config_dir)
-            bot = ReplyDeliveryBot(tmp, fail_final=False)
+            bot = ReplyDeliveryBot(temp_dir, fail_final=False)
             entry_id = await persist_queue_entry(bot, "u1", "prompt", "chat")
             record = await bot._stage_reply_delivery(
-                "u1", entry_id, "chat", tmp,
+                "u1", entry_id, "chat", temp_dir,
                 AgentResult(events=[
                     ChatEvent(kind="text", content="final response"),
                 ]),
@@ -175,11 +175,11 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
             # Queue /cancel ahead of a stale-record retry.
             delivery_lock = bot._reply_delivery_lock("u1")
             await delivery_lock.acquire()
-            cancel_ctx = BotContext(
+            cancel_context = BotContext(
                 user_id="u1", chat_id="chat", text="/cancel",
                 command="cancel", args="", attachment=None, platform=bot,
             )
-            cancel_task = asyncio.create_task(bot.cmd_cancel(cancel_ctx))
+            cancel_task = asyncio.create_task(bot.cmd_cancel(cancel_context))
             await asyncio.sleep(0)
             delivery_task = asyncio.create_task(
                 bot._deliver_staged_reply(record),
@@ -196,11 +196,11 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_drain_drops_malformed_entry_and_continues(self) -> None:
         """A malformed in-memory entry must not wedge the drain loop."""
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             old_config_dir = workspace.CONFIG_DIR
-            workspace.CONFIG_DIR = tmp
+            workspace.CONFIG_DIR = temp_dir
             self.addCleanup(setattr, workspace, "CONFIG_DIR", old_config_dir)
-            bot = ReplyDeliveryBot(tmp, fail_final=False)
+            bot = ReplyDeliveryBot(temp_dir, fail_final=False)
             result = AgentResult(events=[
                 ChatEvent(kind="text", content="final response"),
             ])
@@ -228,12 +228,12 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_explicit_cancellation_interrupts_hanging_delayed_reply(self) -> None:
         for command in ("stop", "cancel"):
-            with self.subTest(command=command), tempfile.TemporaryDirectory() as tmp:
-                with mock.patch.object(workspace, "CONFIG_DIR", tmp):
-                    bot = ReplyDeliveryBot(tmp, fail_final=False)
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as temp_dir:
+                with mock.patch.object(workspace, "CONFIG_DIR", temp_dir):
+                    bot = ReplyDeliveryBot(temp_dir, fail_final=False)
                     entry_id = await persist_queue_entry(bot, "u1", "prompt", "chat")
                     record = await bot._stage_reply_delivery(
-                        "u1", entry_id, "chat", tmp,
+                        "u1", entry_id, "chat", temp_dir,
                         AgentResult(events=[ChatEvent(kind="text", content="final response")]),
                         allow_await=True,
                     )
@@ -248,11 +248,11 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
                     with mock.patch.object(bot, "send_text", side_effect=hanging_send):
                         delivery = asyncio.create_task(bot._deliver_staged_reply(record))
                         await asyncio.wait_for(started.wait(), timeout=2)
-                        ctx = BotContext(
+                        context = BotContext(
                             user_id="u1", chat_id="chat", text=f"/{command}",
                             command=command, args="", attachment=None, platform=bot,
                         )
-                        await asyncio.wait_for(getattr(bot, f"cmd_{command}")(ctx), timeout=2)
+                        await asyncio.wait_for(getattr(bot, f"cmd_{command}")(context), timeout=2)
                         self.assertFalse(await asyncio.wait_for(delivery, timeout=2))
                     self.assertEqual(bot.sent, ["Cancelled."])
                     self.assertEqual(await bot._list_reply_delivery_records(), [])
@@ -268,12 +268,12 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
         ``has_active_turns()`` check is the only thing that keeps a
         restart from racing ahead of the in-flight send.
         """
-        with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(workspace, "CONFIG_DIR", tmp):
-                bot = ReplyDeliveryBot(tmp, fail_final=False)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with mock.patch.object(workspace, "CONFIG_DIR", temp_dir):
+                bot = ReplyDeliveryBot(temp_dir, fail_final=False)
                 entry_id = await persist_queue_entry(bot, "u1", "prompt", "chat")
                 await bot._stage_reply_delivery(
-                    "u1", entry_id, "chat", tmp,
+                    "u1", entry_id, "chat", temp_dir,
                     AgentResult(events=[
                         ChatEvent(kind="text", content="final response"),
                     ]),
@@ -328,12 +328,12 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
         without preserving delivery order, and the retained staged record
         resumes after restart via ``restore_reply_deliveries``.
         """
-        with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(workspace, "CONFIG_DIR", tmp):
-                bot = ReplyDeliveryBot(tmp, fail_final=False)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with mock.patch.object(workspace, "CONFIG_DIR", temp_dir):
+                bot = ReplyDeliveryBot(temp_dir, fail_final=False)
                 entry_id = await persist_queue_entry(bot, "u1", "prompt", "chat")
                 record = await bot._stage_reply_delivery(
-                    "u1", entry_id, "chat", tmp,
+                    "u1", entry_id, "chat", temp_dir,
                     AgentResult(events=[
                         ChatEvent(kind="text", content="final response"),
                     ]),
@@ -371,12 +371,12 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_pipelined_uploads_overlap_next_turn(self) -> None:
         """Texts return fast; pictures upload behind the next agent turn."""
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             old_config_dir = workspace.CONFIG_DIR
-            workspace.CONFIG_DIR = tmp
+            workspace.CONFIG_DIR = temp_dir
             self.addCleanup(setattr, workspace, "CONFIG_DIR", old_config_dir)
-            first_picture = os.path.join(tmp, "first.png")
-            second_picture = os.path.join(tmp, "second.png")
+            first_picture = os.path.join(temp_dir, "first.png")
+            second_picture = os.path.join(temp_dir, "second.png")
             with open(first_picture, "wb") as file_handle:
                 file_handle.write(b"first-picture")
             with open(second_picture, "wb") as file_handle:
@@ -400,12 +400,12 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
                     self.files.append(os.path.basename(path))
                     await self.release_uploads.wait()
 
-            bot = _UploadBot(tmp)
+            bot = _UploadBot(temp_dir)
             first = AgentResult(events=[
                 ChatEvent(kind="text", content="first answer"),
                 ChatEvent(kind="attachment", content=first_picture),
             ])
-            await bot._send_result("chat", tmp, first, uid="u1")
+            await bot._send_result("chat", temp_dir, first, user_id="u1")
             # Texts out while the picture uploads: next turn starts.
             self.assertEqual(bot.sent, ["first answer"])
             self.assertEqual(bot.files, [])
@@ -416,7 +416,7 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 ChatEvent(kind="attachment", content=second_picture),
             ])
             second_task = asyncio.create_task(
-                bot._send_result("chat", tmp, second, uid="u1"),
+                bot._send_result("chat", temp_dir, second, user_id="u1"),
             )
             await asyncio.sleep(0.05)
             # Text waits for the first picture.
@@ -431,11 +431,11 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancel_discards_background_uploads(self) -> None:
         """Cancelled pictures never send and unblock has_active_turns."""
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             old_config_dir = workspace.CONFIG_DIR
-            workspace.CONFIG_DIR = tmp
+            workspace.CONFIG_DIR = temp_dir
             self.addCleanup(setattr, workspace, "CONFIG_DIR", old_config_dir)
-            picture_path = os.path.join(tmp, "pic.png")
+            picture_path = os.path.join(temp_dir, "pic.png")
             with open(picture_path, "wb") as file_handle:
                 file_handle.write(b"picture")
 
@@ -448,12 +448,12 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
                     self.files.append(os.path.basename(path))
                     await asyncio.sleep(3600)
 
-            bot = _StuckUploadBot(tmp)
+            bot = _StuckUploadBot(temp_dir)
             result = AgentResult(events=[
                 ChatEvent(kind="text", content="answer"),
                 ChatEvent(kind="attachment", content=picture_path),
             ])
-            await bot._send_result("chat", tmp, result, uid="u1")
+            await bot._send_result("chat", temp_dir, result, user_id="u1")
             self.assertEqual(bot.sent, ["answer"])
             self.assertTrue(bot.has_active_turns())
             task_running, cancelled_work = await bot._cancel_user_work("u1")

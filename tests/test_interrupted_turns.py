@@ -32,8 +32,8 @@ class InterruptedTurnMemoryTests(unittest.IsolatedAsyncioTestCase):
         drive_count = 0
         original_create = agent.create_background_task
 
-        def capture(coro, *, name, log=None):
-            task = original_create(coro, name=name, log=log)
+        def capture(coroutine, *, name, log=None):
+            task = original_create(coroutine, name=name, log=log)
             log_tasks.append(task)
             return task
 
@@ -46,15 +46,15 @@ class InterruptedTurnMemoryTests(unittest.IsolatedAsyncioTestCase):
             entered.set()
             await asyncio.Event().wait()
 
-        with tempfile.TemporaryDirectory() as ws:
-            data = await asyncio.to_thread(session.create_session, ws, name="Work")
+        with tempfile.TemporaryDirectory() as workspace_path:
+            data = await asyncio.to_thread(session.create_session, workspace_path, name="Work")
             with (
                 mock.patch.object(agent.backends_agent, "get_backend", return_value=_RecordingBackend()),
                 mock.patch.object(agent, "_drive_backend", side_effect=drive),
                 mock.patch.object(agent, "create_background_task", side_effect=capture),
             ):
                 turning = asyncio.create_task(agent.run(
-                    "continue work", ws, 1, backend_name=_RecordingBackend.name,
+                    "continue work", workspace_path, 1, backend_name=_RecordingBackend.name,
                     session_id=data["id"],
                 ))
                 try:
@@ -63,7 +63,7 @@ class InterruptedTurnMemoryTests(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(asyncio.CancelledError):
                         await turning
                     await asyncio.gather(*log_tasks)
-                    saved = session.load_session(ws, data["id"])
+                    saved = session.load_session(workspace_path, data["id"])
                     self.assertIn("also preserve the new requirement", saved["messages"][0]["content"])
                     self.assertIn("[Interrupted turn", saved["messages"][1]["content"])
                 finally:
@@ -84,8 +84,8 @@ class InterruptedTurnMemoryTests(unittest.IsolatedAsyncioTestCase):
         interrupted_log_tasks: list[asyncio.Task] = []
         original_background_task = agent.create_background_task
 
-        def capture_background_task(coro, *, name, log=None):
-            task = original_background_task(coro, name=name, log=log)
+        def capture_background_task(coroutine, *, name, log=None):
+            task = original_background_task(coroutine, name=name, log=log)
             if name.startswith(LOG_TASK_PREFIX):
                 interrupted_log_tasks.append(task)
             return task
@@ -131,7 +131,7 @@ class InterruptedTurnMemoryTests(unittest.IsolatedAsyncioTestCase):
         return data["messages"]
 
     async def test_stop_persists_prompt_and_partial_output(self) -> None:
-        async def drive(_backend, _ws, _prompt, _model, _approval, **kwargs):
+        async def drive(_backend, _workspace_path, _prompt, _model, _approval, **kwargs):
             await kwargs["on_event"](
                 ChatEvent(kind="text", content="Refactored router.py;"),
             )
@@ -154,7 +154,7 @@ class InterruptedTurnMemoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Refactored router.py;", note)
 
     async def test_stop_without_text_records_last_activity(self) -> None:
-        async def drive(_backend, _ws, _prompt, _model, _approval, **kwargs):
+        async def drive(_backend, _workspace_path, _prompt, _model, _approval, **kwargs):
             await kwargs["on_event"](
                 ChatEvent(kind="tool", content="Running pytest -q\n"),
             )

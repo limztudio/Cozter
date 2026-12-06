@@ -228,19 +228,19 @@ def resolve_workspace_entry(workspace: str, path: str) -> str:
     """
     if not isinstance(path, str) or not path or "\x00" in path:
         raise ValueError("path must be a non-empty string without null bytes")
-    abs_ws = os.path.realpath(workspace)
+    resolved_workspace = os.path.realpath(workspace)
     candidate = os.path.abspath(
-        path if os.path.isabs(path) else os.path.join(abs_ws, path)
+        path if os.path.isabs(path) else os.path.join(resolved_workspace, path)
     )
     if get_tool_permission() == "full":
         return candidate
     try:
         lexical_inside = os.path.normcase(
-            os.path.commonpath((candidate, abs_ws)),
-        ) == os.path.normcase(abs_ws)
+            os.path.commonpath((candidate, resolved_workspace)),
+        ) == os.path.normcase(resolved_workspace)
     except (OSError, ValueError):
         lexical_inside = False
-    if not lexical_inside or not is_path_within(candidate, abs_ws):
+    if not lexical_inside or not is_path_within(candidate, resolved_workspace):
         raise ValueError(f"path escapes workspace: {path}")
     return candidate
 
@@ -529,10 +529,10 @@ def iter_workspace_files(
     ``sort_entries`` gives paged callers a stable directory/file traversal
     while preserving the ordering of unpaged internal callers.
     """
-    abs_ws = os.path.realpath(workspace)
-    abs_root = os.path.realpath(root)
-    norm_ws = os.path.normcase(abs_ws)
-    norm_root = os.path.normcase(abs_root)
+    resolved_workspace = os.path.realpath(workspace)
+    resolved_root = os.path.realpath(root)
+    normalized_workspace = os.path.normcase(resolved_workspace)
+    normalized_root = os.path.normcase(resolved_root)
     skip_dirs = _discovery_skip_dirs(
         pattern if discovery_pattern is None else discovery_pattern,
     )
@@ -547,26 +547,26 @@ def iter_workspace_files(
                 or not _match_glob_parts(pattern_parts, parts)
             ):
                 continue
-            fpath = os.path.join(abs_root, relative)
+            file_path = os.path.join(resolved_root, relative)
             try:
                 if (
                     os.path.normcase(
-                        os.path.commonpath((os.path.abspath(fpath), abs_root)),
-                    ) != norm_root
-                    or not os.path.lexists(fpath)
-                    or os.path.isdir(fpath)
+                        os.path.commonpath((os.path.abspath(file_path), resolved_root)),
+                    ) != normalized_root
+                    or not os.path.lexists(file_path)
+                    or os.path.isdir(file_path)
                     or (
                         not full_access
                         and os.path.normcase(
-                            os.path.commonpath((os.path.realpath(fpath), abs_ws)),
-                        ) != norm_ws
+                            os.path.commonpath((os.path.realpath(file_path), resolved_workspace)),
+                        ) != normalized_workspace
                     )
                 ):
                     continue
             except (OSError, ValueError):
                 continue
-            display = os.path.relpath(fpath, abs_ws).replace(os.sep, "/")
-            yield fpath, display, relative.replace(os.sep, "/")
+            display = os.path.relpath(file_path, resolved_workspace).replace(os.sep, "/")
+            yield file_path, display, relative.replace(os.sep, "/")
         return
     if "**" in pattern_parts:
         directory_prefix = pattern_parts[:pattern_parts.index("**")]
@@ -577,14 +577,14 @@ def iter_workspace_files(
         max_directory_depth = max(0, len(pattern_parts) - filename_depth)
         directory_prefix = pattern_parts[:max_directory_depth]
 
-    for dirpath, dirnames, filenames in os.walk(abs_root):
+    for dirpath, dirnames, filenames in os.walk(resolved_root):
         dirnames[:] = [dirname for dirname in dirnames if dirname not in skip_dirs]
         # Prune directories that cannot match a nonrecursive depth.
         if directory_prefix or max_directory_depth is not None:
-            directory_rel = os.path.relpath(dirpath, abs_root)
+            directory_relative = os.path.relpath(dirpath, resolved_root)
             directory_depth = (
-                0 if directory_rel == "."
-                else len(_glob_segments(directory_rel))
+                0 if directory_relative == "."
+                else len(_glob_segments(directory_relative))
             )
             if (
                 max_directory_depth is not None
@@ -606,30 +606,30 @@ def iter_workspace_files(
         if sort_entries:
             dirnames.sort()
         for filename in sorted(filenames) if sort_entries else filenames:
-            fpath = os.path.join(dirpath, filename)
-            root_rel = os.path.relpath(fpath, abs_root).replace(os.sep, "/")
-            if not _match_glob_parts(pattern_parts, _glob_segments(root_rel)):
+            file_path = os.path.join(dirpath, filename)
+            root_relative = os.path.relpath(file_path, resolved_root).replace(os.sep, "/")
+            if not _match_glob_parts(pattern_parts, _glob_segments(root_relative)):
                 continue
             if not full_access:
                 try:
                     if os.path.normcase(
-                        os.path.commonpath((os.path.realpath(fpath), abs_ws)),
-                    ) != norm_ws:
+                        os.path.commonpath((os.path.realpath(file_path), resolved_workspace)),
+                    ) != normalized_workspace:
                         continue
                 except (OSError, ValueError):
                     continue
             # Lexical display containment, independent of the link target.
             try:
                 lexical_inside = os.path.normcase(
-                    os.path.commonpath((fpath, abs_ws)),
-                ) == norm_ws
+                    os.path.commonpath((file_path, resolved_workspace)),
+                ) == normalized_workspace
             except (OSError, ValueError):
                 lexical_inside = False
-            ws_rel = (
-                os.path.relpath(fpath, abs_ws)
-                if lexical_inside else fpath
+            workspace_relative = (
+                os.path.relpath(file_path, resolved_workspace)
+                if lexical_inside else file_path
             ).replace(os.sep, "/")
-            yield fpath, ws_rel, root_rel
+            yield file_path, workspace_relative, root_relative
 
 
 def _discovery_order(relative: str) -> tuple[tuple[int, str], ...]:
@@ -641,10 +641,10 @@ async def git_discovery_files(
     workspace: str, root: str, pattern: str,
 ) -> list[str] | None:
     """Use Git's current files for broad root searches; keep explicit paths open."""
-    abs_ws = os.path.realpath(workspace)
+    resolved_workspace = os.path.realpath(workspace)
     if (
-        os.path.normcase(os.path.realpath(root)) != os.path.normcase(abs_ws)
-        or not os.path.exists(os.path.join(abs_ws, ".git"))
+        os.path.normcase(os.path.realpath(root)) != os.path.normcase(resolved_workspace)
+        or not os.path.exists(os.path.join(resolved_workspace, ".git"))
     ):
         return None
     parts = _glob_segments(pattern)
@@ -660,7 +660,7 @@ async def git_discovery_files(
 
     async def create() -> asyncio.subprocess.Process:
         return await asyncio.create_subprocess_exec(
-            git, "-c", "core.fsmonitor=false", "-C", abs_ws,
+            git, "-c", "core.fsmonitor=false", "-C", resolved_workspace,
             "ls-files", "--cached", "--others",
             "--exclude-standard", "-z",
             stdin=asyncio.subprocess.DEVNULL,
@@ -674,26 +674,26 @@ async def git_discovery_files(
             await asyncio.wait((launch,))
         if launch.cancelled() or launch.exception() is not None:
             return
-        proc = launch.result()
-        if proc.returncode is None:
+        process = launch.result()
+        if process.returncode is None:
             with suppress(OSError):
-                proc.kill()
-        close_subprocess_pipe(proc, 1)
-        await proc.wait()
+                process.kill()
+        close_subprocess_pipe(process, 1)
+        await process.wait()
 
     launch = asyncio.create_task(create())
     cancelled: asyncio.CancelledError | None = None
     try:
         async with asyncio.timeout(_GIT_DISCOVERY_TIMEOUT_SECONDS):
             await asyncio.wait((launch,))
-            proc = launch.result()
-            assert proc.stdout is not None
+            process = launch.result()
+            assert process.stdout is not None
             output = bytearray()
-            while chunk := await proc.stdout.read(65536):
+            while chunk := await process.stdout.read(65536):
                 output.extend(chunk)
                 if len(output) > _GIT_DISCOVERY_MAX_BYTES:
                     raise ValueError("Git inventory exceeds the discovery budget")
-            if await proc.wait():
+            if await process.wait():
                 raise OSError("Git inventory failed")
         return list(dict.fromkeys(os.fsdecode(path) for path in bytes(output).split(b"\0") if path))
     except (OSError, ValueError, TimeoutError):
@@ -880,18 +880,18 @@ def write_text_after_edit(path: str, text: str, *, uses_crlf: bool) -> None:
         original_mode = stat.S_IMODE(os.stat(path).st_mode)
     except FileNotFoundError:
         original_mode = None
-    fd, tmp_path = tempfile.mkstemp(dir=parent, suffix=".tmp")
+    file_descriptor, temp_path = tempfile.mkstemp(dir=parent, suffix=".tmp")
     try:
-        _write_text_to_fd(fd, text)
+        _write_text_to_fd(file_descriptor, text)
         if original_mode is not None:
-            os.chmod(tmp_path, original_mode)
-        os.replace(tmp_path, path)
+            os.chmod(temp_path, original_mode)
+        os.replace(temp_path, path)
     except Exception:
         if original_mode is not None and not original_mode & stat.S_IWRITE:
             with suppress(OSError):
-                os.chmod(tmp_path, original_mode | stat.S_IWRITE)
+                os.chmod(temp_path, original_mode | stat.S_IWRITE)
         with suppress(OSError):
-            os.unlink(tmp_path)
+            os.unlink(temp_path)
         raise
 
 
@@ -911,24 +911,24 @@ def create_text_file_atomically(
     """
     text = _restore_text_newlines(text, uses_crlf=uses_crlf)
     parent = os.path.dirname(path) or "."
-    fd, tmp_path = _new_text_temp_file(parent)
+    file_descriptor, temp_path = _new_text_temp_file(parent)
     try:
-        _write_text_to_fd(fd, text)
-        return _publish_new_file_no_clobber(tmp_path, path)
+        _write_text_to_fd(file_descriptor, text)
+        return _publish_new_file_no_clobber(temp_path, path)
     finally:
         # Target holds the inode; unlink is safe.
         with suppress(OSError):
-            os.unlink(tmp_path)
+            os.unlink(temp_path)
 
 
-def _write_text_to_fd(fd: int, text: str) -> None:
+def _write_text_to_fd(file_descriptor: int, text: str) -> None:
     """Write and flush UTF-8 text to an owned temporary-file descriptor.
 
     Lone surrogates (valid JSON, unencodable UTF-8) surface as OSError so
     call sites report a model-facing message, not a codec traceback.
     """
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as file_handle:
+        with os.fdopen(file_descriptor, "w", encoding="utf-8", newline="") as file_handle:
             file_handle.write(text)
             file_handle.flush()
             os.fsync(file_handle.fileno())
@@ -948,55 +948,55 @@ def copy_file_atomically(source_path: str, target_path: str) -> bool:
         os.makedirs(parent, exist_ok=True)
     except OSError:
         pass
-    fd, tmp_path = tempfile.mkstemp(dir=parent, suffix=".tmp")
+    file_descriptor, temp_path = tempfile.mkstemp(dir=parent, suffix=".tmp")
     try:
         # Windows fsync requires a writable descriptor. Flush before copying
         # metadata, which may make a read-only source's destination read-only.
         with (
-            os.fdopen(fd, "wb") as tmp_file,
+            os.fdopen(file_descriptor, "wb") as temp_file,
             open(source_path, "rb") as source_file,
         ):
-            shutil.copyfileobj(source_file, tmp_file)
-            tmp_file.flush()
-            os.fsync(tmp_file.fileno())
-        shutil.copystat(source_path, tmp_path)
+            shutil.copyfileobj(source_file, temp_file)
+            temp_file.flush()
+            os.fsync(temp_file.fileno())
+        shutil.copystat(source_path, temp_path)
         return _publish_new_file_no_clobber(
-            tmp_path, target_path, preserve_metadata=True,
+            temp_path, target_path, preserve_metadata=True,
         )
     finally:
         with suppress(OSError):
-            os.unlink(tmp_path)
+            os.unlink(temp_path)
 
 
 def _publish_new_file_no_clobber(
-    tmp_path: str, target_path: str, *, preserve_metadata: bool = False,
+    temp_path: str, target_path: str, *, preserve_metadata: bool = False,
 ) -> bool:
     """Publish a completed temporary file only if *target_path* is vacant."""
     if (
         os.name == "nt"
         and preserve_metadata
-        and not os.stat(tmp_path).st_mode & stat.S_IWRITE
+        and not os.stat(temp_path).st_mode & stat.S_IWRITE
     ):
         # A read-only hard-linked temp cannot unlink on Windows without
         # touching the published file; rename atomically instead.
         try:
-            os.rename(tmp_path, target_path)
+            os.rename(temp_path, target_path)
         except FileExistsError:
             return False
         finally:
             # A failed publication leaves only our unpublished temp behind.
             with suppress(OSError):
-                os.chmod(tmp_path, stat.S_IWRITE)
+                os.chmod(temp_path, stat.S_IWRITE)
         return True
     try:
-        os.link(tmp_path, target_path)
+        os.link(temp_path, target_path)
     except FileExistsError:
         return False
     except OSError as exc:
         if not _hard_link_unsupported(exc):
             raise
         return _copy_to_exclusive_new_path(
-            tmp_path, target_path, preserve_metadata=preserve_metadata,
+            temp_path, target_path, preserve_metadata=preserve_metadata,
         )
     return True
 
@@ -1014,15 +1014,15 @@ def _new_text_temp_file(parent: str) -> tuple[int, str]:
     prefix = ".cozter"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     for _ in range(100):
-        tmp_path = os.path.join(parent, f"{prefix}.{uuid.uuid4().hex}.tmp")
+        temp_path = os.path.join(parent, f"{prefix}.{uuid.uuid4().hex}.tmp")
         try:
-            return os.open(tmp_path, flags, 0o666), tmp_path
+            return os.open(temp_path, flags, 0o666), temp_path
         except FileExistsError:
             continue
     raise FileExistsError("could not reserve a unique temporary file")
 
 
-def _hard_link_unsupported(exc: OSError) -> bool:
+def _hard_link_unsupported(error: OSError) -> bool:
     """Whether a failed link warrants the exclusive-create fallback."""
     unsupported_errnos = {
         errno.EPERM,
@@ -1033,14 +1033,14 @@ def _hard_link_unsupported(exc: OSError) -> bool:
     enotsup = getattr(errno, "ENOTSUP", None)
     if enotsup is not None:
         unsupported_errnos.add(enotsup)
-    if exc.errno in unsupported_errnos:
+    if error.errno in unsupported_errnos:
         return True
     # Hard links unsupported here; other errors raise.
-    return getattr(exc, "winerror", None) in {1, 50}
+    return getattr(error, "winerror", None) in {1, 50}
 
 
 def _copy_to_exclusive_new_path(
-    tmp_path: str, path: str, *, preserve_metadata: bool = False,
+    temp_path: str, path: str, *, preserve_metadata: bool = False,
 ) -> bool:
     """Copy a completed temp file through an atomically reserved new path.
 
@@ -1050,30 +1050,30 @@ def _copy_to_exclusive_new_path(
     writer's target; an ordinary write error removes our reservation when it
     still names the same inode.
     """
-    fd: int | None = None
+    file_descriptor: int | None = None
     reserved_stat: os.stat_result | None = None
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        file_descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
     except FileExistsError:
         return False
     try:
-        reserved_stat = os.fstat(fd)
+        reserved_stat = os.fstat(file_descriptor)
         with (
-            open(tmp_path, "rb") as source,
-            os.fdopen(fd, "wb", closefd=True) as output,
+            open(temp_path, "rb") as source,
+            os.fdopen(file_descriptor, "wb", closefd=True) as output,
         ):
-            fd = None
+            file_descriptor = None
             while chunk := source.read(64 * 1024):
                 output.write(chunk)
             output.flush()
             if preserve_metadata:
-                _copy_file_metadata_to_fd(tmp_path, output.fileno())
+                _copy_file_metadata_to_fd(temp_path, output.fileno())
             os.fsync(output.fileno())
         return True
     except BaseException:
-        if fd is not None:
+        if file_descriptor is not None:
             with suppress(OSError):
-                os.close(fd)
+                os.close(file_descriptor)
         if reserved_stat is not None:
             _unlink_if_same_file(path, reserved_stat)
         raise
@@ -1257,7 +1257,7 @@ def _linux_rename_no_replace(source_path: str, target_path: str) -> bool:
 
 
 async def read_bounded_text(
-    resp: _http_types.ClientResponse,
+    response: _http_types.ClientResponse,
 ) -> tuple[str, bool]:
     """Read up to MAX_FETCH_BYTES; return ``(text, truncated)``.
 
@@ -1267,19 +1267,19 @@ async def read_bounded_text(
     remaining = _MAX_FETCH_BYTES
     truncated = False
     while remaining:
-        chunk = await resp.content.read(min(64 * 1024, remaining))
+        chunk = await response.content.read(min(64 * 1024, remaining))
         if not chunk:
             break
         chunks.append(chunk)
         remaining -= len(chunk)
         if remaining <= 0:
-            extra = await resp.content.read(1)
+            extra = await response.content.read(1)
             if extra:
                 truncated = True
             break
 
     body_bytes = b"".join(chunks)
-    encoding = resp.charset or "utf-8"
+    encoding = response.charset or "utf-8"
     try:
         return body_bytes.decode(encoding, errors="replace"), truncated
     except LookupError:

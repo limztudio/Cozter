@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.tests.helpers import OfflineHttpBackend, OfflineRecord
 from Cozter.tests.test_http_execution_continuation import make_tool_call
 
@@ -25,10 +25,10 @@ def _legacy_restore(saved, pending):
         if not isinstance(message, dict) or message.get("role") not in {"user", "assistant", "tool"}:
             raise RuntimeError("Saved HTTP transcript contains an invalid message.")
         try:
-            byte_count += oa._message_payload_bytes(message)
+            byte_count += openai_agent._message_payload_bytes(message)
         except (TypeError, ValueError):
             raise RuntimeError("Saved HTTP transcript is not serializable.") from None
-        if byte_count > oa._MAX_AGENT_MESSAGE_BYTES:
+        if byte_count > openai_agent._MAX_AGENT_MESSAGE_BYTES:
             raise RuntimeError("Saved HTTP transcript exceeds its safety limit.")
         messages.append(copy.deepcopy(message))
     if not messages or messages[-1].get("role") != "assistant":
@@ -40,7 +40,7 @@ def _legacy_restore(saved, pending):
     for position, call in enumerate(calls):
         if not isinstance(call, dict):
             raise RuntimeError("Saved HTTP transcript contains an invalid tool call.")
-        name, _ = oa.tools.parse_openai_call(call)
+        name, _ = openai_agent.tools.parse_openai_call(call)
         result = results.get(str(position))
         if not isinstance(result, str):
             result = (
@@ -75,9 +75,9 @@ class HttpRestoreAccountingTests(unittest.TestCase):
         for saved, pending in cases:
             expected = _legacy_restore(saved, pending)
             owned = copy.deepcopy(saved)
-            actual, byte_count = oa._restore_owned_http_messages(owned, pending)
+            actual, byte_count = openai_agent._restore_owned_http_messages(owned, pending)
             self.assertEqual(actual, expected)
-            self.assertEqual(byte_count, sum(oa._message_payload_bytes(message) for message in expected))
+            self.assertEqual(byte_count, sum(openai_agent._message_payload_bytes(message) for message in expected))
             if owned:
                 self.assertIs(actual[0], owned[0])
 
@@ -86,26 +86,26 @@ class HttpRestoreAccountingTests(unittest.TestCase):
                  [{"role": "user", "content": {"non_json": object()}}],
                  [{"role": "assistant", "tool_calls": [None]}],
                  [{"role": "user", "content": "x" * 200}]]
-        with mock.patch.object(oa, "_MAX_AGENT_MESSAGE_BYTES", 150):
+        with mock.patch.object(openai_agent, "_MAX_AGENT_MESSAGE_BYTES", 150):
             for saved in cases:
                 with self.subTest(saved=saved):
                     with self.assertRaises(RuntimeError) as expected:
                         _legacy_restore(saved, {})
                     with self.assertRaisesRegex(RuntimeError, "^" + str(expected.exception) + "$"):
-                        oa._restore_owned_http_messages(saved, {})
+                        openai_agent._restore_owned_http_messages(saved, {})
 
 
 class HttpRestoreIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def run_backend(self, record, *, prompt="synthetic request"):
         events = []
-        with mock.patch.object(oa, "current_run", return_value=record):
+        with mock.patch.object(openai_agent, "current_run", return_value=record):
             await OfflineHttpBackend()._run_agent(SimpleNamespace(emit=events.append), ".", prompt,
                                        "model-a", "full", False, 50)
         return events
 
     async def seed_record(self):
         record = OfflineRecord()
-        with mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock,
+        with mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock,
                                return_value=("seeded", "", [])):
             await self.run_backend(record)
         return record
@@ -123,7 +123,7 @@ class HttpRestoreIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 original_history = record.values["http_messages"]
                 measured = []
                 payloads = []
-                original_size = oa._message_payload_bytes
+                original_size = openai_agent._message_payload_bytes
 
                 def measure(message):
                     measured.append(copy.deepcopy(message))
@@ -138,9 +138,9 @@ class HttpRestoreIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     return "verified", "", []
 
                 with (
-                    mock.patch.object(oa, "_message_payload_bytes", side_effect=measure),
-                    mock.patch.object(oa, "_stream_completion", side_effect=stream),
-                    mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
+                    mock.patch.object(openai_agent, "_message_payload_bytes", side_effect=measure),
+                    mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+                    mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
                 ):
                     await self.run_backend(record, prompt=prompt)
                 execute.assert_not_awaited()
@@ -160,13 +160,13 @@ class HttpRestoreIntegrationTests(unittest.IsolatedAsyncioTestCase):
         # The saved intent fits; its generated unknown-outcome message does
         # not. This remains the worker's total-limit error, not a saved-state
         # validation error, and no model request or tool may start.
-        limit = sum(oa._message_payload_bytes(message) for message in saved + [system]) + 1
+        limit = sum(openai_agent._message_payload_bytes(message) for message in saved + [system]) + 1
         before = copy.deepcopy(record.values)
         with (
-            mock.patch.object(oa, "_MAX_AGENT_MESSAGE_BYTES", limit),
-            mock.patch.object(oa, "_system_prompt", return_value="fresh policy"),
-            mock.patch.object(oa, "_stream_completion", new_callable=mock.AsyncMock) as stream,
-            mock.patch.object(oa.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
+            mock.patch.object(openai_agent, "_MAX_AGENT_MESSAGE_BYTES", limit),
+            mock.patch.object(openai_agent, "_system_prompt", return_value="fresh policy"),
+            mock.patch.object(openai_agent, "_stream_completion", new_callable=mock.AsyncMock) as stream,
+            mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as execute,
         ):
             events = await self.run_backend(record)
         stream.assert_not_awaited()

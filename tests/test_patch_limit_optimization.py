@@ -77,14 +77,14 @@ class PatchLimitOptimizationTests(unittest.TestCase):
     def test_line_counter_stops_at_cap_without_materializing_remainder(self) -> None:
         visited = []
 
-        class Boundaries:
+        class _CappedLineMatcher:
             def finditer(self, _text):
                 for number in range(3):
                     visited.append(number)
                     yield mock.Mock(end=lambda: 1)
                 raise AssertionError("line counter scanned beyond its cap")
 
-        with mock.patch.object(apply_patch, "_LINE_BREAK_RE", Boundaries()):
+        with mock.patch.object(apply_patch, "_LINE_BREAK_RE", _CappedLineMatcher()):
             self.assertTrue(apply_patch._splitline_limit_exceeded("\n" * 100_000, 2))
         self.assertEqual(visited, [0, 1, 2])
 

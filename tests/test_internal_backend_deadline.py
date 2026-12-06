@@ -22,7 +22,7 @@ class InternalBackendDeadlineTests(unittest.IsolatedAsyncioTestCase):
     async def test_stalled_startup_is_cancelled_within_helper_deadline(self):
         cancelled = asyncio.Event()
 
-        class Backend:
+        class _HungLaunchBackend:
             executable = "fixture-cli"
 
             async def launch(self, *_args, **_kwargs):
@@ -32,7 +32,7 @@ class InternalBackendDeadlineTests(unittest.IsolatedAsyncioTestCase):
                     cancelled.set()
 
         with self.assertLogs("Cozter.tests.internal-deadline", level="WARNING") as logs:
-            result = await asyncio.wait_for(self._run(Backend(), 0.02), timeout=1)
+            result = await asyncio.wait_for(self._run(_HungLaunchBackend(), 0.02), timeout=1)
         self.assertEqual(result, "")
         self.assertTrue(cancelled.is_set())
         self.assertIn("including startup", "\n".join(logs.output))
@@ -42,7 +42,7 @@ class InternalBackendDeadlineTests(unittest.IsolatedAsyncioTestCase):
         entered_drain = asyncio.Event()
         cancelled_drain = asyncio.Event()
 
-        class Backend:
+        class _SlowLaunchBackend:
             executable = "fixture-cli"
 
             async def launch(self, *_args, **_kwargs):
@@ -61,42 +61,42 @@ class InternalBackendDeadlineTests(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(utils, "drain_llm_subprocess", new=drain):
             with self.assertLogs("Cozter.tests.internal-deadline", level="WARNING"):
-                result = await asyncio.wait_for(self._run(Backend(), 0.1), timeout=1)
+                result = await asyncio.wait_for(self._run(_SlowLaunchBackend(), 0.1), timeout=1)
         self.assertEqual(result, "")
         self.assertTrue(entered_drain.is_set())
         self.assertTrue(cancelled_drain.is_set())
 
     async def test_expired_response_discards_partial_text_and_reaps_child(self):
-        class Backend:
+        class _PartialDrainTimeoutBackend:
             executable = sys.executable
-            proc = None
+            process = None
             cleaned = False
 
             async def launch(self, *_args, **_kwargs):
-                self.proc = await process_launch.create_prompt_subprocess(
+                self.process = await process_launch.create_prompt_subprocess(
                     [sys.executable, "-c",
                      "import json,time; print(json.dumps({'text':'partial'}),flush=True); time.sleep(60)"],
                     "fixture",
                 )
-                return self.proc
+                return self.process
 
             @staticmethod
             def extract_agent_text(event):
                 return event.get("text")
 
-            async def cleanup_process(self, _proc):
+            async def cleanup_process(self, _process):
                 self.cleaned = True
 
-        backend = Backend()
+        backend = _PartialDrainTimeoutBackend()
         with self.assertLogs("Cozter.tests.internal-deadline", level="WARNING"):
             result = await asyncio.wait_for(self._run(backend, 0.3), timeout=5)
         self.assertEqual(result, "")
-        self.assertIsNotNone(backend.proc)
-        self.assertIsNotNone(backend.proc.returncode)
+        self.assertIsNotNone(backend.process)
+        self.assertIsNotNone(backend.process.returncode)
         self.assertTrue(backend.cleaned)
 
     async def test_absent_or_nonpositive_deadline_preserves_response(self):
-        class Backend:
+        class _ImmediateCompletionBackend:
             executable = "fixture-cli"
 
             async def launch(self, *_args, **_kwargs):
@@ -109,27 +109,27 @@ class InternalBackendDeadlineTests(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(utils, "drain_llm_subprocess", new=drain):
             for timeout in (None, 0, -1):
                 with self.subTest(timeout=timeout):
-                    self.assertEqual(await self._run(Backend(), timeout), "complete")
+                    self.assertEqual(await self._run(_ImmediateCompletionBackend(), timeout), "complete")
 
     async def test_default_call_survives_two_hours_in_startup_and_drain_until_cancelled(self):
         entered_startup, release_startup, saw_output = (
             asyncio.Event(), asyncio.Event(), asyncio.Event(),
         )
 
-        class Backend:
+        class _LongStartupBackend:
             executable = sys.executable
-            proc = None
+            process = None
             cleaned = False
 
             async def launch(self, *_args, **_kwargs):
                 entered_startup.set()
                 await release_startup.wait()
-                self.proc = await process_launch.create_prompt_subprocess(
+                self.process = await process_launch.create_prompt_subprocess(
                     [sys.executable, "-c",
                      "import json,time; print(json.dumps({'text':'partial'}),flush=True); time.sleep(60)"],
                     "fixture",
                 )
-                return self.proc
+                return self.process
 
             @staticmethod
             def extract_agent_text(event):
@@ -138,10 +138,10 @@ class InternalBackendDeadlineTests(unittest.IsolatedAsyncioTestCase):
                     saw_output.set()
                 return text
 
-            async def cleanup_process(self, _proc):
+            async def cleanup_process(self, _process):
                 self.cleaned = True
 
-        backend = Backend()
+        backend = _LongStartupBackend()
         real_timeout = asyncio.timeout
         logical_elapsed = 0.0
         timers = []
@@ -175,40 +175,40 @@ class InternalBackendDeadlineTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(entered_startup.wait(), timeout=5)
                 await advance_two_hours()
                 self.assertFalse(owner.done(), "default startup acquired a wall-clock deadline")
-                self.assertIsNone(backend.proc)
+                self.assertIsNone(backend.process)
 
                 release_startup.set()
                 await asyncio.wait_for(saw_output.wait(), timeout=5)
                 await advance_two_hours()
                 self.assertFalse(owner.done(), "default response draining acquired a wall-clock deadline")
-                self.assertIsNone(backend.proc.returncode)
+                self.assertIsNone(backend.process.returncode)
                 self.assertTrue(timers, "the real response drain was not exercised")
                 self.assertTrue(all(due is None for _timer, due in timers))
 
                 owner.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await asyncio.wait_for(owner, timeout=5)
-                self.assertIsNotNone(backend.proc.returncode)
+                self.assertIsNotNone(backend.process.returncode)
                 self.assertTrue(backend.cleaned)
             finally:
                 release_startup.set()
                 if not owner.done():
                     owner.cancel()
                 await asyncio.gather(owner, return_exceptions=True)
-                if backend.proc is not None and backend.proc.returncode is None:
-                    await process_launch.reap_failed_subprocess(backend.proc)
+                if backend.process is not None and backend.process.returncode is None:
+                    await process_launch.reap_failed_subprocess(backend.process)
 
     async def test_user_cancellation_propagates(self):
         entered = asyncio.Event()
 
-        class Backend:
+        class _BlockingWaitBackend:
             executable = "fixture-cli"
 
             async def launch(self, *_args, **_kwargs):
                 entered.set()
                 await asyncio.Event().wait()
 
-        task = asyncio.create_task(self._run(Backend(), 1))
+        task = asyncio.create_task(self._run(_BlockingWaitBackend(), 1))
         await asyncio.wait_for(entered.wait(), timeout=1)
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):

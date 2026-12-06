@@ -10,12 +10,12 @@ from unittest import mock
 import aiohttp
 from aiohttp import web
 
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.backends_agent.base import AgentResult
-from Cozter.tests.test_openai_agent import EventCaptureProcess, SseSession, SseResponse, make_tool_call
+from Cozter.tests.test_openai_agent import EventCaptureProcess, FakeSseSession, FakeSseResponse, make_tool_call
 
 
-class _LongWorkBackend(oa.OpenAIChatBackend):
+class _LongWorkBackend(openai_agent.OpenAIChatBackend):
     name = "latency-test"
 
     def _chat_endpoint(self):
@@ -38,15 +38,15 @@ class ToolLoopLatencyTests(unittest.IsolatedAsyncioTestCase):
             executed.append((name, args))
             return tool_result(args)
 
-        proc = EventCaptureProcess()
+        process = EventCaptureProcess()
         with (
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
-            mock.patch.object(oa.tools, "execute_tool", side_effect=execute),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+            mock.patch.object(openai_agent.tools, "execute_tool", side_effect=execute),
         ):
             await _LongWorkBackend()._run_agent(
-                proc, ".", "work", "model", "full", False, 100,
+                process, ".", "work", "model", "full", False, 100,
             )
-        return payloads, executed, proc.events
+        return payloads, executed, process.events
 
     async def test_repeated_only_round_forces_answer_after_five_requests(self):
         def response(payload, number):
@@ -89,7 +89,7 @@ class ToolLoopLatencyTests(unittest.IsolatedAsyncioTestCase):
                 return "Outside paths require full permission.", "", []
             return "", "", [make_tool_call(str(len(calls)), f"../outside-{len(calls)}")]
 
-        with mock.patch.object(oa, "_stream_completion", side_effect=stream):
+        with mock.patch.object(openai_agent, "_stream_completion", side_effect=stream):
             await _LongWorkBackend()._run_agent(
                 EventCaptureProcess(), ".", "work", "model", "auto", False, 0,
             )
@@ -97,14 +97,14 @@ class ToolLoopLatencyTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("tools", calls[-1])
 
     def test_mixed_patch_results_are_useful_progress(self):
-        self.assertTrue(oa._is_blocked_tool_result(
+        self.assertTrue(openai_agent._is_blocked_tool_result(
             "../a: skipped (path escapes workspace: ../a)\n"
             "../b: skipped (path escapes workspace: ../b)",
         ))
-        self.assertFalse(oa._is_blocked_tool_result(
+        self.assertFalse(openai_agent._is_blocked_tool_result(
             "../a: skipped (path escapes workspace: ../a)\na.txt: patched",
         ))
-        self.assertFalse(oa._is_blocked_tool_result("Error: old text was not found"))
+        self.assertFalse(openai_agent._is_blocked_tool_result("Error: old text was not found"))
 
     async def test_progress_resets_blocked_round_counter(self):
         results = iter(["Blocked: unavailable", "Blocked: unavailable", "read ok",
@@ -153,7 +153,7 @@ class RequestCancellationTests(unittest.IsolatedAsyncioTestCase):
             nonlocal attempts
             attempts += 1
             if attempts == 1:
-                raise oa._RetryableError("disconnected")
+                raise openai_agent._RetryableError("disconnected")
             retry_started.set()
             try:
                 await asyncio.Event().wait()
@@ -161,10 +161,10 @@ class RequestCancellationTests(unittest.IsolatedAsyncioTestCase):
                 cancelled.set()
 
         with (
-            mock.patch.object(oa, "_stream_once", side_effect=once),
-            mock.patch.object(oa, "_backoff_delay", return_value=0),
+            mock.patch.object(openai_agent, "_stream_once", side_effect=once),
+            mock.patch.object(openai_agent, "_backoff_delay", return_value=0),
         ):
-            task = asyncio.create_task(oa._stream_completion("http://offline", {}, {}, 3, "test"))
+            task = asyncio.create_task(openai_agent._stream_completion("http://offline", {}, {}, 3, "test"))
             await retry_started.wait()
             self.assertFalse(task.done())
             task.cancel()
@@ -176,23 +176,23 @@ class RequestCancellationTests(unittest.IsolatedAsyncioTestCase):
     async def test_heartbeat_stream_runs_until_cancelled_and_closes_response(self):
         started, closed = asyncio.Event(), asyncio.Event()
 
-        class Content:
+        class _HeartbeatContent:
             async def iter_any(self):
                 while True:
                     started.set()
                     yield b": heartbeat\n\n"
                     await asyncio.sleep(0.01)
 
-        class Response(SseResponse):
+        class _TrackingHeartbeatResponse(FakeSseResponse):
             async def __aexit__(self, *_args):
                 closed.set()
 
-        response = Response([])
-        response.content = Content()
+        response = _TrackingHeartbeatResponse([])
+        response.content = _HeartbeatContent()
         with (
-            mock.patch.object(oa.aiohttp, "ClientSession", return_value=SseSession(response)),
+            mock.patch.object(openai_agent.aiohttp, "ClientSession", return_value=FakeSseSession(response)),
         ):
-            task = asyncio.create_task(oa._stream_completion("http://offline", {}, {}, 3, "test"))
+            task = asyncio.create_task(openai_agent._stream_completion("http://offline", {}, {}, 3, "test"))
             await started.wait()
             self.assertFalse(task.done())
             task.cancel()
@@ -201,16 +201,16 @@ class RequestCancellationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(closed.is_set())
 
     async def test_timings_record_first_delta_without_prompt_or_response(self):
-        response = SseResponse([
+        response = FakeSseResponse([
             b'data: {"choices":[{"delta":{"reasoning_content":"private reasoning"}}]}\n\n',
             b'data: {"choices":[{"delta":{"content":"private answer"}}]}\n\n',
             b'data: [DONE]\n\n',
         ])
         with (
-            mock.patch.object(oa.aiohttp, "ClientSession", return_value=SseSession(response)),
+            mock.patch.object(openai_agent.aiohttp, "ClientSession", return_value=FakeSseSession(response)),
             self.assertLogs("Cozter.performance", "INFO") as captured,
         ):
-            result = await oa._stream_completion(
+            result = await openai_agent._stream_completion(
                 "http://offline", {"messages": [{"content": "private prompt"}], "model": "m"},
                 {"Authorization": "private key"}, 0, "test",
             )
@@ -226,13 +226,13 @@ class VisionPreparationTests(unittest.IsolatedAsyncioTestCase):
         prompt = "Summarize history: [Photo attachment saved to: image.png]"
         with (
             mock.patch.object(
-                oa, "_vision_parts_for_prompt", return_value=[
+                openai_agent, "_vision_parts_for_prompt", return_value=[
                     {"type": "text", "text": prompt},
                     {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}},
                 ],
             ) as prepare,
             mock.patch.object(
-                oa, "_stream_completion", return_value=("summary", "", []),
+                openai_agent, "_stream_completion", return_value=("summary", "", []),
             ) as stream,
         ):
             await _LongWorkBackend()._run_agent(
@@ -252,8 +252,8 @@ class VisionPreparationTests(unittest.IsolatedAsyncioTestCase):
             return None
 
         with (
-            mock.patch.object(oa, "_vision_parts_for_prompt", side_effect=prepare),
-            mock.patch.object(oa, "_stream_completion", return_value=("done", "", [])),
+            mock.patch.object(openai_agent, "_vision_parts_for_prompt", side_effect=prepare),
+            mock.patch.object(openai_agent, "_stream_completion", return_value=("done", "", [])),
         ):
             await _LongWorkBackend()._run_agent(
                 EventCaptureProcess(), ".", "[image attachment saved to: image.png]",
@@ -264,8 +264,8 @@ class VisionPreparationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_plain_text_bypasses_image_preparation(self):
         with (
-            mock.patch.object(oa, "_vision_parts_for_prompt") as prepare,
-            mock.patch.object(oa, "_stream_completion", return_value=("done", "", [])),
+            mock.patch.object(openai_agent, "_vision_parts_for_prompt") as prepare,
+            mock.patch.object(openai_agent, "_stream_completion", return_value=("done", "", [])),
         ):
             await _LongWorkBackend()._run_agent(
                 EventCaptureProcess(), ".", "plain text", "model", "full", False, 0,
@@ -273,9 +273,9 @@ class VisionPreparationTests(unittest.IsolatedAsyncioTestCase):
         prepare.assert_not_called()
 
     def test_prompt_names_actual_host_shell_when_exposed(self):
-        with mock.patch.object(oa, "shell_context", return_value="Host shell: PowerShell."):
-            full = oa._system_prompt(".", ("bash",), "full")
-            bounded = oa._system_prompt(".", ("read_file",), "auto")
+        with mock.patch.object(openai_agent, "shell_context", return_value="Host shell: PowerShell."):
+            full = openai_agent._system_prompt(".", ("bash",), "full")
+            bounded = openai_agent._system_prompt(".", ("read_file",), "auto")
         self.assertIn("Host shell: PowerShell.", full)
         self.assertNotIn("Host shell:", bounded)
 
@@ -285,7 +285,7 @@ class TerminalStreamLatencyTests(unittest.IsolatedAsyncioTestCase):
         tail_read = False
         response_closed = False
 
-        class Content:
+        class _StalledTailContent:
             async def iter_any(self):
                 nonlocal tail_read
                 yield b": heartbeat\n\n"
@@ -297,17 +297,17 @@ class TerminalStreamLatencyTests(unittest.IsolatedAsyncioTestCase):
             async def read(self, _size):
                 await asyncio.Event().wait()
 
-        class Response(SseResponse):
+        class _ClosedTrackingResponse(FakeSseResponse):
             async def __aexit__(self, *_args):
                 nonlocal response_closed
                 response_closed = True
 
-        response = Response([])
-        response.content = Content()
+        response = _ClosedTrackingResponse([])
+        response.content = _StalledTailContent()
         with mock.patch.object(
-            oa.aiohttp, "ClientSession", return_value=SseSession(response),
+            openai_agent.aiohttp, "ClientSession", return_value=FakeSseSession(response),
         ):
-            result = await oa._stream_completion(
+            result = await openai_agent._stream_completion(
                 "http://offline", {}, {}, 0, "test",
             )
         self.assertFalse(tail_read)
@@ -363,7 +363,7 @@ class TerminalStreamLatencyTests(unittest.IsolatedAsyncioTestCase):
             }])
 
     async def test_pending_tool_length_terminal_remains_retryable(self):
-        with self.assertRaisesRegex(oa._RetryableError, "length while a tool call was pending"):
+        with self.assertRaisesRegex(openai_agent._RetryableError, "length while a tool call was pending"):
             await self._stream_with_stalled_tail([{
                 "choices": [{"finish_reason": "length", "delta": {"tool_calls": [{
                     "index": 0, "function": {
@@ -373,26 +373,26 @@ class TerminalStreamLatencyTests(unittest.IsolatedAsyncioTestCase):
             }])
 
     async def test_trailer_drain_is_bounded_in_bytes(self):
-        response = SseResponse([])
+        response = FakeSseResponse([])
         reads = []
 
-        class Content:
+        class _FixedChunkContent:
             async def read(self, size):
                 reads.append(size)
                 return b"x" * size
 
-        response.content = Content()
-        await oa._drain_completion_tail(response)
-        self.assertEqual(sum(reads), oa._COMPLETION_TAIL_DRAIN_BYTES)
+        response.content = _FixedChunkContent()
+        await openai_agent._drain_completion_tail(response)
+        self.assertEqual(sum(reads), openai_agent._COMPLETION_TAIL_DRAIN_BYTES)
 
     async def test_cancellation_during_trailer_drain_still_cancels_request(self):
         started = asyncio.Event()
-        response = SseResponse([
+        response = FakeSseResponse([
             b'data: {"choices":[{"finish_reason":"stop","delta":{"content":"done"}}]}\n\n',
         ])
         original_content = response.content
 
-        class Content:
+        class _BlockingReadContent:
             def iter_any(self):
                 return original_content.iter_any()
 
@@ -400,9 +400,9 @@ class TerminalStreamLatencyTests(unittest.IsolatedAsyncioTestCase):
                 started.set()
                 await asyncio.Event().wait()
 
-        response.content = Content()
-        task = asyncio.create_task(oa._stream_completion(
-            "http://offline", {}, {}, 0, "test", session=SseSession(response),
+        response.content = _BlockingReadContent()
+        task = asyncio.create_task(openai_agent._stream_completion(
+            "http://offline", {}, {}, 0, "test", session=FakeSseSession(response),
         ))
         await started.wait()
         task.cancel()
@@ -437,7 +437,7 @@ class CompletedConnectionReuseTests(unittest.IsolatedAsyncioTestCase):
             port = site._server.sockets[0].getsockname()[1]
             async with aiohttp.ClientSession() as session:
                 for _ in range(2):
-                    result = await oa._stream_completion(
+                    result = await openai_agent._stream_completion(
                         f"http://127.0.0.1:{port}/chat", {}, {}, 0,
                         "offline", session=session,
                     )
@@ -483,7 +483,7 @@ class CompletedConnectionReuseTests(unittest.IsolatedAsyncioTestCase):
             port = site._server.sockets[0].getsockname()[1]
             async with aiohttp.ClientSession() as session:
                 for number in range(1, 3):
-                    result = await oa._stream_completion(
+                    result = await openai_agent._stream_completion(
                         f"http://127.0.0.1:{port}/chat", {}, {}, 0,
                         "offline", session=session,
                     )
@@ -496,15 +496,15 @@ class CompletedConnectionReuseTests(unittest.IsolatedAsyncioTestCase):
 
 class CompactRequestTests(unittest.TestCase):
     def test_compact_json_preserves_payload_and_escaping_with_fewer_bytes(self):
-        payload = oa._completion_payload([
+        payload = openai_agent._completion_payload([
             {"role": "user", "content": "Unicode: 한글 \ud800\n"},
             {"role": "assistant", "content": None, "tool_calls": [{
                 "id": "c", "type": "function", "function": {
                     "name": "read_file", "arguments": '{"path": "x.txt"}',
                 },
             }]},
-        ], "model", {"reasoning_effort": "high"}, oa.tools.TOOL_SCHEMA)
-        compact = oa._compact_json(payload)
+        ], "model", {"reasoning_effort": "high"}, openai_agent.tools.TOOL_SCHEMA)
+        compact = openai_agent._compact_json(payload)
         self.assertEqual(json.loads(compact), payload)
         self.assertLess(len(compact.encode()), len(json.dumps(payload).encode()))
         self.assertIn("\\ud800", compact)
@@ -520,17 +520,17 @@ class CompactRequestTests(unittest.TestCase):
             return "done", "", []
 
         with (
-            mock.patch.object(oa.aiohttp, "ClientSession", return_value=SseSession(
-                SseResponse([]),
+            mock.patch.object(openai_agent.aiohttp, "ClientSession", return_value=FakeSseSession(
+                FakeSseResponse([]),
             )) as factory,
-            mock.patch.object(oa, "_stream_completion", side_effect=stream),
-            mock.patch.object(oa.tools, "execute_tool", return_value="read ok"),
+            mock.patch.object(openai_agent, "_stream_completion", side_effect=stream),
+            mock.patch.object(openai_agent.tools, "execute_tool", return_value="read ok"),
         ):
             asyncio.run(_LongWorkBackend()._run_agent(
                 EventCaptureProcess(), ".", "plain text", "model", "full", False, 100,
             ))
         self.assertEqual(len(payloads), 2)
-        factory.assert_called_once_with(json_serialize=oa._compact_json)
+        factory.assert_called_once_with(json_serialize=openai_agent._compact_json)
 
 
 if __name__ == "__main__":

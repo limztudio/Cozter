@@ -15,7 +15,7 @@ and may fire a colony consolidation pass via ``colony.maybe_trigger``.
 import logging
 
 from . import backends_agent, colony, config, session, titling
-from . import workspace as workspace_mod
+from . import workspace as workspace_module
 from .agent_tools.owned_worker import run_owned_worker
 from .utils import (
     extract_marker_block, parse_bullets, run_internal_backend,
@@ -232,10 +232,10 @@ def _oversized_first_message_prefix(
         existing_summary, existing_long_term,
     )
     budget = _compaction_message_budget(parts)
-    line = session.format_msg_line(first, cap=None)
+    line = session.format_message_line(first, cap=None)
     if len(line) <= budget:
         return None
-    prefix = session.format_msg_line(
+    prefix = session.format_message_line(
         {"role": first.get("role"), "content": ""}, cap=None,
     )
     # Leave room for the oversized-message marker.
@@ -319,7 +319,7 @@ def _context_trigger(
     if estimated_tokens >= token_threshold:
         return "tokens", estimated_tokens, token_threshold, model_window
 
-    history_budget = workspace_mod.get_history_budget(workspace_path)
+    history_budget = workspace_module.get_history_budget(workspace_path)
     history_threshold = max(
         1, int(history_budget * _HISTORY_BUDGET_COMPACT_FRACTION),
     )
@@ -343,7 +343,7 @@ async def maybe_compact(
     stalled.
     """
     key = (
-        workspace_mod.canonicalize_workspace_path(workspace_path), session_id,
+        workspace_module.canonicalize_workspace_path(workspace_path), session_id,
     )
     if key in _IN_FLIGHT:
         logger.debug("Compaction already in progress for session %s", session_id)
@@ -351,7 +351,7 @@ async def maybe_compact(
 
     _IN_FLIGHT.add(key)
     try:
-        async with workspace_mod.get_memory_maintenance_lock(workspace_path):
+        async with workspace_module.get_memory_maintenance_lock(workspace_path):
             await _maybe_compact_under_maintenance_lock(
                 workspace_path, session_id, summary_model,
                 backend_name=backend_name,
@@ -399,7 +399,7 @@ async def _maybe_compact_under_maintenance_lock(
         if model_window is not None:
             # Known capacities use context size; /compact is only a fallback.
             return
-        interval = workspace_mod.get_compact_interval(workspace_path)
+        interval = workspace_module.get_compact_interval(workspace_path)
         if len(messages) < interval:
             return
         logger.info(
@@ -468,7 +468,7 @@ async def _maybe_compact_under_maintenance_lock(
                 + "\n\n[Latest compaction summary]\n"
                 + new_summary
             )
-    async with workspace_mod.get_lock(workspace_path):
+    async with workspace_module.get_lock(workspace_path):
         colony_count = await run_owned_worker(
             _apply_compaction, workspace_path, session_id, data, covered_count,
             new_summary, new_long_term, new_title, oversized_first, keep_recent,
@@ -563,7 +563,7 @@ def _take_oldest_message_lines(messages: list[dict], budget: int) -> list[str]:
     lines: list[str] = []
     used = 0
     for message in messages:
-        line = session.format_msg_line(message, cap=None)
+        line = session.format_message_line(message, cap=None)
         if used + len(line) > budget:
             if not lines and budget > 0:
                 # A huge first message must not block all future passes.
@@ -620,10 +620,10 @@ async def compact_session(
 
     # Oldest contiguous prefix only, uncapped; caller removes exactly this.
     budget = _compaction_message_budget(parts)
-    msg_lines = _take_oldest_message_lines(messages, budget)
-    parts.extend(msg_lines)
+    message_lines = _take_oldest_message_lines(messages, budget)
+    parts.extend(message_lines)
 
-    if not msg_lines:
+    if not message_lines:
         logger.warning(
             "Session %s messages too large even for a single entry",
             session_id,
@@ -663,4 +663,4 @@ async def compact_session(
             )
         else:
             long_term = list(dict.fromkeys(long_term))
-    return (summary, long_term, title, len(msg_lines))
+    return (summary, long_term, title, len(message_lines))

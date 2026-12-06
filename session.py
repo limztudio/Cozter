@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime
 from typing import TypeGuard, overload
 
-from . import workspace as workspace_mod
+from . import workspace as workspace_module
 from .utils import (
     JsonCacheEntry,
     load_cached_json_object,
@@ -31,14 +31,14 @@ logger = logging.getLogger(__name__)
 
 LONG_TERM_CAP = 50
 # Cap each message's content in prompts.
-MSG_CONTENT_MAX = 800
+MESSAGE_CONTENT_MAX = 800
 
 SESSIONS_DIR = "sessions"
 LAST_SESSION_FILE = "last_session.json"
 
 
 def _sessions_dir(workspace: str) -> str:
-    return workspace_mod.workspace_state_path(workspace, SESSIONS_DIR)
+    return workspace_module.workspace_state_path(workspace, SESSIONS_DIR)
 
 
 def _is_safe_session_id(session_id: object) -> TypeGuard[str]:
@@ -62,13 +62,13 @@ def _is_safe_session_id(session_id: object) -> TypeGuard[str]:
 def _session_path(workspace: str, session_id: str) -> str:
     if not _is_safe_session_id(session_id):
         raise ValueError("unsafe session id")
-    return workspace_mod.workspace_state_path(
+    return workspace_module.workspace_state_path(
         workspace, SESSIONS_DIR, f"{session_id}.json",
     )
 
 
 def _last_session_path(workspace: str) -> str:
-    return workspace_mod.workspace_state_path(workspace, LAST_SESSION_FILE)
+    return workspace_module.workspace_state_path(workspace, LAST_SESSION_FILE)
 
 
 def _load_last_session_map(workspace: str) -> dict:
@@ -153,8 +153,9 @@ def _normalize_session_data(value: object, *, path: str = "") -> dict | None:
     messages = data.get("messages", [])
     if isinstance(messages, list):
         data["messages"] = [
-            msg for msg in (_normalize_message(message) for message in messages)
-            if msg is not None
+            normalized
+            for normalized in (_normalize_message(message) for message in messages)
+            if normalized is not None
         ]
     else:
         data["messages"] = []
@@ -196,19 +197,19 @@ def total_message_count(data: dict) -> int:
     return compacted_count + len(messages)
 
 
-def format_msg_line(msg: dict, cap: int | None = MSG_CONTENT_MAX) -> str:
+def format_message_line(message: dict, cap: int | None = MESSAGE_CONTENT_MAX) -> str:
     """Format a session message as ``Role: content``.
 
     Content is truncated with an ellipsis when it exceeds *cap*.
     Pass ``cap=None`` to disable truncation (used by compaction, where
     the per-call budget is large enough to afford full message text).
     """
-    msg = msg if isinstance(msg, dict) else {}
-    role = msg.get("role", "?")
+    message = message if isinstance(message, dict) else {}
+    role = message.get("role", "?")
     if not isinstance(role, str) or not role:
         role = "?"
     role = role.capitalize()
-    content = _safe_text(msg.get("content"))
+    content = _safe_text(message.get("content"))
     if cap is not None and cap <= 0:
         # Non-positive cap: return the role label alone.
         return f"{role}:"
@@ -266,7 +267,7 @@ def format_context_blocks(
         valid_messages = [message for message in messages if isinstance(message, dict)]
         if valid_messages:
             parts.append("[Recent Messages]")
-            parts.extend(format_msg_line(message) for message in valid_messages)
+            parts.extend(format_message_line(message) for message in valid_messages)
 
     return parts
 
@@ -275,15 +276,15 @@ def take_recent_messages(
     messages: list[dict],
     budget: int,
     *,
-    cap: int | None = MSG_CONTENT_MAX,
+    cap: int | None = MESSAGE_CONTENT_MAX,
 ) -> list[str]:
     """Format the most recent messages that fit in *budget* chars.
 
-    Each line is formatted via :func:`format_msg_line` with the given
+    Each line is formatted via :func:`format_message_line` with the given
     *cap*. Wrapper around :func:`utils.take_recent_lines`.
     """
     return take_recent_lines(
-        messages, budget, lambda message: format_msg_line(message, cap=cap),
+        messages, budget, lambda message: format_message_line(message, cap=cap),
     )
 
 
@@ -367,7 +368,7 @@ def _list_sessions_with_data(
         if limit < 1:
             return [], total
         filenames = _newest_first(sessions_dir, filenames, total)
-    out: list[dict] = []
+    sessions: list[dict] = []
     for filename in filenames:
         expected_id = filename[:-len(".json")]
         try:
@@ -388,13 +389,13 @@ def _list_sessions_with_data(
                     "created": data.get("created", ""),
                     "message_count": total_message_count(data),
                 }
-            out.append(data)
-            if limit is not None and len(out) >= limit:
+            sessions.append(data)
+            if limit is not None and len(sessions) >= limit:
                 break
-    out.sort(key=lambda session_data: session_data.get("created", ""), reverse=True)
+    sessions.sort(key=lambda session_data: session_data.get("created", ""), reverse=True)
     if limit is not None:
-        return out, total
-    return out
+        return sessions, total
+    return sessions
 
 
 def _newest_first(sessions_dir: str, filenames: list[str], limit: int) -> list[str]:

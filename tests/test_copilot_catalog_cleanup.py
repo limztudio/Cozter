@@ -22,55 +22,55 @@ class CopilotCatalogCleanupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             home = os.path.join(directory, "home")
             os.mkdir(home)
-            proc = mock.Mock(stdout=None)
+            process = mock.Mock(stdout=None)
             with (
                 mock.patch.object(copilot.os, "name", "posix"),
                 mock.patch.object(copilot.shutil, "which", return_value="copilot"),
                 mock.patch.object(copilot, "executable_command", return_value=["copilot"]),
                 mock.patch.object(copilot, "_create_isolated_copilot_home", return_value=home),
-                mock.patch.object(copilot.subprocess, "Popen", return_value=proc) as launch,
+                mock.patch.object(copilot.subprocess, "Popen", return_value=process) as launch,
                 mock.patch.object(copilot, "_stop_acp_process") as stop,
             ):
                 self.assertIsNone(copilot.CopilotBackend()._discover_models(directory))
             self.assertTrue(launch.call_args.kwargs["start_new_session"])
-            stop.assert_called_once_with(proc, kill_tree=True, reader=None, reader_stop=mock.ANY)
+            stop.assert_called_once_with(process, kill_tree=True, reader=None, reader_stop=mock.ANY)
 
     def test_posix_cleanup_kills_owned_group_after_parent_exits(self):
-        proc = mock.Mock(pid=12345, stdin=None, stdout=None, stderr=None)
-        proc.poll.return_value = 0
+        process = mock.Mock(pid=12345, stdin=None, stdout=None, stderr=None)
+        process.poll.return_value = 0
         with (
             mock.patch.object(copilot.os, "name", "posix"),
             mock.patch.object(copilot.os, "getpgid", return_value=54321, create=True),
             mock.patch.object(copilot.os, "killpg", create=True) as killpg,
             mock.patch.object(copilot.signal, "SIGKILL", 9, create=True),
         ):
-            copilot._stop_acp_process(proc, kill_tree=True)
+            copilot._stop_acp_process(process, kill_tree=True)
         killpg.assert_called_once_with(12345, 9)
-        proc.terminate.assert_not_called()
+        process.terminate.assert_not_called()
 
     def test_posix_cleanup_never_signals_non_integer_or_special_pids(self):
         for invalid_pid in (mock.MagicMock(), None, True, False, -1, 0, 1):
             with self.subTest(pid=invalid_pid):
-                proc = mock.MagicMock(stdin=None, stdout=None, stderr=None)
-                proc.pid = invalid_pid
-                proc.poll.return_value = 0
+                process = mock.MagicMock(stdin=None, stdout=None, stderr=None)
+                process.pid = invalid_pid
+                process.poll.return_value = 0
                 with (
                     mock.patch.object(copilot.os, "name", "posix"),
                     mock.patch.object(copilot.os, "getpgid", return_value=54321, create=True),
                     mock.patch.object(copilot.os, "killpg", create=True) as killpg,
                 ):
-                    copilot._stop_acp_process(proc, kill_tree=True)
+                    copilot._stop_acp_process(process, kill_tree=True)
                 killpg.assert_not_called()
 
     def test_cleanup_never_closes_stream_owned_by_busy_reader(self):
-        proc = mock.Mock(stdin=None, stderr=None)
-        proc.poll.return_value = 0
+        process = mock.Mock(stdin=None, stderr=None)
+        process.poll.return_value = 0
         reader = mock.Mock()
         stop = threading.Event()
-        copilot._stop_acp_process(proc, reader=reader, reader_stop=stop)
+        copilot._stop_acp_process(process, reader=reader, reader_stop=stop)
         self.assertTrue(stop.is_set())
         reader.join.assert_called_once_with(timeout=2)
-        proc.stdout.close.assert_not_called()
+        process.stdout.close.assert_not_called()
 
     def test_posix_poll_decodes_partial_utf8_and_unterminated_final_line(self):
         stop = threading.Event()
@@ -127,10 +127,10 @@ class CopilotCatalogCleanupTests(unittest.TestCase):
             processes = []
 
             def launch(*args, **kwargs):
-                proc = real_popen(*args, **kwargs)
-                processes.append(proc)
-                proc.wait(timeout=5)
-                return proc
+                process = real_popen(*args, **kwargs)
+                processes.append(process)
+                process.wait(timeout=5)
+                return process
 
             started = time.monotonic()
             try:
@@ -158,9 +158,9 @@ class CopilotCatalogCleanupTests(unittest.TestCase):
                     if state.exists():
                         self.assertEqual(state.read_text().split()[2], "Z")
             finally:
-                for proc in processes:
+                for process in processes:
                     try:
-                        os.killpg(proc.pid, signal.SIGKILL)
+                        os.killpg(process.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
 

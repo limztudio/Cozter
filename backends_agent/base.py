@@ -277,13 +277,13 @@ class ProcessResourceMap:
         self._items: dict[int, str] = {}
         self._lock = threading.Lock()
 
-    def remember(self, proc: object, path: str) -> None:
+    def remember(self, process: object, path: str) -> None:
         with self._lock:
-            self._items[id(proc)] = path
+            self._items[id(process)] = path
 
-    def pop(self, proc: object) -> str | None:
+    def pop(self, process: object) -> str | None:
         with self._lock:
-            return self._items.pop(id(proc), None)
+            return self._items.pop(id(process), None)
 
 
 VISION_MAX_IMAGE_BYTES = 4 * 1024 * 1024
@@ -368,14 +368,14 @@ def attachment_image_paths(
         root = os.path.realpath(workspace_path)
     except OSError:
         return []
-    for rel in _attachment_saved_relpaths(prompt):
-        if not rel or rel in seen:
+    for relative_path in _attachment_saved_relpaths(prompt):
+        if not relative_path or relative_path in seen:
             continue
-        seen.add(rel)
-        if os.path.splitext(rel)[1].lower() not in VISION_MIME_BY_EXT:
+        seen.add(relative_path)
+        if os.path.splitext(relative_path)[1].lower() not in VISION_MIME_BY_EXT:
             continue
         try:
-            candidate = os.path.realpath(os.path.join(workspace_path, rel))
+            candidate = os.path.realpath(os.path.join(workspace_path, relative_path))
             target_key = os.path.normcase(candidate)
             if target_key in seen_targets:
                 continue
@@ -888,9 +888,9 @@ class Backend(ABC):
         """
 
     async def cleanup_process(
-        self, _proc: asyncio.subprocess.Process,
+        self, _process: asyncio.subprocess.Process,
     ) -> None:
-        """Release backend-specific resources after *proc* stopped.
+        """Release backend-specific resources after *_process* stopped.
 
         Default: nothing beyond the subprocess. Overrides handle per-launch
         temp state; both drain paths call this after reaping.
@@ -1028,7 +1028,7 @@ class Backend(ABC):
 
     def append_model_effort_args(
         self,
-        cmd: list[str],
+        command: list[str],
         model: str | None,
         effort: int,
         *,
@@ -1039,21 +1039,21 @@ class Backend(ABC):
     ) -> None:
         """Append optional model and reasoning-effort CLI arguments."""
         if model:
-            cmd += [model_flag, model]
+            command += [model_flag, model]
         native_effort = (
             effort_band(effort, effort_levels)
             if effort_levels is not None
             else self.convert_effort(effort)
         )
         if native_effort:
-            cmd += [
+            command += [
                 effort_flag,
                 effort_template.format(effort=native_effort),
             ]
 
     def append_launch_options(
         self,
-        cmd: list[str],
+        command: list[str],
         model: str | None,
         effort: int,
         approval: str,
@@ -1070,7 +1070,7 @@ class Backend(ABC):
         if effort_flag is None:
             effort_flag = getattr(self, "effort_flag", "--effort")
         self.append_model_effort_args(
-            cmd,
+            command,
             model,
             effort,
             model_flag=model_flag,
@@ -1078,7 +1078,7 @@ class Backend(ABC):
             effort_template=effort_template,
             effort_levels=self.effort_levels_for_model(model),
         )
-        cmd.extend(self.permission_args(approval))
+        command.extend(self.permission_args(approval))
 
     def finalize_result(self, result: AgentResult) -> None:
         """Validate a completed stream before its reply is accepted."""

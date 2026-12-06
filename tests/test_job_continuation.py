@@ -15,18 +15,18 @@ from Cozter.tests.test_reply_delivery import ReplyDeliveryBot
 
 class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.tmp = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.tmp))
+        self.temp_dir = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.temp_dir))
         self.enterContext(mock.patch.object(
             workspace, "get_run_config",
             return_value=("flexible", "", "", "full", "meta"),
         ))
         self.enterContext(mock.patch.object(agent, "_run_post_turn_maintenance", mock.AsyncMock()))
-        self.bot = ReplyDeliveryBot(self.tmp, fail_final=False)
-        self.sid = session.create_session(self.tmp, name="Original job")["id"]
+        self.bot = ReplyDeliveryBot(self.temp_dir, fail_final=False)
+        self.session_id = session.create_session(self.temp_dir, name="Original job")["id"]
 
     async def asyncTearDown(self):
-        await agent._wait_for_pending_session_writes(self.tmp)
+        await agent._wait_for_pending_session_writes(self.temp_dir)
         await asyncio.sleep(0)
 
     async def enqueue(self, text, *, ephemeral=False, bot=None):
@@ -35,13 +35,13 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         bot._ensure_message_queue("u1").put_nowait((text, "chat", entry_id, ephemeral))
         return entry_id
 
-    def final(self, text="Full original request completed", *, sid=None):
+    def final(self, text="Full original request completed", *, session_id=None):
         return AgentResult(
-            text=text, session_id=sid or self.sid,
+            text=text, session_id=session_id or self.session_id,
             events=[ChatEvent(kind="text", content=text)],
         )
 
-    def partial(self, *, reason="worker_budget", sid=None):
+    def partial(self, *, reason="worker_budget", session_id=None):
         return AgentResult(
             text="PARTIAL: repair completed; release remains unfinished",
             error="Worker allowance exhausted.",
@@ -54,7 +54,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
                 "latest_draft": "Repair completed; release remains unfinished",
                 "truncated": False,
             },
-            session_id=sid or self.sid,
+            session_id=session_id or self.session_id,
         )
 
     async def test_worker_exhaustion_gets_fresh_attempt_before_next_job(self):
@@ -66,18 +66,18 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         calls = []
         budgets = []
 
-        async def implementation(turn, prompt, ws, *_args, **kwargs):
-            calls.append((prompt, ws, kwargs.get("session_id")))
+        async def implementation(turn, prompt, workspace_path, *_args, **kwargs):
+            calls.append((prompt, workspace_path, kwargs.get("session_id")))
             budgets.append(agent._TURN_BUDGET.get())
-            turn.session_id = kwargs.get("session_id") or self.sid
+            turn.session_id = kwargs.get("session_id") or self.session_id
             if len(calls) == 1:
                 budget = agent._TURN_BUDGET.get()
                 budget.pending = ["Verify every source", "Commit and push the completed work"]
                 budget.reports = [("Repair every source", "All repairs are retained")]
                 raise agent._TurnBudgetExhaustedError("worker allowance reached")
             if prompt == later:
-                return self.final("Later task completed", sid=turn.session_id)
-            return self.final(sid=turn.session_id)
+                return self.final("Later task completed", session_id=turn.session_id)
+            return self.final(session_id=turn.session_id)
 
         with mock.patch.object(agent, "_run_turn_impl", implementation):
             await asyncio.wait_for(self.bot._drain_message_queue("u1"), timeout=2)
@@ -88,7 +88,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Verify every source", calls[1][0])
         self.assertIn("Commit and push the completed work", calls[1][0])
         self.assertIn("All repairs are retained", calls[1][0])
-        self.assertEqual(calls[1][2], self.sid)
+        self.assertEqual(calls[1][2], self.session_id)
         self.assertEqual(calls[2][0], later)
         self.assertIsNot(budgets[0], budgets[1])
         self.assertFalse(hasattr(budgets[1], "deadline"))
@@ -103,11 +103,11 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         calls = []
         budgets = []
 
-        async def run(prompt, _ws, **_kwargs):
+        async def run(prompt, _workspace_path, **_kwargs):
             calls.append(prompt)
             budgets.append(agent._TURN_BUDGET.get())
             if len(calls) <= attempts:
-                return AgentResult(text="Completed one more target", session_id=self.sid,
+                return AgentResult(text="Completed one more target", session_id=self.session_id,
                                    continue_instruction="Finish the targets still remaining")
             return self.final("Later completed" if prompt == "Later request" else "Entire scope completed")
 
@@ -126,14 +126,14 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         entry = await self.enqueue(original, ephemeral=True)
         await self.enqueue("Later request")
         first_calls = []
-        artifact = os.path.join(self.tmp, "retained.txt")
+        artifact = os.path.join(self.temp_dir, "retained.txt")
         with open(artifact, "w", encoding="utf-8") as stream:
             stream.write("Retained repair evidence")
 
-        async def pause_for_update(prompt, ws, **kwargs):
-            first_calls.append((prompt, ws, kwargs["session_id"]))
+        async def pause_for_update(prompt, workspace_path, **kwargs):
+            first_calls.append((prompt, workspace_path, kwargs["session_id"]))
             self.bot._update_restart_pending = True
-            result = self.partial(sid=kwargs["session_id"])
+            result = self.partial(session_id=kwargs["session_id"])
             result.events.append(ChatEvent(kind="attachment", content=artifact))
             result.usage = {"input_tokens": 3}
             return result
@@ -142,24 +142,24 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(self.bot._drain_message_queue("u1"), timeout=2)
 
         self.assertEqual(len(first_calls), 1)
-        scheduled_sid = first_calls[0][2]
+        scheduled_session_id = first_calls[0][2]
         saved = await self.bot._load_job_checkpoint("u1", entry)
-        self.assertEqual(saved["workspace_path"], self.tmp)
-        self.assertEqual(saved["session_id"], scheduled_sid)
+        self.assertEqual(saved["workspace_path"], self.temp_dir)
+        self.assertEqual(saved["session_id"], scheduled_session_id)
         self.assertEqual(saved["request"], original)
         self.assertEqual(saved["attempts"], 1)
-        self.assertIsNotNone(session.load_session(self.tmp, scheduled_sid))
+        self.assertIsNotNone(session.load_session(self.temp_dir, scheduled_session_id))
         self.assertEqual([item["text"] for item in self.bot._read_queue_file()["u1"]],
                          [original, "Later request"])
 
-        switched_ws = self.enterContext(tempfile.TemporaryDirectory())
-        restarted = ReplyDeliveryBot(switched_ws, fail_final=False)
+        switched_workspace = self.enterContext(tempfile.TemporaryDirectory())
+        restarted = ReplyDeliveryBot(switched_workspace, fail_final=False)
         resumed_calls = []
 
-        async def finish_after_restart(prompt, ws, **kwargs):
-            resumed_calls.append((prompt, ws, kwargs.get("session_id")))
+        async def finish_after_restart(prompt, workspace_path, **kwargs):
+            resumed_calls.append((prompt, workspace_path, kwargs.get("session_id")))
             result = self.final("Later completed" if prompt == "Later request" else "Original completed",
-                                sid=kwargs.get("session_id") or self.sid)
+                                session_id=kwargs.get("session_id") or self.session_id)
             result.usage = {"input_tokens": 7}
             return result
 
@@ -170,16 +170,16 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
             await restarted.restore_queues()
             await asyncio.wait_for(restarted._drain_message_queue("u1"), timeout=2)
 
-        self.assertEqual(resumed_calls[0][1:], (self.tmp, scheduled_sid))
+        self.assertEqual(resumed_calls[0][1:], (self.temp_dir, scheduled_session_id))
         self.assertIn(original, resumed_calls[0][0])
         self.assertIn("All repairs are retained", resumed_calls[0][0])
         self.assertIn("Commit and push the completed work", resumed_calls[0][0])
-        self.assertEqual(resumed_calls[1][0:2], ("Later request", switched_ws))
+        self.assertEqual(resumed_calls[1][0:2], ("Later request", switched_workspace))
         completed = stage.await_args_list[0].args[4]
         self.assertEqual(completed.usage, {"input_tokens": 10})
         self.assertEqual([event.content for event in completed.events if event.kind == "attachment"],
                          [artifact])
-        self.assertIsNone(session.load_session(self.tmp, scheduled_sid))
+        self.assertIsNone(session.load_session(self.temp_dir, scheduled_session_id))
         self.assertEqual(restarted._read_queue_file(), {})
 
     async def test_shutdown_keeps_scheduled_session_and_completed_checkpoint(self):
@@ -188,40 +188,40 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         await self.enqueue("Later request")
         first_calls = []
 
-        async def interrupted(prompt, ws, **kwargs):
-            first_calls.append((prompt, ws, kwargs["session_id"]))
+        async def interrupted(prompt, workspace_path, **kwargs):
+            first_calls.append((prompt, workspace_path, kwargs["session_id"]))
             if len(first_calls) == 1:
-                return self.partial(reason="worker_budget", sid=kwargs["session_id"])
+                return self.partial(reason="worker_budget", session_id=kwargs["session_id"])
             raise asyncio.CancelledError
 
         with mock.patch.object(agent, "run", interrupted):
             await asyncio.wait_for(self.bot._drain_message_queue("u1"), timeout=2)
 
         self.assertEqual(len(first_calls), 2)
-        scheduled_sid = first_calls[0][2]
+        scheduled_session_id = first_calls[0][2]
         saved = await self.bot._load_job_checkpoint("u1", entry)
-        self.assertEqual(saved["session_id"], scheduled_sid)
+        self.assertEqual(saved["session_id"], scheduled_session_id)
         self.assertEqual(saved["checkpoint"]["pending"],
                          ["Verify every source", "Commit and push the completed work"])
-        self.assertIsNotNone(session.load_session(self.tmp, scheduled_sid))
+        self.assertIsNotNone(session.load_session(self.temp_dir, scheduled_session_id))
         self.assertEqual(len(self.bot._read_queue_file()["u1"]), 2)
 
-        restarted = ReplyDeliveryBot(self.tmp, fail_final=False)
+        restarted = ReplyDeliveryBot(self.temp_dir, fail_final=False)
         calls = []
 
-        async def resumed(prompt, ws, **kwargs):
-            calls.append((prompt, ws, kwargs.get("session_id")))
-            return self.final(sid=kwargs.get("session_id") or self.sid)
+        async def resumed(prompt, workspace_path, **kwargs):
+            calls.append((prompt, workspace_path, kwargs.get("session_id")))
+            return self.final(session_id=kwargs.get("session_id") or self.session_id)
 
         with (mock.patch.object(restarted, "_start_queue_drain"),
               mock.patch.object(agent, "run", resumed)):
             await restarted.restore_queues()
             await asyncio.wait_for(restarted._drain_message_queue("u1"), timeout=2)
 
-        self.assertEqual(calls[0][1:], (self.tmp, scheduled_sid))
+        self.assertEqual(calls[0][1:], (self.temp_dir, scheduled_session_id))
         self.assertIn("All repairs are retained", calls[0][0])
         self.assertEqual(calls[1][0], "Later request")
-        self.assertIsNone(session.load_session(self.tmp, scheduled_sid))
+        self.assertIsNone(session.load_session(self.temp_dir, scheduled_session_id))
         self.assertEqual(restarted._read_queue_file(), {})
 
     async def test_unexpected_provider_exception_pauses_current_job(self):
@@ -244,7 +244,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         entry = await self.enqueue(original)
         await self.enqueue("Later scheduled task", ephemeral=True)
         with mock.patch.object(agent, "run", mock.AsyncMock(return_value=AgentResult(
-            text="Authentication is unavailable", error="invalid API key", session_id=self.sid,
+            text="Authentication is unavailable", error="invalid API key", session_id=self.session_id,
         ))) as first:
             await asyncio.wait_for(self.bot._drain_message_queue("u1"), timeout=2)
             first.assert_awaited_once()
@@ -255,7 +255,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item["text"] for item in self.bot._read_queue_file()["u1"]],
                          [original, "Later scheduled task"])
 
-        restarted = ReplyDeliveryBot(self.tmp, fail_final=False)
+        restarted = ReplyDeliveryBot(self.temp_dir, fail_final=False)
         with (mock.patch.object(restarted, "_start_queue_drain"),
               mock.patch.object(agent, "run", mock.AsyncMock()) as run):
             await restarted.restore_queues()
@@ -264,10 +264,10 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
 
         calls = []
 
-        async def resume(prompt, _ws, **kwargs):
+        async def resume(prompt, _workspace_path, **kwargs):
             calls.append((prompt, kwargs.get("session_id")))
             return self.final("Later completed" if prompt == "Later scheduled task" else "Original completed",
-                              sid=kwargs.get("session_id") or self.sid)
+                              session_id=kwargs.get("session_id") or self.session_id)
 
         with (mock.patch.object(agent, "run", resume),
               mock.patch.object(restarted, "_start_queue_drain")):
@@ -279,7 +279,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(calls), 2)
         self.assertIn(original, calls[0][0])
         self.assertIn("Credentials repaired", calls[0][0])
-        self.assertEqual(calls[0][1], self.sid)
+        self.assertEqual(calls[0][1], self.session_id)
         self.assertEqual(calls[1][0], "Later scheduled task")
         self.assertEqual(restarted._read_queue_file(), {})
 
@@ -288,7 +288,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         entry = await self.enqueue(original)
         await self.enqueue("Later scheduled task", ephemeral=True)
         question = AgentResult(
-            text="Which target should I release? [[await]]", session_id=self.sid,
+            text="Which target should I release? [[await]]", session_id=self.session_id,
             events=[ChatEvent(kind="text", content="Which target should I release? [[await]]")],
         )
         with mock.patch.object(agent, "run", mock.AsyncMock(return_value=question)) as run:
@@ -301,9 +301,9 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
                          [original, "Later scheduled task"])
         calls = []
 
-        async def finish(prompt, _ws, **kwargs):
+        async def finish(prompt, _workspace_path, **kwargs):
             calls.append(prompt)
-            return self.final(sid=kwargs.get("session_id") or self.sid)
+            return self.final(session_id=kwargs.get("session_id") or self.session_id)
 
         with (mock.patch.object(agent, "run", finish),
               mock.patch.object(self.bot, "_start_queue_drain")):
@@ -322,7 +322,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         entry = await self.enqueue("Original unfinished job")
         await self.enqueue("Later job")
         with mock.patch.object(agent, "run", mock.AsyncMock(return_value=AgentResult(
-            text="Provider unavailable", error="service unavailable", session_id=self.sid,
+            text="Provider unavailable", error="service unavailable", session_id=self.session_id,
         ))):
             await self.bot._drain_message_queue("u1")
         saved = await self.bot._load_job_checkpoint("u1", entry)
@@ -340,7 +340,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         entry = await self.enqueue("Unfinished scheduled repair", ephemeral=True)
         await self.enqueue("Later request")
 
-        async def unavailable(_prompt, _ws, **kwargs):
+        async def unavailable(_prompt, _workspace_path, **kwargs):
             return AgentResult(text="Provider unavailable", error="service unavailable",
                                session_id=kwargs["session_id"])
 
@@ -348,12 +348,12 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
             await self.bot._drain_message_queue("u1")
 
         saved = await self.bot._load_job_checkpoint("u1", entry)
-        scheduled_sid = saved["session_id"]
+        scheduled_session_id = saved["session_id"]
         self.assertEqual(saved["state"], "paused")
-        self.assertIsNotNone(session.load_session(self.tmp, scheduled_sid))
+        self.assertIsNotNone(session.load_session(self.temp_dir, scheduled_session_id))
         await self.bot.cmd_stop(self.bot.make_context("u1", "chat", command="stop"))
         self.assertEqual(self.bot._read_queue_file(), {})
-        self.assertIsNone(session.load_session(self.tmp, scheduled_sid))
+        self.assertIsNone(session.load_session(self.temp_dir, scheduled_session_id))
 
     async def test_unverified_done_claim_keeps_current_job_and_never_stages_final_reply(self):
         original = "Repair all sources, verify all targets, then release"
@@ -381,7 +381,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         original = "Finish the original repair and full verification"
         entry = await self.enqueue(original)
         with mock.patch.object(agent, "run", mock.AsyncMock(return_value=AgentResult(
-            text="Provider unavailable", error="service unavailable", session_id=self.sid,
+            text="Provider unavailable", error="service unavailable", session_id=self.session_id,
         ))):
             await self.bot._drain_message_queue("u1")
 
@@ -429,24 +429,24 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
                 await notice_release.wait()
             await real_send(chat_id, text, rich=rich)
 
-        async def observe_drain(uid):
+        async def observe_drain(user_id):
             nonlocal drain_calls
             drain_calls += 1
             number = drain_calls
             try:
-                await real_drain(uid)
+                await real_drain(user_id)
             finally:
                 if number == 2:
                     kicked_drain_finished.set()
 
-        async def run(prompt, _ws, **kwargs):
+        async def run(prompt, _workspace_path, **kwargs):
             calls.append(prompt)
             if len(calls) == 1:
                 if provider_exception:
                     raise RuntimeError("provider disconnected")
                 return AgentResult(text="Provider unavailable", error="service unavailable",
-                                   session_id=self.sid)
-            return self.final(sid=kwargs.get("session_id") or self.sid)
+                                   session_id=self.session_id)
+            return self.final(session_id=kwargs.get("session_id") or self.session_id)
 
         with (mock.patch.object(agent, "run", run),
               mock.patch.object(self.bot, "send_text", blocked_notice),
@@ -486,7 +486,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         calls = []
         snapshots = []
 
-        async def run(prompt, _ws, **_kwargs):
+        async def run(prompt, _workspace_path, **_kwargs):
             calls.append(prompt)
             if len(calls) <= 2:
                 result = self.partial(reason="worker_budget")
@@ -529,8 +529,8 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         snapshots = []
         worker_actions = []
 
-        async def interrupted(_prompt, _ws, **kwargs):
-            await kwargs["on_session"](self.sid)
+        async def interrupted(_prompt, _workspace_path, **kwargs):
+            await kwargs["on_session"](self.session_id)
             snapshots.append((await self.bot._load_job_checkpoint("u1", entry), list(worker_actions)))
             worker_actions.append("worker began applying retained repairs")
             raise asyncio.CancelledError
@@ -539,31 +539,31 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(self.bot._drain_message_queue("u1"), timeout=2)
 
         self.assertEqual(len(snapshots), 1)
-        self.assertEqual(snapshots[0][0]["session_id"], self.sid)
-        self.assertEqual(snapshots[0][0]["workspace_path"], self.tmp)
+        self.assertEqual(snapshots[0][0]["session_id"], self.session_id)
+        self.assertEqual(snapshots[0][0]["workspace_path"], self.temp_dir)
         self.assertEqual(snapshots[0][1], [])
         saved = await self.bot._load_job_checkpoint("u1", entry)
-        self.assertEqual(saved["session_id"], self.sid)
+        self.assertEqual(saved["session_id"], self.session_id)
         self.assertEqual(saved["request"], original)
         self.assertEqual(saved["state"], "running")
         self.assertEqual([row["text"] for row in self.bot._read_queue_file()["u1"]],
                          [original, "Later request"])
 
-        switched_ws = self.enterContext(tempfile.TemporaryDirectory())
-        restarted = ReplyDeliveryBot(switched_ws, fail_final=False)
+        switched_workspace = self.enterContext(tempfile.TemporaryDirectory())
+        restarted = ReplyDeliveryBot(switched_workspace, fail_final=False)
         resumed = []
 
-        async def finish(prompt, ws, **kwargs):
-            resumed.append((prompt, ws, kwargs.get("session_id")))
-            return self.final(sid=kwargs.get("session_id") or self.sid)
+        async def finish(prompt, workspace_path, **kwargs):
+            resumed.append((prompt, workspace_path, kwargs.get("session_id")))
+            return self.final(session_id=kwargs.get("session_id") or self.session_id)
 
         with (mock.patch.object(restarted, "_start_queue_drain"),
               mock.patch.object(agent, "run", finish)):
             await restarted.restore_queues()
             await asyncio.wait_for(restarted._drain_message_queue("u1"), timeout=2)
 
-        self.assertEqual(resumed[0], (original, self.tmp, self.sid))
-        self.assertEqual(resumed[1][0:2], ("Later request", switched_ws))
+        self.assertEqual(resumed[0], (original, self.temp_dir, self.session_id))
+        self.assertEqual(resumed[1][0:2], ("Later request", switched_workspace))
         self.assertEqual(restarted._read_queue_file(), {})
 
     async def test_large_worker_checkpoints_keep_evidence_usable_in_next_attempt(self):
@@ -575,7 +575,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         calls = []
         snapshots = []
 
-        async def run(prompt, _ws, **_kwargs):
+        async def run(prompt, _workspace_path, **_kwargs):
             calls.append(prompt)
             if len(calls) <= 2:
                 result = self.partial(reason="worker_budget")
@@ -612,7 +612,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
     async def test_scheduled_missing_workspace_pauses_and_resumes_after_origin_is_restored(self):
         original = "Finish scheduled repairs and all release verification"
         entry = await self.enqueue(original, ephemeral=True)
-        origin = os.path.join(self.tmp, "temporarily-unavailable-origin")
+        origin = os.path.join(self.temp_dir, "temporarily-unavailable-origin")
         await self.bot._save_job_checkpoint("u1", entry, {"workspace_path": origin})
         await self.enqueue("Later request")
         with (mock.patch.object(self.bot, "_current_workspace_for_turn", mock.AsyncMock(return_value=None)),
@@ -626,14 +626,14 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row["text"] for row in self.bot._read_queue_file()["u1"]],
                          [original, "Later request"])
 
-        reopened_ws = self.enterContext(tempfile.TemporaryDirectory())
-        self.bot.workspace_path = reopened_ws
+        reopened_workspace = self.enterContext(tempfile.TemporaryDirectory())
+        self.bot.workspace_path = reopened_workspace
         os.mkdir(origin)
         calls = []
 
-        async def resumed(prompt, ws, **kwargs):
-            calls.append((prompt, ws, kwargs.get("session_id")))
-            return self.final(sid=kwargs.get("session_id") or self.sid)
+        async def resumed(prompt, workspace_path, **kwargs):
+            calls.append((prompt, workspace_path, kwargs.get("session_id")))
+            return self.final(session_id=kwargs.get("session_id") or self.session_id)
 
         with (mock.patch.object(agent, "run", resumed),
               mock.patch.object(self.bot, "_start_queue_drain")):
@@ -647,19 +647,19 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Origin restored", calls[0][0])
         self.assertEqual(calls[0][1], origin)
         self.assertIsNotNone(calls[0][2])
-        self.assertEqual(calls[1][0:2], ("Later request", reopened_ws))
+        self.assertEqual(calls[1][0:2], ("Later request", reopened_workspace))
         self.assertIsNone(session.load_session(origin, calls[0][2]))
         self.assertEqual(self.bot._read_queue_file(), {})
 
     async def test_missing_scheduled_session_keeps_its_pin_until_restored(self):
         original = "Finish a scheduled job with retained progress"
         entry = await self.enqueue(original, ephemeral=True)
-        saved_session = session.create_session(self.tmp, name="Scheduled job")
-        sid = saved_session["id"]
+        saved_session = session.create_session(self.temp_dir, name="Scheduled job")
+        session_id = saved_session["id"]
         await self.bot._save_job_checkpoint("u1", entry, {
-            "workspace_path": self.tmp, "session_id": sid, "request": original,
+            "workspace_path": self.temp_dir, "session_id": session_id, "request": original,
         })
-        os.unlink(session._session_path(self.tmp, sid))
+        os.unlink(session._session_path(self.temp_dir, session_id))
 
         with (mock.patch.object(agent, "run", mock.AsyncMock()) as run,
               mock.patch.object(session, "create_session") as create):
@@ -670,17 +670,17 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
 
         saved = await self.bot._load_job_checkpoint("u1", entry)
         self.assertEqual(saved["state"], "paused")
-        self.assertEqual(saved["session_id"], sid)
+        self.assertEqual(saved["session_id"], session_id)
         self.assertIn("missing or unreadable", saved["instruction"])
 
-        session.save_session(self.tmp, sid, saved_session)
-        with (mock.patch.object(agent, "run", mock.AsyncMock(return_value=self.final(sid=sid))) as run,
+        session.save_session(self.temp_dir, session_id, saved_session)
+        with (mock.patch.object(agent, "run", mock.AsyncMock(return_value=self.final(session_id=session_id))) as run,
               mock.patch.object(self.bot, "_start_queue_drain")):
             await self.bot._dispatch_ai(self.bot.make_context("u1", "chat"), "Session restored")
             await self.bot._drain_message_queue("u1")
         run.assert_awaited_once()
-        self.assertEqual(run.call_args.kwargs["session_id"], sid)
-        self.assertIsNone(session.load_session(self.tmp, sid))
+        self.assertEqual(run.call_args.kwargs["session_id"], session_id)
+        self.assertIsNone(session.load_session(self.temp_dir, session_id))
         self.assertEqual(self.bot._read_queue_file(), {})
 
     async def test_pausing_scheduled_worker_preserves_native_generation_for_resume(self):
@@ -689,13 +689,13 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         started = asyncio.Event()
         attempted = []
 
-        async def run(prompt, ws, *, session_id, execution_id, **_kwargs):
-            async with execution_state.execution_scope(ws, execution_id, prompt):
+        async def run(prompt, workspace_path, *, session_id, execution_id, **_kwargs):
+            async with execution_state.execution_scope(workspace_path, execution_id, prompt):
                 execution_state.bind_conversation(session_id)
                 async with execution_state.backend_scope("codex", "chosen", "full", 0, native=True) as state:
                     attempted.append((session_id, state.path))
                     if started.is_set():
-                        return self.final(sid=session_id)
+                        return self.final(session_id=session_id)
                     await state.save(native_session_id="abc12345-1234-1234-1234-123456789abc")
                     started.set()
                     await asyncio.Future()
@@ -706,10 +706,10 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(started.wait(), timeout=2)
                 await self.bot.cmd_pause(self.bot.make_context("u1", "chat", command="pause"))
                 await asyncio.wait_for(drain, timeout=2)
-                sid, native_path = attempted[0]
+                session_id, native_path = attempted[0]
                 saved = await self.bot._load_job_checkpoint("u1", entry)
-                self.assertEqual(saved["session_id"], sid)
-                self.assertIsNotNone(session.load_session(self.tmp, sid))
+                self.assertEqual(saved["session_id"], session_id)
+                self.assertIsNotNone(session.load_session(self.temp_dir, session_id))
                 self.assertTrue(native_path.is_file())
 
                 self.assertTrue(self.bot._resume_manual_pause("u1"))
@@ -719,9 +719,9 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
                     drain.cancel()
                     await asyncio.gather(drain, return_exceptions=True)
 
-        self.assertEqual(attempted, [(sid, native_path), (sid, native_path)])
+        self.assertEqual(attempted, [(session_id, native_path), (session_id, native_path)])
         self.assertFalse(native_path.exists())
-        self.assertIsNone(session.load_session(self.tmp, sid))
+        self.assertIsNone(session.load_session(self.temp_dir, session_id))
         self.assertEqual(self.bot._read_queue_file(), {})
 
     async def test_scheduled_session_survives_failed_completion_write(self):
@@ -733,8 +733,8 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
                 raise OSError("queue disk unavailable")
             write_queue(data)
 
-        async def finish(_prompt, _ws, *, session_id, **_kwargs):
-            return self.final(sid=session_id)
+        async def finish(_prompt, _workspace_path, *, session_id, **_kwargs):
+            return self.final(session_id=session_id)
 
         with (mock.patch.object(agent, "run", mock.AsyncMock(side_effect=finish)) as run,
               mock.patch.object(self.bot, "_start_queue_drain")):
@@ -744,13 +744,13 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
                     await self.bot._drain_message_queue("u1")
 
             saved = await self.bot._load_job_checkpoint("u1", entry)
-            sid = saved["session_id"]
-            self.assertIsNotNone(session.load_session(self.tmp, sid))
+            session_id = saved["session_id"]
+            self.assertIsNotNone(session.load_session(self.temp_dir, session_id))
             self.assertNotIn("Full original request completed", self.bot.sent)
             await self.bot._check_reply_deliveries()
 
         run.assert_awaited_once()
-        self.assertIsNone(session.load_session(self.tmp, sid))
+        self.assertIsNone(session.load_session(self.temp_dir, session_id))
         self.assertEqual(self.bot._read_queue_file(), {})
         self.assertIn("Full original request completed", self.bot.sent)
 
@@ -759,15 +759,15 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         await self.enqueue(original)
         attempt = 0
 
-        async def run_turn(_prompt, _ws, *, session_id=None, **_kwargs):
+        async def run_turn(_prompt, _workspace_path, *, session_id=None, **_kwargs):
             nonlocal attempt
             attempt += 1
             if attempt < 5:
-                result = self.partial(reason="judge_limit", sid=session_id)
+                result = self.partial(reason="judge_limit", session_id=session_id)
                 result.continue_instruction = f"Finish remaining target step {attempt}"
                 result.text = f"PARTIAL: finished step {attempt}"
                 return result
-            return self.final(sid=session_id)
+            return self.final(session_id=session_id)
 
         with mock.patch.object(agent, "run", side_effect=run_turn):
             await asyncio.wait_for(self.bot._drain_message_queue("u1"), timeout=2)
@@ -787,7 +787,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         calls = 0
         stalled = self.partial(reason="judge_limit")
 
-        async def run_turn(_prompt, _ws, *, session_id=None, **_kwargs):
+        async def run_turn(_prompt, _workspace_path, *, session_id=None, **_kwargs):
             nonlocal calls
             calls += 1
             if calls <= 8:
@@ -797,9 +797,9 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
                     continue_instruction=stalled.continue_instruction,
                     continuation_reason=stalled.continuation_reason,
                     continuation_checkpoint=dict(stalled.continuation_checkpoint or {}),
-                    session_id=session_id or self.sid,
+                    session_id=session_id or self.session_id,
                 )
-            return self.final(sid=session_id)
+            return self.final(session_id=session_id)
 
         with mock.patch.object(agent, "run", side_effect=run_turn):
             await asyncio.wait_for(self.bot._drain_message_queue("u1"), timeout=2)
@@ -828,16 +828,16 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         entry = await self.enqueue(original)
         calls = 0
 
-        async def run_turn(_prompt, _ws, *, session_id=None, **_kwargs):
+        async def run_turn(_prompt, _workspace_path, *, session_id=None, **_kwargs):
             nonlocal calls
             calls += 1
             if calls <= 8:
-                result = self.partial(reason="judge_limit", sid=session_id)
+                result = self.partial(reason="judge_limit", session_id=session_id)
                 result.text = f"PARTIAL variation {calls}"
                 result.continue_instruction = f"Varying remainder {calls}"
                 result.events = [ChatEvent(kind="tool", content=f"$ check {calls}")]
                 return result
-            return self.final(sid=session_id)
+            return self.final(session_id=session_id)
 
         with mock.patch.object(agent, "run", side_effect=run_turn):
             await asyncio.wait_for(self.bot._drain_message_queue("u1"), timeout=2)
@@ -864,11 +864,11 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         entry = await self.enqueue(original)
         calls = 0
 
-        async def run_turn(_prompt, _ws, *, session_id=None, **_kwargs):
+        async def run_turn(_prompt, _workspace_path, *, session_id=None, **_kwargs):
             nonlocal calls
             calls += 1
             self.bot._update_handoff_pending = True
-            return self.partial(reason="judge_limit", sid=session_id)
+            return self.partial(reason="judge_limit", session_id=session_id)
 
         with mock.patch.object(agent, "run", side_effect=run_turn):
             await asyncio.wait_for(self.bot._drain_message_queue("u1"), timeout=2)

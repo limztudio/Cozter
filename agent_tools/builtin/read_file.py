@@ -231,7 +231,7 @@ def _read_text_range(
         return "".join(chunks), False
 
 
-def _skip_lines(file, count: int) -> bool:
+def _skip_lines(stream, count: int) -> bool:
     """Discard *count* lines without materializing or scanning too much.
 
     Returns False at EOF before the requested offset. Raises
@@ -239,16 +239,16 @@ def _skip_lines(file, count: int) -> bool:
     reading more than the bounded skip budget.
     """
     if count > 128:
-        seekable = getattr(file, "seekable", None)
+        seekable = getattr(stream, "seekable", None)
         if callable(seekable) and seekable():
-            return _skip_lines_in_chunks(file, count)
+            return _skip_lines_in_chunks(stream, count)
 
     remaining = _READ_FILE_MAX_SKIP_CHARS
     for _ in range(count):
         while True:
             if remaining <= 0:
                 raise _OffsetScanLimitExceededError
-            chunk = file.readline(
+            chunk = stream.readline(
                 min(_READ_FILE_SKIP_CHUNK_CHARS, remaining),
             )
             if not chunk:
@@ -259,7 +259,7 @@ def _skip_lines(file, count: int) -> bool:
     return True
 
 
-def _skip_lines_in_chunks(file, count: int) -> bool:
+def _skip_lines_in_chunks(stream, count: int) -> bool:
     """Count large offsets in bounded decoded chunks instead of Python lines.
 
     TextIO cookies preserve UTF-8 decoder and universal-newline state. Rewind
@@ -270,8 +270,8 @@ def _skip_lines_in_chunks(file, count: int) -> bool:
     while count:
         if remaining <= 0:
             raise _OffsetScanLimitExceededError
-        cookie = file.tell()
-        chunk = file.read(min(_READ_FILE_SKIP_CHUNK_CHARS, remaining))
+        cookie = stream.tell()
+        chunk = stream.read(min(_READ_FILE_SKIP_CHUNK_CHARS, remaining))
         if not chunk:
             return False
         line_count = chunk.count("\n")
@@ -283,7 +283,7 @@ def _skip_lines_in_chunks(file, count: int) -> bool:
         end = 0
         for _ in range(count):
             end = chunk.find("\n", end) + 1
-        file.seek(cookie)
-        file.read(end)
+        stream.seek(cookie)
+        stream.read(end)
         return True
     return True

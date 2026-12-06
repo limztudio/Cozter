@@ -138,15 +138,15 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
         if prefix is None:
             return _MODELS
         try:
-            proc = subprocess.run(
+            process = subprocess.run(
                 [*prefix, "models"], stdin=subprocess.DEVNULL, capture_output=True,
                 timeout=15, check=False,
             )
         except (subprocess.TimeoutExpired, OSError):
             return _MODELS
-        if proc.returncode != 0:
+        if process.returncode != 0:
             return _MODELS
-        return _parse_models(proc.stdout) or _MODELS
+        return _parse_models(process.stdout) or _MODELS
 
     @classmethod
     def permission_args(cls, approval: str) -> list[str]:
@@ -170,7 +170,7 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
         return _CONTEXT_WINDOW_TOKENS.get(_model_family((model or self.default_model).strip()))
 
     def append_launch_options(
-        self, cmd: list[str], model: str | None, effort: int, approval: str,
+        self, command: list[str], model: str | None, effort: int, approval: str,
         *, model_flag: str = "--model", effort_flag: str | None = "--effort",
         effort_template: str = "{effort}",
     ) -> None:
@@ -180,8 +180,8 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
         if level is not None:
             selected = f"{_model_family((model or self.default_model).strip())}-{level}"
         if selected:
-            cmd += [model_flag, selected]
-        cmd.extend(self.permission_args(approval))
+            command += [model_flag, selected]
+        command.extend(self.permission_args(approval))
 
     async def launch(
         self, workspace_path: str, prompt: str, model: str | None, approval: str,
@@ -197,10 +197,10 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
             raise FileNotFoundError("Antigravity CLI executable 'agy' was not found")
         record = execution_state.current_run()
         native_id = native_session_id(record.get("native_session_id")) if record else None
-        cmd = [*prefix, "--input-format", "stream-json", "--output-format", "stream-json", "--print-timeout", "0"]
-        self.append_launch_options(cmd, model, effort, approval)
+        command = [*prefix, "--input-format", "stream-json", "--output-format", "stream-json", "--print-timeout", "0"]
+        self.append_launch_options(command, model, effort, approval)
         if native_id is not None:
-            cmd += ["--conversation", native_id]
+            command += ["--conversation", native_id]
         if record is not None:
             await record.save(
                 native_session_id=native_id,
@@ -210,19 +210,19 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
         wire = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
         if native_id is not None:
             assert record is not None
-            return await self._launch_resuming(cmd, wire, workspace_path, native_id, record)
-        return await create_prompt_subprocess(cmd, wire, cwd=workspace_path)
+            return await self._launch_resuming(command, wire, workspace_path, native_id, record)
+        return await create_prompt_subprocess(command, wire, cwd=workspace_path)
 
     async def _launch_resuming(
-        self, cmd: list[str], wire: str, workspace_path: str, native_id: str,
+        self, command: list[str], wire: str, workspace_path: str, native_id: str,
         record: execution_state.ExecutionRecord,
     ) -> asyncio.subprocess.Process:
         launch = asyncio.create_task(create_piped_subprocess(
-            cmd, stdin=asyncio.subprocess.PIPE, cwd=workspace_path, start_new_session=os.name != "nt",
+            command, stdin=asyncio.subprocess.PIPE, cwd=workspace_path, start_new_session=os.name != "nt",
         ))
-        proc = await await_process_launch(launch, reap_failed_subprocess)
+        process = await await_process_launch(launch, reap_failed_subprocess)
         diagnostics = bytearray()
-        original_stderr = proc.stderr
+        original_stderr = process.stderr
 
         async def capture_stderr() -> None:
             if original_stderr is not None:
@@ -233,12 +233,12 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
 
         stderr_task = asyncio.create_task(capture_stderr())
         try:
-            if proc.stdout is None or proc.stdin is None:
+            if process.stdout is None or process.stdin is None:
                 raise RuntimeError("Antigravity CLI did not open its resume streams")
             line_error: BaseException | None = None
             try:
                 async with asyncio.timeout(_RESUME_STARTUP_TIMEOUT):
-                    line = await proc.stdout.readline()
+                    line = await process.stdout.readline()
             except TimeoutError as exc:
                 raise RuntimeError("Antigravity CLI timed out before confirming its native conversation") from exc
             except ValueError as exc:
@@ -248,7 +248,7 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
             stderr_task.cancel()
             await asyncio.gather(stderr_task, return_exceptions=True)
             if original_stderr is not None:
-                proc.stderr = _StartupStderr(bytes(diagnostics), original_stderr)
+                process.stderr = _StartupStderr(bytes(diagnostics), original_stderr)
             try:
                 if line_error is not None:
                     raise line_error
@@ -274,39 +274,41 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
                 )
                 raise NativeSessionUnavailableError(self.name, native_id)
             await record.save(native_session_id=native_id)
-            self._stdin_tasks[id(proc)] = asyncio.create_task(self._write_resumed_prompt(proc, wire, record))
-            return proc
+            self._stdin_tasks[id(process)] = asyncio.create_task(
+                self._write_resumed_prompt(process, wire, record),
+            )
+            return process
         except BaseException:
             async def cleanup_startup() -> None:
                 try:
                     await cancel_and_settle(stderr_task)
                 finally:
-                    await reap_failed_subprocess(proc)
+                    await reap_failed_subprocess(process)
 
             await settle_task(asyncio.create_task(cleanup_startup()), reraise_cancel=False)
             raise
 
     @staticmethod
     async def _write_resumed_prompt(
-        proc: asyncio.subprocess.Process, wire: str, record: execution_state.ExecutionRecord,
+        process: asyncio.subprocess.Process, wire: str, record: execution_state.ExecutionRecord,
     ) -> None:
-        assert proc.stdin is not None
+        assert process.stdin is not None
         try:
             data = wire.encode("utf-8")
             for offset in range(0, len(data), 64 * 1024):
-                proc.stdin.write(data[offset:offset + 64 * 1024])
-                await proc.stdin.drain()
+                process.stdin.write(data[offset:offset + 64 * 1024])
+                await process.stdin.drain()
         except (OSError, RuntimeError):
             record.set(native_stdin_failed=True)
-            await reap_failed_subprocess(proc)
+            await reap_failed_subprocess(process)
         except asyncio.CancelledError:
             record.set(native_stdin_failed=True)
             raise
         finally:
-            proc.stdin.close()
+            process.stdin.close()
 
-    async def cleanup_process(self, proc: asyncio.subprocess.Process) -> None:
-        task = self._stdin_tasks.pop(id(proc), None)
+    async def cleanup_process(self, process: asyncio.subprocess.Process) -> None:
+        task = self._stdin_tasks.pop(id(process), None)
         if task is not None:
             await cancel_and_settle(task)
 

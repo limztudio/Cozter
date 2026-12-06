@@ -32,8 +32,8 @@ class SessionWriteLatencyTests(unittest.IsolatedAsyncioTestCase):
         self.fail_first_write = False
         original_background = agent.create_background_task
 
-        def capture(coro, *, name, log=None):
-            task = original_background(coro, name=name, log=log)
+        def capture(coroutine, *, name, log=None):
+            task = original_background(coroutine, name=name, log=log)
             self.owners.append(task)
             return task
 
@@ -188,7 +188,7 @@ class SessionWriteLatencyTests(unittest.IsolatedAsyncioTestCase):
         self._block_appends()
         prompts: list[str] = []
 
-        async def drive(_backend, _ws, prompt, *_args, **_kwargs):
+        async def drive(_backend, _workspace_path, prompt, *_args, **_kwargs):
             prompts.append(prompt)
             return AgentResult(text="finished" if len(prompts) == 1 else "resumed"), False
 
@@ -224,7 +224,7 @@ class SessionWriteLatencyTests(unittest.IsolatedAsyncioTestCase):
         entered = asyncio.Event()
         prompts: list[str] = []
 
-        async def drive(_backend, _ws, prompt, *_args, on_event, **_kwargs):
+        async def drive(_backend, _workspace_path, prompt, *_args, on_event, **_kwargs):
             prompts.append(prompt)
             if len(prompts) == 1:
                 await on_event(ChatEvent(kind="text", content="partial work"))

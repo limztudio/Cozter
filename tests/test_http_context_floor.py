@@ -4,7 +4,7 @@ import copy
 import unittest
 from unittest import mock
 
-from Cozter.backends_agent import _http_context as hc
+from Cozter.backends_agent import _http_context as http_context
 from Cozter.tests.test_http_context_recovery import assert_pairs
 from Cozter.tests.test_http_execution_continuation import make_tool_call
 
@@ -34,15 +34,15 @@ class ContextFloorEdgeTests(unittest.TestCase):
                        "name": "read_file", "parameters": {"type": "object"},
                    }}]}
         before = copy.deepcopy(payload)
-        budget = hc.context_budget(1_048_576)
-        with self.assertRaises(hc.ContextProjectionError) as caught:
-            hc.project_payload(payload, budget, archive)
+        budget = http_context.context_budget(1_048_576)
+        with self.assertRaises(http_context.ContextProjectionError) as caught:
+            http_context.project_payload(payload, budget, archive)
         error = caught.exception
         minimum = error.minimum_payload
         self.assertGreater(error.minimum_bytes, budget)
         self.assertLess(error.minimum_bytes, error.original_bytes)
-        self.assertEqual(error.minimum_bytes, hc.payload_bytes(minimum))
-        self.assertEqual(error.original_bytes, hc.payload_bytes(payload))
+        self.assertEqual(error.minimum_bytes, http_context.payload_bytes(minimum))
+        self.assertEqual(error.original_bytes, http_context.payload_bytes(payload))
         self.assertEqual(error.budget, budget)
         self.assertEqual(minimum["tools"], payload["tools"])
         self.assertEqual(minimum["model"], payload["model"])
@@ -73,8 +73,8 @@ class ContextFloorEdgeTests(unittest.TestCase):
             *[{"role": "assistant", "content": "tiny"} for _ in range(8)],
         ]}
         before = copy.deepcopy(payload)
-        with self.assertRaises(hc.ContextProjectionError) as caught:
-            hc.project_payload(payload, 100, "C:/" + "long-archive-path/" * 100)
+        with self.assertRaises(http_context.ContextProjectionError) as caught:
+            http_context.project_payload(payload, 100, "C:/" + "long-archive-path/" * 100)
         self.assertEqual(caught.exception.minimum_payload, payload)
         self.assertEqual(caught.exception.minimum_bytes, caught.exception.original_bytes)
         self.assertEqual(payload, before)
@@ -91,8 +91,8 @@ class ContextFloorEdgeTests(unittest.TestCase):
         for payload, archive in cases:
             before = copy.deepcopy(payload)
             with self.subTest(archive=archive), self.assertRaises(RuntimeError) as caught:
-                hc.project_payload(payload, 1, archive)
-            self.assertNotIsInstance(caught.exception, hc.ContextProjectionError)
+                http_context.project_payload(payload, 1, archive)
+            self.assertNotIsInstance(caught.exception, http_context.ContextProjectionError)
             self.assertEqual(payload, before)
 
     def test_large_failed_projection_serializes_the_floor_and_range_notice_only_once(self):
@@ -106,7 +106,7 @@ class ContextFloorEdgeTests(unittest.TestCase):
         payload = {"messages": messages}
         whole_lists = []
         notices = []
-        measure = hc.payload_bytes
+        measure = http_context.payload_bytes
 
         def measured(value):
             if isinstance(value.get("messages"), list):
@@ -116,9 +116,9 @@ class ContextFloorEdgeTests(unittest.TestCase):
                 notices.append(len(value["content"]))
             return measure(value)
 
-        with mock.patch.object(hc, "payload_bytes", side_effect=measured):
-            with self.assertRaises(hc.ContextProjectionError) as caught:
-                hc.project_payload(payload, 100, "state.json")
+        with mock.patch.object(http_context, "payload_bytes", side_effect=measured):
+            with self.assertRaises(http_context.ContextProjectionError) as caught:
+                http_context.project_payload(payload, 100, "state.json")
         self.assertEqual(len(whole_lists), 2)
         self.assertLessEqual(sum(whole_lists), 2 * len(messages))
         self.assertEqual(len(notices), 1)

@@ -19,19 +19,19 @@ class CanonicalPlatformStateTests(unittest.IsolatedAsyncioTestCase):
             current.mkdir()
             old = root / "old"
             old.mkdir()
-            uid = "signal-group:group"
+            user_id = "signal-group:group"
             with (
                 mock.patch.object(workspace, "WORKSPACE_STATE_PATH", str(state)),
                 mock.patch.object(workspace, "CONFIG_DIR", str(root)),
             ):
                 workspace.select_workspace("sender", str(old), "signal:+account")
-                workspace.select_workspace(uid, str(current), "signal")
+                workspace.select_workspace(user_id, str(current), "signal")
                 data = session.create_session(str(current))
-                session.set_last_session(str(current), uid, data["id"])
+                session.set_last_session(str(current), user_id, data["id"])
                 session.set_last_session(str(current), "sender", "historical-session")
                 queue = root / "queue_signal.json"
                 queue.write_text(json.dumps({
-                    uid: [{"id": "current-job", "text": "current requirement", "chat_id": "group",
+                    user_id: [{"id": "current-job", "text": "current requirement", "chat_id": "group",
                            "job": {"session_id": data["id"], "native_session_id": "exact-native-id",
                                    "verified_evidence": ["saved result"]}}],
                     "sender": [{"id": "old-job", "text": "unclaimed", "chat_id": "group"}],
@@ -62,9 +62,9 @@ class CanonicalPlatformStateTests(unittest.IsolatedAsyncioTestCase):
                         }},
                     })
                 dispatch.assert_awaited_once()
-                self.assertEqual(dispatch.await_args.args[0].user_id, uid)
-                self.assertEqual(workspace.get_current(uid, "signal"), workspace.canonicalize_workspace_path(str(current)))
-                self.assertEqual(session.get_last_session(str(current), uid), data["id"])
+                self.assertEqual(dispatch.await_args.args[0].user_id, user_id)
+                self.assertEqual(workspace.get_current(user_id, "signal"), workspace.canonicalize_workspace_path(str(current)))
+                self.assertEqual(session.get_last_session(str(current), user_id), data["id"])
                 self.assertEqual([path.read_bytes() for path in paths], before)
 
     async def test_workspace_lookup_requires_exact_platform_key_without_writing(self):

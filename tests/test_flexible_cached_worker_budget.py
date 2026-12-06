@@ -11,7 +11,7 @@ from Cozter.backends_agent.base import AgentResult
 
 class FlexibleCachedWorkerBudgetTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.ws = self.enterContext(tempfile.TemporaryDirectory())
+        self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
         self.tiers = {
             "low": ("llama", "local-low"),
             "mid": ("zai", "glm-5.3"),
@@ -26,11 +26,11 @@ class FlexibleCachedWorkerBudgetTests(unittest.IsolatedAsyncioTestCase):
         self.internal_labels = []
         self.record = None
 
-    async def internal(self, _backend, _ws, _prompt, _model, *, label, **_kwargs):
+    async def internal(self, _backend, _workspace_path, _prompt, _model, *, label, **_kwargs):
         self.internal_labels.append(label)
         return self.plan if label == "Flexible planner" else "Dependency evidence merged."
 
-    async def drive(self, backend, _ws, prompt, *_args, **_kwargs):
+    async def drive(self, backend, _workspace_path, prompt, *_args, **_kwargs):
         if backend.name == "llama":
             self.calls["A"] += 1
             if self.calls["A"] == 1:
@@ -53,7 +53,7 @@ class FlexibleCachedWorkerBudgetTests(unittest.IsolatedAsyncioTestCase):
         return AgentResult(text="Dependent repair complete.", usage={"input_tokens": 5}), False
 
     async def invoke(self):
-        async with execution_state.execution_scope(self.ws, "cached-budget", "Inspect both dependencies"):
+        async with execution_state.execution_scope(self.workspace_path, "cached-budget", "Inspect both dependencies"):
             with (
                 mock.patch.object(agent, "run_internal_backend", self.internal),
                 mock.patch.object(agent, "_drive_backend", self.drive),
@@ -61,7 +61,7 @@ class FlexibleCachedWorkerBudgetTests(unittest.IsolatedAsyncioTestCase):
             ):
                 try:
                     return await agent._run_flexible(
-                        "Inspect both dependencies", "Inspect both dependencies", self.ws,
+                        "Inspect both dependencies", "Inspect both dependencies", self.workspace_path,
                         approval="full", effort=70, collaborative=False,
                         summary_backend_name="meta", summary_model="summary",
                         on_event=None, inject_queue=None, injected=[],

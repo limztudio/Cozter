@@ -14,7 +14,7 @@ import uuid
 
 from Cozter import config
 from Cozter.agent_tools.base import _glob_segments, _match_glob_parts
-from Cozter.backends_agent import _openai_agent as oa
+from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.backends_bot.base import BotPlatform, MessageHandle
 
 
@@ -54,7 +54,7 @@ class OfflineRecord:
         self.snapshots.append(copy.deepcopy(self.values))
 
 
-class OfflineHttpBackend(oa.OpenAIChatBackend):
+class OfflineHttpBackend(openai_agent.OpenAIChatBackend):
     """OpenAI-style backend whose endpoint is never reached."""
 
     name = "offline-http"
@@ -98,7 +98,7 @@ class OfflineBot(BotPlatform):
 
 
 async def persist_queue_entry(
-    bot: BotPlatform, uid: str, text: str, chat_id: str,
+    bot: BotPlatform, user_id: str, text: str, chat_id: str,
     *, ephemeral: bool = False, workspace_path: str | None = None,
 ) -> str:
     """Stage an existing durable job without simulating a new inbound admission.
@@ -108,7 +108,7 @@ async def persist_queue_entry(
     canonical admission method instead of this fixture.
     """
     if ephemeral and workspace_path is None:
-        workspace_path = await bot._current_workspace_for_turn(uid, chat_id)
+        workspace_path = await bot._current_workspace_for_turn(user_id, chat_id)
     entry_id = uuid.uuid4().hex
     entry: dict = {"id": entry_id, "text": text, "chat_id": chat_id}
     if ephemeral:
@@ -118,7 +118,7 @@ async def persist_queue_entry(
 
     def stage() -> None:
         data = bot._read_queue_file()
-        data.setdefault(uid, []).append(entry)
+        data.setdefault(user_id, []).append(entry)
         bot._write_queue_file(data)
 
     async with bot._queue_file_lock:
@@ -129,8 +129,8 @@ async def persist_queue_entry(
 @contextmanager
 def temporary_config(body: object) -> Iterator[str]:
     """Point the runtime config reader at a temporary JSON configuration."""
-    with tempfile.TemporaryDirectory() as tmp:
-        path = os.path.join(tmp, "config.json")
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = os.path.join(temp_dir, "config.json")
         with open(path, "w", encoding="utf-8") as file_handle:
             json.dump(body, file_handle)
         old_path = config.CONFIG_PATH

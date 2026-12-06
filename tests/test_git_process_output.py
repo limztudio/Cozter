@@ -15,11 +15,11 @@ from Cozter.agent_tools.plugins import _git_common as git
 class GitProcessOutputTests(unittest.IsolatedAsyncioTestCase):
     async def test_successful_stderr_only_diagnostic_reaches_tool_result(self) -> None:
         with tempfile.TemporaryDirectory() as path:
-            out, err, returncode = await self._script(path, (
+            output, error_output, returncode = await self._script(path, (
                 "import sys\nsys.stderr.write('warning: fixture diagnostic\\n')\n"
             ))
         self.assertEqual(returncode, 0)
-        result = git.finish_git_output(out, err)
+        result = git.finish_git_output(output, error_output)
         self.assertEqual(result, "OK\n\ngit said:\nwarning: fixture diagnostic")
 
     async def _script(self, path: str, script: str) -> tuple[str, str, int]:
@@ -31,31 +31,31 @@ class GitProcessOutputTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_both_streams_larger_than_pipe_capacity_keep_exit_status(self) -> None:
         with tempfile.TemporaryDirectory() as path:
-            out, err, returncode = await self._script(path, (
+            output, error_output, returncode = await self._script(path, (
                 "import sys\n"
                 "sys.stdout.write('x'*1048576)\nsys.stdout.flush()\n"
                 "sys.stderr.write('failure detail\\n'+'y'*1048576)\n"
                 "sys.stderr.flush()\nsys.exit(13)\n"
             ))
         self.assertEqual(returncode, 13)
-        self.assertLess(len(out), git._GIT_STDOUT_BYTES + 200)
-        self.assertLess(len(err), git._GIT_STDERR_BYTES + 200)
-        self.assertTrue(out.startswith("x" * 100))
-        self.assertTrue(err.startswith("failure detail"))
-        self.assertIn("git output truncated", out)
-        self.assertIn("git output truncated", err)
+        self.assertLess(len(output), git._GIT_STDOUT_BYTES + 200)
+        self.assertLess(len(error_output), git._GIT_STDERR_BYTES + 200)
+        self.assertTrue(output.startswith("x" * 100))
+        self.assertTrue(error_output.startswith("failure detail"))
+        self.assertIn("git output truncated", output)
+        self.assertIn("git output truncated", error_output)
 
     async def test_running_command_outlives_post_exit_grace(self) -> None:
         with tempfile.TemporaryDirectory() as path, mock.patch.object(
             git, "_GIT_POST_EXIT_DRAIN_SECONDS", .03,
         ):
             started = time.monotonic()
-            out, _, returncode = await self._script(path, (
+            output, _, returncode = await self._script(path, (
                 "import time\nprint('start',flush=True)\n"
                 "time.sleep(.2)\nprint('done')\n"
             ))
         self.assertGreaterEqual(time.monotonic() - started, .2)
-        self.assertEqual(out.replace("\r\n", "\n"), "start\ndone\n")
+        self.assertEqual(output.replace("\r\n", "\n"), "start\ndone\n")
         self.assertEqual(returncode, 0)
 
     async def test_exited_parent_with_inherited_pipes_is_bounded(self) -> None:
@@ -72,25 +72,25 @@ class GitProcessOutputTests(unittest.IsolatedAsyncioTestCase):
             )
             try:
                 started = time.monotonic()
-                out, _, returncode = await self._script(path, script)
+                output, _, returncode = await self._script(path, script)
                 self.assertLess(time.monotonic() - started, 2)
                 self.assertEqual(returncode, 0)
-                self.assertTrue(out.startswith("parent complete"))
-                self.assertIn("output may be incomplete", out)
+                self.assertTrue(output.startswith("parent complete"))
+                self.assertIn("output may be incomplete", output)
             finally:
                 await self._kill_fixture(pid_path)
 
     async def test_post_exit_grace_keeps_late_child_output(self) -> None:
         with tempfile.TemporaryDirectory() as path:
-            out, err, returncode = await self._script(path, (
+            output, error_output, returncode = await self._script(path, (
                 "import subprocess,sys\n"
                 "subprocess.Popen([sys.executable,'-u','-c',"
                 "'import time; time.sleep(.05); print(\"child tail\")'])\n"
                 "print('parent complete',flush=True)\n"
             ))
         self.assertEqual(returncode, 0)
-        self.assertEqual(err, "")
-        self.assertEqual(out.replace("\r\n", "\n"), "parent complete\nchild tail\n")
+        self.assertEqual(error_output, "")
+        self.assertEqual(output.replace("\r\n", "\n"), "parent complete\nchild tail\n")
 
     async def test_cancel_reaps_parent_and_closes_inherited_pipes(self) -> None:
         with tempfile.TemporaryDirectory() as path:
@@ -100,9 +100,9 @@ class GitProcessOutputTests(unittest.IsolatedAsyncioTestCase):
             launch = git.create_captured_subprocess
 
             async def capture_launch(*args, **kwargs):
-                proc = await launch(*args, **kwargs)
-                spawned.append(proc)
-                return proc
+                process = await launch(*args, **kwargs)
+                spawned.append(process)
+                return process
 
             with mock.patch.object(git, "create_captured_subprocess", capture_launch):
                 task = asyncio.create_task(self._script(path, (
@@ -156,11 +156,11 @@ class GitProcessOutputTests(unittest.IsolatedAsyncioTestCase):
             launch = git.create_captured_subprocess
 
             async def delayed_launch(*args, **kwargs):
-                proc = await launch(*args, **kwargs)
-                spawned.append(proc)
+                process = await launch(*args, **kwargs)
+                spawned.append(process)
                 created.set()
                 await handover.wait()
-                return proc
+                return process
 
             with mock.patch.object(git, "create_captured_subprocess", delayed_launch):
                 executable = getattr(sys, "_base_executable", sys.executable)
@@ -184,9 +184,9 @@ class GitProcessOutputTests(unittest.IsolatedAsyncioTestCase):
                     if not task.done():
                         task.cancel()
                         await asyncio.gather(task, return_exceptions=True)
-                    for proc in spawned:
-                        if proc.returncode is None:
-                            await utils.kill_and_wait(proc)
+                    for process in spawned:
+                        if process.returncode is None:
+                            await utils.kill_and_wait(process)
 
     async def test_cancelled_spawn_failure_is_consumed_without_loop_diagnostics(self) -> None:
         started, release = asyncio.Event(), asyncio.Event()
@@ -227,11 +227,11 @@ class GitProcessOutputTests(unittest.IsolatedAsyncioTestCase):
             spawned: list[asyncio.subprocess.Process] = []
 
             async def failing_reader_launch(*args, **kwargs):
-                proc = await launch(*args, **kwargs)
-                spawned.append(proc)
-                assert proc.stdout is not None
-                proc.stdout.read = mock.AsyncMock(side_effect=OSError("fixture read failed"))
-                return proc
+                process = await launch(*args, **kwargs)
+                spawned.append(process)
+                assert process.stdout is not None
+                process.stdout.read = mock.AsyncMock(side_effect=OSError("fixture read failed"))
+                return process
 
             with mock.patch.object(git, "create_captured_subprocess", failing_reader_launch):
                 with self.assertRaisesRegex(OSError, "fixture read failed"):
