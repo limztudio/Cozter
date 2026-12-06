@@ -165,6 +165,19 @@ class TelegramShutdownTests(unittest.IsolatedAsyncioTestCase):
         app.shutdown.assert_awaited_once()
         self.assertEqual(bot._stop_daemon_services.await_count, 2)
 
+    async def test_updates_without_chat_or_message_are_ignored_safely(self):
+        bot = TelegramBot("fixture-token", ["1"])
+        missing_chat = SimpleNamespace(effective_user=SimpleNamespace(id=1, full_name="u"), effective_chat=None, message=None)
+        self.assertIsNone(bot._build_context(missing_chat, text="hi"))
+        await bot._reply_file_error(missing_chat, "ignored")
+        missing_message = SimpleNamespace(
+            effective_user=SimpleNamespace(id=1, full_name="u"),
+            effective_chat=SimpleNamespace(id=1),
+            message=None,
+        )
+        await bot._on_text(missing_message, None)
+        await bot._on_file(missing_message, None)
+
 
 if __name__ == "__main__":
     unittest.main()

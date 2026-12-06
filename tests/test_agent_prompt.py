@@ -406,6 +406,21 @@ class SessionResponseTests(unittest.TestCase):
         self.assertIn("saved", saved)
         self.assertIn("[Attachment: report.png]", saved)
 
+    def test_symlinked_workspace_keeps_clean_relative_attachment_path(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            real_ws = Path(root, "real")
+            link_ws = Path(root, "link")
+            real_ws.mkdir()
+            try:
+                link_ws.symlink_to(real_ws, target_is_directory=True)
+            except (NotImplementedError, OSError) as exc:
+                self.skipTest(f"directory symlinks unavailable: {exc}")
+            (real_ws / "report.png").write_bytes(b"png")
+            result = self._result("saved")
+            result.events.append(agent.ChatEvent(kind="attachment", content="report.png"))
+            saved = agent._format_session_response(result, str(link_ws))
+            self.assertIn("[Attachment: report.png]", saved)
+
 
 class FormatUsageTests(unittest.TestCase):
     def test_none_and_empty_return_none(self) -> None:

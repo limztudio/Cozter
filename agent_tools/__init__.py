@@ -40,6 +40,7 @@ import logging
 import os
 import pkgutil
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -131,16 +132,26 @@ def _load_subpackage(subpackage: str, *, mark_as_plugin: bool) -> None:
                     tool.is_plugin = True
 
 
-_load_subpackage("builtin", mark_as_plugin=False)
+_DEFER_TOOL_LOAD = bool(sys.argv and sys.argv[0] == "-m")
+_TOOLS_LOADED = False
+_TOOLS_LOAD_LOCK = threading.Lock()
+_LAZY_TOOL_EXPORTS = frozenset({
+    "_TOOLS",
+    "TOOLS_BY_NAME",
+    "TOOL_SCHEMA",
+    "AUTO_TOOL_SCHEMA",
+    "READ_ONLY_TOOL_SCHEMA",
+    "SKILL_TOOL_SCHEMA",
+    "DIAGNOSTIC_READ_TOOL_SCHEMA",
+})
 
-# Defer plugin imports under ``python -m``.
-if not sys.argv or sys.argv[0] != "-m":
-    _load_subpackage("plugins", mark_as_plugin=True)
-
-_TOOLS: tuple[AgentTool, ...] = tuple(
-    sorted(AgentTool.registry, key=lambda tool: (tool.order, tool.name))
-)
-TOOLS_BY_NAME: dict[str, AgentTool] = {tool.name: tool for tool in _TOOLS}
+_TOOLS: tuple[AgentTool, ...]
+TOOLS_BY_NAME: dict[str, AgentTool]
+TOOL_SCHEMA: list[dict[str, Any]]
+AUTO_TOOL_SCHEMA: list[dict[str, Any]]
+READ_ONLY_TOOL_SCHEMA: list[dict[str, Any]]
+SKILL_TOOL_SCHEMA: list[dict[str, Any]]
+DIAGNOSTIC_READ_TOOL_SCHEMA: list[dict[str, Any]]
 
 READ_ONLY_TOOL_NAMES: frozenset[str] = frozenset({
     "read_file",
@@ -192,25 +203,51 @@ def _filtered_tool_schema(
     ]
 
 
-TOOL_SCHEMA: list[dict[str, Any]] = [
-    {"type": "function", "function": tool.schema} for tool in _TOOLS
-]
+def _ensure_tools_loaded() -> None:
+    """Load tools on first registry use when deferred under ``-m``."""
+    global _TOOLS_LOADED, _TOOLS, TOOLS_BY_NAME, TOOL_SCHEMA
+    global AUTO_TOOL_SCHEMA, READ_ONLY_TOOL_SCHEMA, SKILL_TOOL_SCHEMA
+    global DIAGNOSTIC_READ_TOOL_SCHEMA
+    if _TOOLS_LOADED:
+        return
+    with _TOOLS_LOAD_LOCK:
+        if _TOOLS_LOADED:
+            return
+        _load_subpackage("builtin", mark_as_plugin=False)
+        if not _DEFER_TOOL_LOAD:
+            _load_subpackage("plugins", mark_as_plugin=True)
+        registered = tuple(
+            sorted(AgentTool.registry, key=lambda tool: (tool.order, tool.name))
+        )
+        _TOOLS = registered
+        TOOLS_BY_NAME = {tool.name: tool for tool in registered}
+        TOOL_SCHEMA = [
+            {"type": "function", "function": tool.schema}
+            for tool in registered
+        ]
+        AUTO_TOOL_SCHEMA = _filtered_tool_schema(registered, _is_auto_allowed)
+        READ_ONLY_TOOL_SCHEMA = _filtered_tool_schema(
+            registered, _is_confirm_read_only,
+        )
+        SKILL_TOOL_SCHEMA = _filtered_tool_schema(
+            registered,
+            lambda tool: (
+                tool.name in SKILL_TOOL_NAMES
+                and _is_confirm_read_only(tool)
+            ),
+        )
+        DIAGNOSTIC_READ_TOOL_SCHEMA = _filtered_tool_schema(
+            registered,
+            lambda tool: (
+                tool.name in DIAGNOSTIC_READ_TOOL_NAMES
+                and _is_confirm_read_only(tool)
+            ),
+        )
+        _TOOLS_LOADED = True
 
-AUTO_TOOL_SCHEMA: list[dict[str, Any]] = _filtered_tool_schema(
-    _TOOLS, _is_auto_allowed,
-)
 
-READ_ONLY_TOOL_SCHEMA: list[dict[str, Any]] = _filtered_tool_schema(
-    _TOOLS, _is_confirm_read_only,
-)
-
-SKILL_TOOL_SCHEMA: list[dict[str, Any]] = _filtered_tool_schema(
-    _TOOLS, lambda tool: tool.name in SKILL_TOOL_NAMES and _is_confirm_read_only(tool),
-)
-
-DIAGNOSTIC_READ_TOOL_SCHEMA: list[dict[str, Any]] = _filtered_tool_schema(
-    _TOOLS, lambda tool: tool.name in DIAGNOSTIC_READ_TOOL_NAMES and _is_confirm_read_only(tool),
-)
+if not _DEFER_TOOL_LOAD:
+    _ensure_tools_loaded()
 
 
 _EmitFunc = Callable[[dict], None]
@@ -324,6 +361,7 @@ async def execute_tool(
         name = ""
     if not isinstance(args, dict):
         args = {}
+    _ensure_tools_loaded()
     tool = TOOLS_BY_NAME.get(name)
 
     emit({
@@ -528,6 +566,7 @@ def summarize_tool_use(name: str, args: dict) -> str:
         return ""
     if not isinstance(args, dict):
         args = {}
+    _ensure_tools_loaded()
     tool = TOOLS_BY_NAME.get(name)
     return tool.summarize(args) if tool else name
 
@@ -541,6 +580,7 @@ def cli_plugin_prelude() -> str:
     receive typed tool definitions can still call plugins through
     their built-in ``bash`` / shell tool.
     """
+    _ensure_tools_loaded()
     plugins = [tool for tool in _TOOLS if tool.is_plugin]
     if not plugins:
         return ""
@@ -594,3 +634,14 @@ __all__ = [
     "skill_planning_scope",
     "tool_signature",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LAZY_TOOL_EXPORTS:
+        _ensure_tools_loaded()
+        return globals()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | _LAZY_TOOL_EXPORTS)

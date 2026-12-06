@@ -469,7 +469,7 @@ class TelegramBot(BotPlatform):
     async def _on_text(
         self, update: Update, _context: ContextTypes.DEFAULT_TYPE,
     ) -> None:
-        if not self._precheck(update):
+        if not self._precheck(update) or update.message is None:
             return
         text = (update.message.text or "").strip()
         ctx = self._build_context(update, text=text)
@@ -489,6 +489,8 @@ class TelegramBot(BotPlatform):
         if not self._precheck(update):
             return
         message = update.message
+        if message is None:
+            return
         caption = (message.caption or "").strip()
         ctx = self._build_context(update, text=caption)
         if ctx is None or await self._dispatch_known_command_text(ctx):
@@ -620,7 +622,7 @@ class TelegramBot(BotPlatform):
         args: str = "",
         attachment: AttachmentInfo | None = None,
     ) -> BotContext | None:
-        if not update.effective_user:
+        if not update.effective_user or not update.effective_chat:
             return None
         return self.make_context(
             update.effective_user.id,

@@ -11,7 +11,7 @@ import unittest
 
 
 class LazyToolHttpImportTests(unittest.TestCase):
-    def run_fresh(self, source):
+    def run_fresh(self, source, *, check_empty_stderr: bool = False):
         env = os.environ.copy()
         env["PYTHONPATH"] = os.pathsep.join(
             entry for entry in (str(Path(__file__).resolve().parents[2]),
@@ -24,6 +24,8 @@ class LazyToolHttpImportTests(unittest.TestCase):
                 timeout=10,
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        if check_empty_stderr:
+            self.assertEqual(result.stderr, "")
         return result.stdout
 
     def test_cli_mode_keeps_all_builtins_schemas_dispatch_and_permissions(self):
@@ -53,6 +55,11 @@ class LazyToolHttpImportTests(unittest.TestCase):
         """)
 
     def test_skill_command_help_stays_cold_and_does_not_create_workspace_state(self):
+        env = os.environ.copy()
+        env["PYTHONPATH"] = os.pathsep.join(
+            entry for entry in (str(Path(__file__).resolve().parents[2]),
+                                env.get("PYTHONPATH", "")) if entry
+        )
         for name in ("list_skills", "read_skill"):
             with self.subTest(tool=name):
                 output = self.run_fresh(f"""
@@ -64,8 +71,18 @@ class LazyToolHttpImportTests(unittest.TestCase):
                     assert not pathlib.Path('.cozter').exists()
                     assert 'aiohttp' not in sys.modules
                     assert 'Cozter.skills' not in sys.modules
-                """)
+                    assert 'Cozter.agent_tools.builtin.bash' not in sys.modules
+                """, check_empty_stderr=True)
                 self.assertEqual(json.loads(output)["name"], name)
+                with tempfile.TemporaryDirectory() as directory:
+                    direct = subprocess.run(
+                        [sys.executable, "-B", "-m", f"Cozter.agent_tools.builtin.{name}", "--help"],
+                        cwd=directory, env=env, capture_output=True, text=True,
+                        encoding="utf-8", timeout=10,
+                    )
+                self.assertEqual(direct.returncode, 0, direct.stderr)
+                self.assertEqual(direct.stderr, "")
+                self.assertEqual(json.loads(direct.stdout)["name"], name)
 
     def test_skill_command_list_and_read_preserve_unicode(self):
         for name in ("list_skills", "read_skill"):

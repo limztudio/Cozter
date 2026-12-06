@@ -466,6 +466,12 @@ class BotCommandTests(unittest.TestCase):
         self._run(self.bot.cmd_permission(ctx))
         self.assertTrue(self.bot.replies)
 
+    def test_colony_handles_non_positive_interval_safely(self) -> None:
+        with mock.patch.object(workspace, "get_colony_interval", return_value=0):
+            self._run(self.bot.cmd_colony(self._ctx()))
+        self.assertIn("Compactions since last pass: 0/0", self._last())
+        self.assertIn("Compactions until next pass: 0", self._last())
+
 
 if __name__ == "__main__":
     unittest.main()

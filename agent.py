@@ -4047,7 +4047,7 @@ async def _run_flexible(
 async def run(
     prompt: str,
     workspace_path: str,
-    user_id: int,
+    user_id: int | str,
     model: str | None = None,
     summary_model: str | None = None,
     approval: str = "auto",
@@ -4623,7 +4623,7 @@ def _log_interrupted_turn(turn: _TurnTrace) -> None:
 async def _run_turn(
     prompt: str,
     workspace_path: str,
-    user_id: int,
+    user_id: int | str,
     model: str | None = None,
     summary_model: str | None = None,
     approval: str = "auto",
@@ -4740,7 +4740,7 @@ async def _run_turn_impl(
     turn: _TurnTrace,
     prompt: str,
     workspace_path: str,
-    user_id: int,
+    user_id: int | str,
     model: str | None = None,
     summary_model: str | None = None,
     approval: str = "auto",
@@ -5207,7 +5207,7 @@ def _format_session_response(
                 _workspace_candidate_path(event.content, workspace_path),
             )
             if is_path_within(path, ws_real):
-                path = os.path.relpath(path, workspace_path)
+                path = os.path.relpath(path, ws_real)
         except (OSError, ValueError):
             path = event.content
         attachment_parts.append(f"[Attachment: {path}]")

@@ -2608,10 +2608,11 @@ class BotPlatform(ABC):
         items = colony.get_items(ws)
         count = colony.get_compact_count(ws)
         interval = workspace.get_colony_interval(ws)
-        until = interval - (count % interval) if interval > 0 else 0
+        remainder = count % interval if interval > 0 else 0
+        until = interval - remainder if interval > 0 else 0
         lines = [
             f"Colony items: {len(items)}",
-            f"Compactions since last pass: {count % interval}/{interval}",
+            f"Compactions since last pass: {remainder}/{interval}",
             f"Compactions until next pass: {until}",
             "",
         ]
