@@ -616,15 +616,18 @@ catalog visibility alone does not guarantee generation access.
 Private or preview IDs can be added via `extra_models`
 (`{"meta": ["muse-spark-…"]}`); published Muse chat context is 1,048,576 tokens,
 overridable per model via `model_context_windows`.
-`meta_max_retries` (default 2) mirrors the other cloud retry knob.
+`meta_max_retries` (default 2) mirrors the other cloud retry knob. Long `meta`
+and `zai` coding turns share Cozter's automatic multi-segment continuation: up
+to 8 tool-enabled segments of 40 tool-call rounds each (320 total rounds per
+attempt) continue automatically when a segment limit is reached instead of
+stopping for a manual "continue", whereas `llama` stops at
+`llama_max_agent_turns` (default 60) with auto-continue disabled.
 
 `zai_max_retries` (default 2) mirrors the llama retry behavior for the cloud
 call. Z.ai generation has no imposed elapsed-time deadline. Select `zai`
 with `/agent`, pick a model with `/model` (default `glm-5.3`), and add private
-or regional GLM ids via `extra_models` (`{"zai": ["glm-…"]}`). Long z.ai
-coding turns automatically continue into another tool-enabled segment when
-Cozter's internal tool-call segment limit is reached, instead of stopping for
-a manual "continue". For documented GLM models with Z.ai's
+or regional GLM ids via `extra_models` (`{"zai": ["glm-…"]}`). For documented
+GLM models with Z.ai's
 preserved-thinking request contract, Cozter returns the exact opaque
 `reasoning_content` with the next tool result; that provider state is never
 shown in the chat reply. `glm-4.5v` remains selectable for text-only chat,
@@ -1011,7 +1014,10 @@ scripts or grant additional shell or filesystem permissions.
 Native CLI workers can also page the catalog with
 `python -m Cozter.agent_tools.builtin.list_skills '<JSON arguments>'` and load
 instructions with `python -m Cozter.agent_tools.builtin.read_skill '<JSON arguments>'`
-from the workspace.
+from the workspace. Under `python -m`, `Cozter.agent_tools` defers loading
+unrelated built-in tools, plugins, and HTTP transport modules until the shared
+registry is actually accessed, and `--help` prints the tool schema without
+creating `.cozter/` state.
 
 The Flexible planner sees the same catalog and can read selected instructions
 before choosing a workflow when its backend provides a reading interface.
@@ -1363,8 +1369,10 @@ in waves of at most four, preserving result order and durable barriers before
 writes. This flag does not change permissions. CLI plugin guidance identifies
 the same independent reads so native agents can group them with their own tools.
 Run any plugin module with `--help` to inspect its full argument schema without
-executing the plugin. Standalone plugins write UTF-8 to stdout and stderr,
-including when Windows redirects their output through a non-UTF-8 locale.
+executing the plugin. Direct `python -m` helper invocations defer loading the
+built-in/plugin registry and `aiohttp` until registry or HTTP use actually
+occurs, and standalone plugins write UTF-8 to stdout and stderr, including when
+Windows redirects their output through a non-UTF-8 locale.
 
 The default HTTP result budget is 4,000 characters. Plugin code can declare
 `max_result_chars` as a positive integer; the dispatcher limits it to 65,536
@@ -1861,9 +1869,12 @@ workspace-policy-disabled Copilot models out of the picker; a stored Copilot
 choice also uses `auto` until it appears in that workspace's fresh catalog.
 Claude Code has no safe non-interactive account catalog, so it keeps
 a curated list that `extra_models` can extend. Its picker offers standard
-aliases, `sonnet[1m]`/`opus[1m]`, and version pins. The [Claude model guide](https://code.claude.com/docs/en/model-config)
+aliases, `sonnet[1m]`/`opus[1m]`, and curated Fable, Haiku, Sonnet, and Opus
+version pins. The [Claude model guide](https://code.claude.com/docs/en/model-config)
 documents native 1M context for Fable 5.2/5.1/5, Mythos 5.2/5.1/5/Preview, Opus 4.7+, Sonnet 5+, and
-Haiku 5.5. Those pins use native capacity without redundant `[1m]` choices;
+Haiku 5.5; Cozter also recognizes those Mythos pins in capability and 1M context-window
+lookups when configured via `extra_models` or saved settings.
+Native 1M pins use full capacity without redundant `[1m]` choices;
 Opus/Sonnet 4.6 retain explicit long-context choices. `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`
 caps recognized long-context models at 200K. Bare aliases remain capacity-unknown;
 gateway or settings-specific limits can use `model_context_windows`.
@@ -1979,7 +1990,7 @@ those calls are also denied explicitly.
 `antigravity_cli` uses `--dangerously-skip-permissions --sandbox=false` for
 `full`, and native `--mode auto` for `auto`. Its planning mode is not a
 permission boundary, and enforced per-launch read-only/no-tools policies
-have not been verified in `1.5.4`. Cozter therefore refuses `confirm`/`deny`
+have not been verified for this CLI (first observed in `1.5.4`). Cozter therefore refuses `confirm`/`deny`
 Antigravity launches, excludes it from summary selection, and does not use it
 for restricted parallel helpers. It remains available for direct tasks and
 Flexible owners with `full`/`auto`; choose another supported backend for
@@ -1999,7 +2010,7 @@ The normal Z.ai fallback includes `glm-5.4`, the general endpoint's default
 `glm-5.3` model, and multimodal `glm-5.3-flash`/`glm-5.3-flashx`/`glm-5.3-flashx-legal`. A Coding Plan base URL
 omits FlashX variants from its fallback and surfaces `glm-5.4[1m]`, `glm-5.3[1m]`, and `glm-5.3-flash[1m]`, following
 the [GLM-5.4](https://docs.z.ai/devpack/latest-model) and [Flash/FlashX](https://docs.z.ai/guides/vlm/glm-5.3-flash) guides. Cozter maps `/effort` for
-both families to Z.ai's supported `low` / `high` / `max` reasoning levels, preserves
+GLM-5.4, GLM-5.3, Flash/FlashX, and their Coding Plan `[1m]` variants to Z.ai's supported `low` / `high` / `max` reasoning levels (normalizing the `[1m]` suffix internally for capability lookups while sending the selected model ID in requests), preserves
 their opaque reasoning state between tool calls, and enables their documented
 tool-call streaming.
 It filters Z.ai's known image, OCR, and audio-only IDs because those require
@@ -2126,7 +2137,7 @@ retain their native behavior.
 |---|---|---|
 | `codex` | Model-aware: 4–6 levels | `ultra` (Astra/Sol/Terra), `max` (Luna), or `xhigh` (others) |
 | `llama` | 4 levels; highest reserved for `100` | `payload["reasoning_effort"] = "high"` |
-| `meta` | Muse Wonder 1.0 and Standard Spark 1.3: 6 levels (`minimal` through `max`); older and Contributor models: 5 levels (`minimal` through `xhigh`) | `payload["reasoning_effort"] = "max"` for Wonder/standard 1.3; `xhigh` for older and Contributor models |
+| `meta` | Muse Wonder 1.0, Muse Ember 1.0, and Standard Spark 1.3: 6 levels (`minimal` through `max`); older and Contributor models: 5 levels (`minimal` through `xhigh`) | `payload["reasoning_effort"] = "max"` for Wonder/Ember/standard 1.3; `xhigh` for older and Contributor models |
 | `zai` | GLM-5.4 & GLM-5.3/Flash/FlashX/FlashX-Legal: `low` / `high` / `max`; GLM-5.2: `none` / `high` / `max`; other GLMs use documented thinking switches | `payload["reasoning_effort"] = "max"` for graded models |
 | `claude_code` | Model-aware: current Fable / Haiku 5.5 / Sonnet 5.5 / Sonnet 5 / Opus 4.7+ use 5 levels; Mythos Preview, Opus 4.6 and Sonnet 4.6 use 4; Opus 4.5, Haiku and older Sonnet pins use their defaults | `--effort max` for supported current models |
 | `copilot` | 7 levels (`none` through `max`) for an explicit model; `auto` delegates to Copilot | `--reasoning-effort max` for an explicit model; omitted for `auto` |
@@ -2227,7 +2238,9 @@ Cozter/
 │   ├── zai.py              Z.ai /api/paas/v4/chat/completions backend hooks
 │   └── meta.py             Meta Model API /v1/chat/completions backend hooks
 │
-└── agent_tools/          tool surface for HTTP backends + plugin registry
+└── agent_tools/          tool surface for HTTP backends + plugin registry (lazy `-m` loading)
+    ├── _http_types.py      lazy HTTP/resolver facade keeping `aiohttp` out of cold CLI imports
+    ├── _public_resolver.py public-IP-only DNS resolver for `web_fetch` and `http_request`
     ├── base.py             AgentTool ABC; path/argument validation, shared HTTP
     │                       helpers, and the shared fetch-cap PARTIAL footer
     ├── discovery.py        bounded whole-match pages with continuation offsets
