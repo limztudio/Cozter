@@ -14,6 +14,7 @@ from .utils import (
     has_managed_process_group,
     kill_and_wait,
     mark_process_group_leader,
+    settle_task,
 )
 
 ProcessCleanup = Callable[[asyncio.subprocess.Process], Awaitable[None]]
@@ -86,13 +87,7 @@ async def await_process_launch(
         return launch.result()
     except asyncio.CancelledError:
         cleanup = asyncio.create_task(reap_cancelled_process_launch(launch, cancel_cleanup))
-        while not cleanup.done():
-            try:
-                await asyncio.wait((cleanup,))
-            except asyncio.CancelledError:
-                # A second /stop must not interrupt ownership cleanup.
-                continue
-        cleanup.result()
+        await settle_task(cleanup, reraise_cancel=False)
         raise
 
 

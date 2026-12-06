@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Literal, TypedDict
 
+from ..execution_state import record_missing_native_session
 from ..utils import (
     clip_status_value,
     json_digest,
@@ -741,6 +742,12 @@ def apply_terminal_result_event(
     if event.get("is_error") or str(event.get("subtype", "")).startswith("error"):
         if error_message is None:
             error_message = event.get("error") or event.get("result")
+        record_missing_native_session(event.get("result"))
+        record_missing_native_session(error_message)
+        errors = event.get("errors")
+        if isinstance(errors, list):
+            for message in errors:
+                record_missing_native_session(message)
         record_backend_error(result, error_message)
         return
     text = event.get("result")

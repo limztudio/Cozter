@@ -257,7 +257,7 @@ from . import updater  # noqa: E402
 from .backends_bot import BotPlatform, create_platforms  # noqa: E402
 from .backends_bot.base import PlatformNotReadyError  # noqa: E402
 from .agent_tools.owned_worker import run_owned_worker  # noqa: E402
-from .utils import await_cancelled  # noqa: E402
+from .utils import await_cancelled, raise_task_errors, wait_all_settled  # noqa: E402
 
 MODULE_ROOT = os.path.dirname(__file__)
 LOG_DIR = os.path.join(MODULE_ROOT, ".log")
@@ -524,25 +524,13 @@ async def _settle_update_tasks(
     if not coros:
         return
     tasks = [asyncio.create_task(coro) for coro in coros]
-    pending = set(tasks)
-    interrupted: asyncio.CancelledError | None = None
-    while pending:
-        try:
-            _, pending = await asyncio.wait(pending)
-        except asyncio.CancelledError as error:
-            interrupted = error
-    errors: list[BaseException] = []
-    for task in tasks:
-        try:
-            task.result()
-        except BaseException as error:
-            errors.append(error)
-    if interrupted is not None:
-        errors.append(interrupted)
-    if len(errors) == 1:
-        raise errors[0]
-    if errors:
-        raise BaseExceptionGroup(error_message, errors)
+    interrupted = await wait_all_settled(tasks)
+    raise_task_errors(
+        tasks,
+        extra_errors=(interrupted,) if interrupted is not None else (),
+        include_cancelled=True,
+        message=error_message,
+    )
 
 
 async def _resume_update_intake(bots: list[BotPlatform]) -> None:
@@ -784,15 +772,7 @@ async def _cancel_platform_starts(tasks: list[asyncio.Task[Any]]) -> None:
     for task in tasks:
         if not task.done():
             task.cancel()
-    interrupted: asyncio.CancelledError | None = None
-    pending = {task for task in tasks if not task.done()}
-    while pending:
-        try:
-            # wait() retains child cleanup ownership if the caller receives
-            # another cancellation while an adapter is releasing resources.
-            _, pending = await asyncio.wait(pending)
-        except asyncio.CancelledError as error:
-            interrupted = error
+    interrupted = await wait_all_settled(tasks)
     for task in tasks:
         if not task.cancelled():
             task.exception()
@@ -803,15 +783,8 @@ async def _cancel_platform_starts(tasks: list[asyncio.Task[Any]]) -> None:
 async def _stop_platforms(bots: list[BotPlatform]) -> None:
     """Finish every platform's shutdown before replaying cancellation."""
     tasks = [asyncio.create_task(bot.stop()) for bot in reversed(bots)]
-    pending = set(tasks)
     interruptions: list[BaseException] = []
-    while pending:
-        try:
-            # Parent cancellation must not cancel a platform which is already
-            # releasing its owned consumers, durable state, and transport.
-            _, pending = await asyncio.wait(pending)
-        except asyncio.CancelledError as error:
-            interruptions.append(error)
+    await wait_all_settled(tasks, interruptions)
     for task in tasks:
         try:
             task.result()

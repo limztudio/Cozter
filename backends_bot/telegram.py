@@ -41,6 +41,7 @@ from .base import (
     ensure_upload_dir,
     is_http_url,
     reserve_upload_path,
+    retry_rate_limited,
     upload_limit_message,
 )
 from .formatting import (
@@ -332,32 +333,25 @@ class TelegramBot(BotPlatform):
         sleeps the server-requested ``retry_after`` before retrying.
         Non-rate-limit errors still fail fast after the photo fallback.
         """
-        last_exc: BaseException | None = None
-        for attempt in range(1, _TELEGRAM_SEND_MAX_ATTEMPTS + 1):
-            try:
-                with open(path, "rb") as file_handle:
-                    await sender(file_handle)
-                return
-            except Exception as exc:
-                last_exc = exc
-                parsed = _telegram_retry_delay(exc)
-                if parsed is None:
-                    raise
-                if attempt >= _TELEGRAM_SEND_MAX_ATTEMPTS:
-                    break
-                delay = parsed
-                logger.warning(
-                    "Telegram throttled upload of %s (attempt %d/%d); "
-                    "retrying in %.1fs: %s",
-                    os.path.basename(path),
-                    attempt,
-                    _TELEGRAM_SEND_MAX_ATTEMPTS,
-                    delay,
-                    exc,
-                )
-            await asyncio.sleep(delay)
-        assert last_exc is not None
-        raise last_exc
+        async def _upload() -> None:
+            with open(path, "rb") as file_handle:
+                await sender(file_handle)
+
+        await retry_rate_limited(
+            _upload,
+            max_attempts=_TELEGRAM_SEND_MAX_ATTEMPTS,
+            retry_delay=lambda exc, _attempt: _telegram_retry_delay(exc),
+            on_retry=lambda attempt, delay, exc: logger.warning(
+                "Telegram throttled upload of %s (attempt %d/%d); "
+                "retrying in %.1fs: %s",
+                os.path.basename(path),
+                attempt,
+                _TELEGRAM_SEND_MAX_ATTEMPTS,
+                delay,
+                exc,
+            ),
+            sleep_fn=asyncio.sleep,
+        )
 
     async def start(self) -> None:
         self.app = (

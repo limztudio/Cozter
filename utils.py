@@ -2,6 +2,8 @@
 
 import asyncio
 import contextlib
+import copy
+from contextvars import ContextVar
 import hashlib
 import inspect
 import json
@@ -36,6 +38,8 @@ _POST_EXIT_STREAM_DRAIN_TIMEOUT = 1.0
 _POST_EXIT_STREAM_DRAIN_BYTES = 8 * 1024 * 1024
 _PROCESS_EXIT_POLL_INTERVAL = 0.05
 _BackgroundResult = TypeVar("_BackgroundResult")
+_ContextValue = TypeVar("_ContextValue")
+_TaskResult = TypeVar("_TaskResult")
 _BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
 
@@ -284,20 +288,113 @@ async def await_cancelled(task: Awaitable[object]) -> None:
         await task
 
 
-async def cancel_and_settle(task: asyncio.Task) -> None:
-    """Cancel once and retain ownership through repeated caller cancellation."""
-    if not task.done():
-        task.cancel()
+@contextlib.contextmanager
+def contextvar_scope(
+    var: ContextVar[_ContextValue],
+    value: _ContextValue,
+) -> Iterator[None]:
+    """Set *var* for one block and always reset it."""
+    token = var.set(value)
+    try:
+        yield
+    finally:
+        var.reset(token)
+
+
+async def _wait_task_done(task: asyncio.Task[Any]) -> asyncio.CancelledError | None:
     interrupted: asyncio.CancelledError | None = None
     while not task.done():
         try:
             await asyncio.wait((task,))
         except asyncio.CancelledError as exc:
-            interrupted = exc
+            if interrupted is None:
+                interrupted = exc
+    return interrupted
+
+
+async def cancel_and_settle(
+    task: asyncio.Task[Any],
+    reason: str | None = None,
+    *,
+    reraise_cancel: bool = True,
+) -> None:
+    """Cancel once and retain ownership through repeated caller cancellation."""
+    cancelling = getattr(task, "cancelling", None)
+    if not task.done() and (cancelling is None or not cancelling()):
+        if reason is None:
+            task.cancel()
+        else:
+            task.cancel(reason)
+    interrupted = await _wait_task_done(task)
     with contextlib.suppress(asyncio.CancelledError):
         task.exception()
-    if interrupted is not None:
+    if interrupted is not None and reraise_cancel:
         raise interrupted
+
+
+async def settle_task(
+    task: asyncio.Task[_TaskResult],
+    *,
+    reraise_cancel: bool = True,
+) -> _TaskResult:
+    """Wait until *task* finishes without cancelling it on caller cancellation."""
+    interrupted = await _wait_task_done(task)
+    if interrupted is not None and reraise_cancel:
+        with contextlib.suppress(asyncio.CancelledError):
+            task.exception()
+        raise interrupted
+    return task.result()
+
+
+async def wait_all_settled(
+    tasks: Iterable[asyncio.Task[Any]],
+    interruptions: list[BaseException] | None = None,
+) -> asyncio.CancelledError | None:
+    """Wait until every task finishes without letting cancel abort teardown."""
+    pending = [task for task in tasks if not task.done()]
+    first_interrupted: asyncio.CancelledError | None = None
+    while pending:
+        try:
+            _, still_pending = await asyncio.wait(pending)
+        except asyncio.CancelledError as exc:
+            if first_interrupted is None:
+                first_interrupted = exc
+            if interruptions is not None:
+                interruptions.append(exc)
+            pending = [task for task in pending if not task.done()]
+        else:
+            pending = [task for task in still_pending if not task.done()]
+    return first_interrupted
+
+
+def raise_task_errors(
+    tasks: Iterable[asyncio.Task[Any]],
+    *,
+    extra_errors: Iterable[BaseException] = (),
+    include_cancelled: bool = False,
+    message: str = "Background tasks failed",
+) -> None:
+    """Propagate errors raised by settled tasks plus any interruptions."""
+    errors: list[BaseException] = []
+    for task in tasks:
+        if task.cancelled():
+            if include_cancelled:
+                try:
+                    task.result()
+                except BaseException as error:
+                    errors.append(error)
+            continue
+        exc = task.exception()
+        if exc is not None:
+            errors.append(exc)
+    errors.extend(extra_errors)
+    if len(errors) == 1:
+        raise errors[0]
+    if errors:
+        exc_errors = [exc for exc in errors if isinstance(exc, Exception)]
+        if len(exc_errors) == len(errors):
+            raise ExceptionGroup(message, exc_errors)
+        raise BaseExceptionGroup(message, errors)
 
 
 def ensure_lock(
@@ -718,6 +815,42 @@ def load_json_object(
         return data
     (log or logger).warning("Ignoring non-object %s (%s)", label, path)
     return {}
+
+
+JsonCacheEntry = tuple[int | None, int | None, str, dict[str, Any]]
+
+
+def load_cached_json_object(
+    path: str,
+    label: str,
+    log: logging.Logger | None,
+    cache: dict[str, JsonCacheEntry],
+    *,
+    stat_fn: Callable[[str], tuple[int | None, int | None]] = stat_mtime_size,
+    digest_fn: Callable[[str], tuple[bytes, str] | None] = read_bytes_digest,
+    load_fn: Callable[..., dict[str, Any]] = load_json_object,
+) -> dict[str, Any]:
+    """Load a JSON object with stamp-and-digest caching in *cache*."""
+    mtime_ns, size = stat_fn(path)
+    cached = cache.get(path)
+    snapshot = digest_fn(path)
+    if (
+        cached is not None
+        and cached[0] == mtime_ns
+        and cached[1] == size
+        and snapshot is not None
+        and snapshot[1] == cached[2]
+    ):
+        return copy.deepcopy(cached[3])
+    data = load_fn(
+        path, label, log,
+        raw=snapshot[0] if snapshot is not None else None,
+    )
+    if snapshot is not None and mtime_ns is not None:
+        cache[path] = (mtime_ns, size, snapshot[1], copy.deepcopy(data))
+    else:
+        cache.pop(path, None)
+    return data
 
 
 def json_digest(value: object) -> str:

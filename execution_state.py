@@ -25,7 +25,7 @@ from typing import Any
 import uuid
 import weakref
 
-from .utils import fsync_directory, json_digest, validate_json_nesting
+from .utils import contextvar_scope, fsync_directory, json_digest, settle_task, validate_json_nesting
 
 logger = logging.getLogger(__name__)
 _MAX_STATE_BYTES = 64 * 1024 * 1024
@@ -113,16 +113,6 @@ def _finite_json_float(value: str) -> float:
     if not math.isfinite(number):
         raise ValueError("backend continuation contains a nonfinite number")
     return number
-
-
-async def _settle(task: asyncio.Task) -> Any:
-    """Finish an owned atomic write even if cancellation is repeated."""
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            continue
-    return task.result()
 
 
 def _copy_json_values(values: dict[str, Any]) -> dict[str, Any]:
@@ -256,21 +246,13 @@ class ExecutionRecord:
             await self.flush()
 
         task = asyncio.create_task(snapshot_and_write(), name="save-execution-state")
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            await _settle(task)
-            raise
+        await settle_task(task)
 
     async def flush(self) -> None:
         writer = self._writer
         if writer is None:
             return
-        try:
-            await asyncio.shield(writer)
-        except asyncio.CancelledError:
-            await _settle(writer)
-            raise
+        await settle_task(writer)
 
     async def reload(self) -> None:
         """Refresh a flushed record while its caller owns the record lease."""
@@ -461,11 +443,7 @@ class Execution:
                     raise result
 
         task = asyncio.create_task(finish(), name="flush-execution-state")
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            await _settle(task)
-            raise
+        await settle_task(task)
 
     async def native_record(
         self, identity: dict[str, Any], job_record: ExecutionRecord,
@@ -604,11 +582,8 @@ def bind_conversation(session_id: str) -> None:
 @contextmanager
 def suspended_run():
     """Keep nested routing/summary calls out of a worker's native session."""
-    token = _RUN.set(None)
-    try:
+    with contextvar_scope(_RUN, None):
         yield
-    finally:
-        _RUN.reset(token)
 
 
 async def record(name: str) -> ExecutionRecord | None:
@@ -649,20 +624,13 @@ async def discard_execution(workspace_path: str, execution_id: str) -> None:
     task = asyncio.create_task(asyncio.to_thread(
         _discard_owned_directory, workspace_path, "executions", execution_id,
     ), name="discard-execution-state")
-    try:
-        await asyncio.shield(task)
-    except asyncio.CancelledError:
-        await _settle(task)
-        raise
+    await settle_task(task)
 
 
 @contextmanager
 def worker_scope(scope: str):
-    token = _WORKER.set(scope)
-    try:
+    with contextvar_scope(_WORKER, scope):
         yield
-    finally:
-        _WORKER.reset(token)
 
 
 @asynccontextmanager
@@ -746,10 +714,6 @@ async def backend_scope(
                             await execution.publish_native_head(state, head, expected)
 
                     task = asyncio.create_task(finish(), name="flush-backend-state")
-                    try:
-                        await asyncio.shield(task)
-                    except asyncio.CancelledError:
-                        await _settle(task)
-                        raise
+                    await settle_task(task)
             finally:
                 _RUN.reset(token)

@@ -39,6 +39,7 @@ from .base import (
     bounded_retry_delay,
     download_http_file,
     reserve_upload_path,
+    retry_rate_limited,
     upload_limit_message,
     upload_size_exceeds_limit,
 )
@@ -154,28 +155,20 @@ async def _call_slack_with_retry(description: str, method, **kwargs):
     server-requested ``Retry-After`` is slept before retrying (bounded
     attempts); any other API error is re-raised immediately.
     """
-    last_exc: SlackApiError | None = None
-    for attempt in range(1, _SLACK_SEND_MAX_ATTEMPTS + 1):
-        try:
-            return await method(**kwargs)
-        except SlackApiError as exc:
-            last_exc = exc
-            parsed = _slack_retry_delay(exc)
-            if parsed is None:
-                raise
-            if attempt >= _SLACK_SEND_MAX_ATTEMPTS:
-                break
-            delay = parsed
-            logger.warning(
-                "Slack throttled %s (attempt %d/%d); retrying in %.1fs",
-                description,
-                attempt,
-                _SLACK_SEND_MAX_ATTEMPTS,
-                delay,
-            )
-        await asyncio.sleep(delay)
-    assert last_exc is not None
-    raise last_exc
+    return await retry_rate_limited(
+        lambda: method(**kwargs),
+        max_attempts=_SLACK_SEND_MAX_ATTEMPTS,
+        retry_delay=lambda exc, _attempt: _slack_retry_delay(exc),
+        on_retry=lambda attempt, delay, _exc: logger.warning(
+            "Slack throttled %s (attempt %d/%d); retrying in %.1fs",
+            description,
+            attempt,
+            _SLACK_SEND_MAX_ATTEMPTS,
+            delay,
+        ),
+        error_types=SlackApiError,
+        sleep_fn=asyncio.sleep,
+    )
 
 
 def _fence_open(line: str) -> tuple[str, str] | None:

@@ -11,19 +11,22 @@ Each ``<schedule_dict>``:
     {id, days, time, command, created, chat_id, user_id, platform_id, last_fired?}
 """
 
-import copy
 import logging
 import uuid
 from datetime import datetime, time as dt_time
 from typing import TypeAlias
 
 from . import workspace as workspace_mod
-from .utils import load_json_object
-from .utils import parse_decimal_int
-from .utils import read_bytes_digest
-from .utils import save_json_object
-from .utils import stat_mtime_size
-from .utils import try_parse_int
+from .utils import (
+    JsonCacheEntry,
+    load_cached_json_object,
+    load_json_object,
+    parse_decimal_int,
+    read_bytes_digest,
+    save_json_object,
+    stat_mtime_size,
+    try_parse_int,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +46,7 @@ def _path(workspace: str) -> str:
     return workspace_mod.workspace_state_path(workspace, SCHEDULES_FILE)
 
 
-_SCHEDULES_CACHE: dict[str, tuple[int | None, int | None, str, dict]] = {}
+_SCHEDULES_CACHE: dict[str, JsonCacheEntry] = {}
 
 
 def _load_all(workspace: str) -> dict:
@@ -53,20 +56,10 @@ def _load_all(workspace: str) -> dict:
     scheduler tick re-reads this file for every active (user, workspace)
     pair every 30s, and most ticks change nothing.
     """
-    path = _path(workspace)
-    mtime_ns, size = stat_mtime_size(path)
-    cached = _SCHEDULES_CACHE.get(path)
-    snapshot = read_bytes_digest(path)
-    if (cached is not None and cached[0] == mtime_ns and cached[1] == size
-            and snapshot is not None and snapshot[1] == cached[2]):
-        return copy.deepcopy(cached[3])
-    data = load_json_object(path, "schedules file", logger,
-                            raw=snapshot[0] if snapshot is not None else None)
-    if snapshot is not None and mtime_ns is not None:
-        _SCHEDULES_CACHE[path] = (mtime_ns, size, snapshot[1], copy.deepcopy(data))
-    else:
-        _SCHEDULES_CACHE.pop(path, None)
-    return data
+    return load_cached_json_object(
+        _path(workspace), "schedules file", logger, _SCHEDULES_CACHE,
+        stat_fn=stat_mtime_size, digest_fn=read_bytes_digest, load_fn=load_json_object,
+    )
 
 
 def _save_all(workspace: str, data: dict) -> None:

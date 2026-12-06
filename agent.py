@@ -13,7 +13,7 @@ import os
 import re
 import stat
 import weakref
-from collections.abc import Awaitable, Callable, Iterable, Iterator
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -52,6 +52,7 @@ from .utils import (
     json_digest,
     kill_and_wait,
     run_internal_backend,
+    settle_task,
     take_recent_lines,
     terminate_process_group_async,
     wait_for_process_exit,
@@ -96,6 +97,13 @@ def _current_task_or_none() -> asyncio.Task | None:
     except RuntimeError:
         # Loop may not exist yet when a sync caller builds a budget.
         return None
+
+
+def _latest_turn_event(events: list[ChatEvent], *kinds: str) -> str:
+    for event in reversed(events):
+        if event.kind in kinds and event.content.strip():
+            return event.content
+    return ""
 
 
 @dataclass
@@ -164,16 +172,10 @@ class TurnBudget:
         additions = turn.injected[:_CONTINUATION_CHECKPOINT_ITEMS]
         if not pending:
             pending = [_DEFAULT_PENDING_SCOPE]
-        streamed = next((
-            event.content for event in reversed(turn.events)
-            if event.kind == "text" and event.content.strip()
-        ), "")
+        streamed = _latest_turn_event(turn.events, "text")
         if streamed == self.latest_draft:
             streamed = ""
-        activity = next((
-            event.content for event in reversed(turn.events)
-            if event.kind in ("tool", "file") and event.content.strip()
-        ), "")
+        activity = _latest_turn_event(turn.events, "tool", "file")
         values = [value for pair in reports for value in pair] + pending + additions + [
             turn.prompt,
             self.latest_draft,
@@ -248,17 +250,11 @@ class TurnBudget:
         elif self.latest_draft:
             sections.append("Latest completed draft:\n" +
                             flexible.bounded_draft_excerpt(self.latest_draft))
-        streamed = next((
-            event.content for event in reversed(turn.events)
-            if event.kind == "text" and event.content.strip()
-        ), "")
+        streamed = _latest_turn_event(turn.events, "text")
         if streamed and streamed != self.latest_draft:
             sections.append("Latest streamed output (unverified):\n" +
                             flexible.bounded_draft_excerpt(streamed, limit=1200))
-        activity = next((
-            event.content for event in reversed(turn.events)
-            if event.kind in ("tool", "file") and event.content.strip()
-        ), "")
+        activity = _latest_turn_event(turn.events, "tool", "file")
         if activity:
             sections.append("Last activity before stopping:\n" +
                             _truncate_context_text(activity, INTERRUPTED_TURN_ACTIVITY_CHARS))
@@ -3131,6 +3127,17 @@ async def _run_flexible(
             queue[0].tier, len(initial_items), sum(item["state"] != "complete" for item in initial_items),
         )
 
+    def add_budget_pending(instruction: str) -> None:
+        if budget is not None:
+            scope = _checkpoint_scope(instruction, request)
+            if scope not in budget.pending:
+                budget.pending.append(scope)
+
+    def reset_worker_attempt(key: str) -> None:
+        worker_outputs.pop(key, None)
+        restored_outputs.discard(key)
+        retained_worker_reports.discard(key)
+
     async def save_progress() -> None:
         if saved_plan is None:
             return
@@ -3748,10 +3755,7 @@ async def _run_flexible(
             if (lease is not None and not sub_result.error and not sub_result.continuation_reason
                     and not worker_awaiting and not sub_result.detached_tasks):
                 key = str(done)
-                if budget is not None:
-                    scope = _checkpoint_scope(task.instruction, request)
-                    if scope not in budget.pending:
-                        budget.pending.append(scope)
+                add_budget_pending(task.instruction)
                 if "lease_round" not in cached_output:
                     rounds = lease_rounds.get(key, 0)
                     if rounds >= flexible.MAX_TIER_LEASES:
@@ -3785,13 +3789,8 @@ async def _run_flexible(
                     helper_result.usage = usage_totals or None
                     return helper_result, False
                 await save_progress()
-                worker_outputs.pop(key, None)
-                restored_outputs.discard(key)
-                retained_worker_reports.discard(key)
-                if budget is not None:
-                    scope = _checkpoint_scope(task.instruction, request)
-                    if scope not in budget.pending:
-                        budget.pending.append(scope)
+                reset_worker_attempt(key)
+                add_budget_pending(task.instruction)
                 await save_progress()
                 break
 
@@ -3800,10 +3799,7 @@ async def _run_flexible(
                     and not sub_result.continuation_reason and not worker_awaiting
                     and not sub_result.detached_tasks):
                 next_tier = flexible.next_tier(task.tier)
-                if budget is not None:
-                    scope = _checkpoint_scope(task.instruction, request)
-                    if scope not in budget.pending:
-                        budget.pending.append(scope)
+                add_budget_pending(task.instruction)
                 if next_tier is None:
                     return await hold_current(
                         "Flexible reasoning escalation exhausted at high; the current task remains unfinished.",
@@ -3821,9 +3817,7 @@ async def _run_flexible(
                     owner_reason=(f"Escalated to {next_tier}: {escalation.reason}"
                                   if owner_mode else plan.owner_reason),
                 )
-                worker_outputs.pop(str(done), None)
-                restored_outputs.discard(str(done))
-                retained_worker_reports.discard(str(done))
+                reset_worker_attempt(str(done))
                 performance_logger.info(
                     "stage=flexible_routing event=escalate tier=%s next_tier=%s worker_index=%d",
                     task.tier, next_tier, done + 1,
@@ -3855,13 +3849,8 @@ async def _run_flexible(
                         ),
                     )
                 owner_followup_rounds[str(done)] = followup_rounds
-                if budget is not None:
-                    scope = _checkpoint_scope(task.instruction, request)
-                    if scope not in budget.pending:
-                        budget.pending.append(scope)
-                worker_outputs.pop(str(done), None)
-                restored_outputs.discard(str(done))
-                retained_worker_reports.discard(str(done))
+                add_budget_pending(task.instruction)
+                reset_worker_attempt(str(done))
                 interim_followups.pop(str(done), None)
                 await save_progress()
                 await status("flexible: the same owner is completing newly discovered obligations")
@@ -3905,9 +3894,7 @@ async def _run_flexible(
                     if any(not item["resolved"] for item in obligations):
                         reports.pop()
                         previous_draft = flexible.bounded_draft_excerpt(report)
-                        worker_outputs.pop(str(done), None)
-                        restored_outputs.discard(str(done))
-                        retained_worker_reports.discard(str(done))
+                        reset_worker_attempt(str(done))
                         interim_followups.pop(str(done), None)
                         await save_progress()
                         await status("flexible: the same owner is continuing the next saved obligation page")
@@ -4176,14 +4163,41 @@ def _resolve_summary_model(
     return summary_model
 
 
-async def _settle_detached_operation(task: asyncio.Task[_StageResult]) -> _StageResult:
-    """Keep ownership of a provider operation through repeated cancellation."""
-    while not task.done():
-        try:
-            await asyncio.wait((task,))
-        except asyncio.CancelledError:
-            continue
-    return task.result()
+async def _persist_turn_log_with_native_snapshot(
+    turn: "_TurnTrace",
+    workspace_path: str,
+    session_id: str,
+    prompt_text: str,
+    result: AgentResult,
+    execution: execution_state.Execution | None,
+) -> dict | None:
+    logged_native_data: dict | None = None
+
+    def _log_and_snapshot() -> bool:
+        nonlocal logged_native_data
+        logged = _log_to_session(workspace_path, session_id, prompt_text, result)
+        if logged and execution is not None and execution.native_request_deliveries():
+            # Capture our exact pair while holding the session write lock.
+            # A detached completion can append as soon as that lock releases.
+            logged_native_data = session.load_session(workspace_path, session_id)
+        return logged
+
+    turn.logged_normally = await _persist_session_write(
+        workspace_path, _log_and_snapshot,
+    )
+    return logged_native_data
+
+
+async def _run_session_write_task(
+    turn: "_TurnTrace",
+    workspace_path: str,
+    name: str,
+    operation: Coroutine[Any, Any, bool],
+) -> None:
+    turn.normal_log_task = create_background_task(operation, name=name, log=logger)
+    _track_session_write_task(workspace_path, turn.normal_log_task)
+    await asyncio.wait((turn.normal_log_task,))
+    turn.normal_log_task.result()
 
 
 async def _stop_unclaimed_detached_task(backend, workspace_path: str, task_id: str) -> None:
@@ -4204,7 +4218,7 @@ async def _stop_unclaimed_detached_task(backend, workspace_path: str, task_id: s
                 )
 
     cleanup = asyncio.create_task(stop(), name=f"stop-unclaimed-detached:{task_id}")
-    await _settle_detached_operation(cleanup)
+    await settle_task(cleanup, reraise_cancel=False)
 
 
 async def launch_detached(
@@ -4267,7 +4281,7 @@ async def launch_detached(
             task_id = handshake.result()
         except asyncio.CancelledError:
             try:
-                task_id = await _settle_detached_operation(handshake)
+                task_id = await settle_task(handshake, reraise_cancel=False)
             except (Exception, asyncio.CancelledError):
                 # Observe a failed handshake without replacing the caller's stop.
                 logger.debug("Detached launch failed after cancellation", exc_info=True)
@@ -4707,29 +4721,21 @@ async def _run_turn(
 
             async def log_budget_result() -> bool:
                 execution = execution_state.current_execution()
-                logged_native_data: dict | None = None
-
-                def log_and_snapshot() -> bool:
-                    nonlocal logged_native_data
-                    logged = _log_to_session(workspace_path, budget_session_id, turn.prompt, result)
-                    if logged and execution is not None and execution.native_request_deliveries():
-                        logged_native_data = session.load_session(workspace_path, budget_session_id)
-                    return logged
-
-                turn.logged_normally = await _persist_session_write(
-                    workspace_path, log_and_snapshot,
+                logged_native_data = await _persist_turn_log_with_native_snapshot(
+                    turn, workspace_path, budget_session_id,
+                    turn.prompt, result, execution,
                 )
                 if logged_native_data is not None:
+                    assert execution is not None
                     await _acknowledge_native_user_messages(execution, logged_native_data)
                 return turn.logged_normally
 
-            turn.normal_log_task = create_background_task(
-                log_budget_result(), name=f"log-budget-turn:{budget_session_id}", log=logger,
-            )
-            _track_session_write_task(workspace_path, turn.normal_log_task)
             try:
-                await asyncio.wait((turn.normal_log_task,))
-                turn.normal_log_task.result()
+                await _run_session_write_task(
+                    turn, workspace_path,
+                    f"log-budget-turn:{budget_session_id}",
+                    log_budget_result(),
+                )
             except asyncio.CancelledError:
                 _log_interrupted_turn(turn)
                 raise
@@ -5101,29 +5107,16 @@ async def _run_turn_impl(
     execution = execution_state.current_execution()
     logged_native_data: dict | None = None
 
-    def _log_and_snapshot() -> bool:
-        nonlocal logged_native_data
-        logged = _log_to_session(workspace_path, session_id, effective_prompt, result)
-        if logged and execution is not None and execution.native_request_deliveries():
-            # Capture our exact pair while holding the session write lock.
-            # A detached completion can append as soon as that lock releases.
-            logged_native_data = session.load_session(workspace_path, session_id)
-        return logged
-
     async def _log_normal_turn() -> bool:
-        turn.logged_normally = await _persist_session_write(
-            workspace_path, _log_and_snapshot,
+        nonlocal logged_native_data
+        logged_native_data = await _persist_turn_log_with_native_snapshot(
+            turn, workspace_path, session_id, effective_prompt, result, execution,
         )
         return turn.logged_normally
 
-    turn.normal_log_task = create_background_task(
-        _log_normal_turn(),
-        name=f"log-session-turn:{session_id}",
-        log=logger,
+    await _run_session_write_task(
+        turn, workspace_path, f"log-session-turn:{session_id}", _log_normal_turn(),
     )
-    _track_session_write_task(workspace_path, turn.normal_log_task)
-    await asyncio.wait((turn.normal_log_task,))
-    turn.normal_log_task.result()
 
     if logged_native_data is not None:
         await _acknowledge_native_user_messages(

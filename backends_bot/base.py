@@ -26,11 +26,11 @@ import time
 import uuid
 from abc import ABC, abstractmethod
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
-from typing import BinaryIO, ClassVar, TypeVar
+from typing import Any, BinaryIO, ClassVar, TypeVar
 from urllib.parse import urlparse
 
 import aiohttp
@@ -52,13 +52,17 @@ from ..utils import IMAGE_EXTENSIONS
 from ..utils import parse_decimal_int
 from ..utils import probe_image_dimensions
 from ..utils import save_json_object
+from ..utils import raise_task_errors
 from ..utils import try_parse_int
+from ..utils import wait_all_settled
 from ..backends_agent.base import DetachedTaskRef, DetachedTaskRequest
 
 logger = logging.getLogger(__name__)
 performance_logger = logging.getLogger("Cozter.performance")
 
 _FileResult = TypeVar("_FileResult")
+_DeliveryResult = TypeVar("_DeliveryResult")
+_RetryResult = TypeVar("_RetryResult")
 
 
 class QueueCapacityError(RuntimeError):
@@ -92,6 +96,33 @@ def bounded_retry_delay(
     return min(delay + padding, max_delay)
 
 
+async def retry_rate_limited(
+    attempt_fn: Callable[[], Awaitable[_RetryResult]],
+    *,
+    max_attempts: int,
+    retry_delay: Callable[[BaseException, int], float | None],
+    on_retry: Callable[[int, float, BaseException], None] | None = None,
+    error_types: type[BaseException] | tuple[type[BaseException], ...] = Exception,
+    sleep_fn: Callable[[float], Awaitable[Any]] | None = None,
+) -> _RetryResult:
+    """Retry *attempt_fn* across rate-limit waits up to *max_attempts*."""
+    wait_fn = asyncio.sleep if sleep_fn is None else sleep_fn
+    last_exc: BaseException | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return await attempt_fn()
+        except error_types as exc:
+            last_exc = exc
+            delay = retry_delay(exc, attempt)
+            if delay is None or attempt >= max_attempts:
+                raise
+            if on_retry is not None:
+                on_retry(attempt, delay, exc)
+        await wait_fn(delay)
+    assert last_exc is not None
+    raise last_exc
+
+
 class PlatformNotReadyError(RuntimeError):
     """A platform dependency is temporarily unavailable during startup.
 
@@ -116,12 +147,7 @@ async def _run_owned_poll_tasks(tasks: list[asyncio.Task[None]]) -> None:
         for task in tasks:
             if not task.done():
                 task.cancel()
-        pending = {task for task in tasks if not task.done()}
-        while pending:
-            try:
-                _, pending = await asyncio.wait(pending)
-            except asyncio.CancelledError as error:
-                interrupted = error
+        interrupted = await wait_all_settled(tasks)
         # A child cancellation can finish gather before its siblings; all
         # siblings have now settled and its exception must still be consumed.
         with suppress(asyncio.CancelledError, Exception):
@@ -1012,21 +1038,14 @@ class BotPlatform(ABC):
         for task in tasks:
             if not task.done():
                 task.cancel()
-        errors: list[BaseException] = []
-        pending = {task for task in tasks if not task.done()}
-        while pending:
-            try:
-                _, pending = await asyncio.wait(pending)
-            except asyncio.CancelledError as error:
-                # Retain consumer cleanup ownership during repeated shutdown.
-                errors.append(error)
-        for task in tasks:
-            if not task.cancelled() and (error := task.exception()) is not None:
-                errors.append(error)
-        if len(errors) == 1:
-            raise errors[0]
-        if errors:
-            raise BaseExceptionGroup("Queue consumer cleanup failed", errors)
+        interruptions: list[BaseException] = []
+        await wait_all_settled(tasks, interruptions)
+        # Retain consumer cleanup ownership during repeated shutdown.
+        raise_task_errors(
+            tasks,
+            extra_errors=interruptions,
+            message="Queue consumer cleanup failed",
+        )
 
     def _start_queue_drain(self, uid: str) -> asyncio.Task[None] | None:
         if self._stopping or uid in self._paused_jobs or uid in self._manually_paused:
@@ -2041,22 +2060,40 @@ class BotPlatform(ABC):
         native = backends_agent.get_backend(name).describe_effort(workspace.get_reasoning_effort(ws), model)
         return f"{name}/{model} → {native}"
 
+    async def _show_flexible_picker(
+        self,
+        ctx: BotContext,
+        ws: str,
+        tier: str,
+        summary_line: str,
+        options: Sequence[str],
+        current: str,
+        noun: str,
+        handler: Callable[[BotContext], Awaitable[None]],
+    ) -> None:
+        await ctx.reply_text("\n".join([
+            f"Flexible {tier} tier —"
+            f" {workspace.FLEXIBLE_TIER_DESCRIPTIONS[tier]}",
+            summary_line,
+            f"Reasoning effort: {self._flexible_effort_text(ws, tier)}\n",
+            *self._picker_list(options, current, noun=noun),
+        ]))
+        self._expect_input(ctx.user_id, handler)
+
     async def _show_flexible_agent(self, ctx: BotContext, tier: str) -> None:
         ws = await self._require_ws(ctx)
         if ws is None:
             return
         current = workspace.get_flexible_backend_name(ws, tier)
         # Exclude flexible to avoid tier loops.
-        options = workspace.DIRECT_BACKENDS
-        await ctx.reply_text("\n".join([
-            f"Flexible {tier} tier —"
-            f" {workspace.FLEXIBLE_TIER_DESCRIPTIONS[tier]}",
+        await self._show_flexible_picker(
+            ctx,
+            ws,
+            tier,
             f"Current agent: {current}\n",
-            f"Reasoning effort: {self._flexible_effort_text(ws, tier)}\n",
-            *self._picker_list(options, current, noun="agent"),
-        ]))
-        self._expect_input(
-            ctx.user_id,
+            workspace.DIRECT_BACKENDS,
+            current,
+            "agent",
             functools.partial(self._receive_flexible_agent, tier=tier),
         )
 
@@ -2088,15 +2125,14 @@ class BotPlatform(ABC):
         options = await asyncio.to_thread(
             workspace.get_available_flexible_models, ws, tier,
         )
-        await ctx.reply_text("\n".join([
-            f"Flexible {tier} tier —"
-            f" {workspace.FLEXIBLE_TIER_DESCRIPTIONS[tier]}",
+        await self._show_flexible_picker(
+            ctx,
+            ws,
+            tier,
             f"Current model: {current} (agent: {backend_name})\n",
-            f"Reasoning effort: {self._flexible_effort_text(ws, tier)}\n",
-            *self._picker_list(options, current, noun="model"),
-        ]))
-        self._expect_input(
-            ctx.user_id,
+            options,
+            current,
+            "model",
             functools.partial(self._receive_flexible_model, tier=tier),
         )
 
@@ -2148,96 +2184,129 @@ class BotPlatform(ABC):
         )
 
 
+    async def _show_described_picker(
+        self,
+        ctx: BotContext,
+        *,
+        current: str,
+        current_label: str,
+        plural_label: str,
+        noun: str,
+        options: Sequence[str],
+        descriptions: dict[str, str],
+        notes: Sequence[str],
+        receiver: Callable[[BotContext], Awaitable[None]],
+    ) -> None:
+        lines = [f"Current {current_label}: {current}\n", f"Available {plural_label}:"]
+        for option_index, option in enumerate(options, 1):
+            marker = " <-" if option == current else ""
+            lines.append(f"  {option_index}. {option} - {descriptions[option]}{marker}")
+        lines.extend(notes)
+        lines.append(f"\nEnter a number or {noun} name (or /cancel):")
+        await ctx.reply_text("\n".join(lines))
+        self._expect_input(ctx.user_id, receiver)
+
+    async def _receive_described_choice(
+        self,
+        ctx: BotContext,
+        *,
+        noun: str,
+        options: Sequence[str],
+        descriptions: dict[str, str],
+        setter: Callable[[str, str], None],
+        set_label: str,
+        retry_handler: Callable[[BotContext], Awaitable[None]],
+    ) -> None:
+        ws = await self._require_ws(ctx)
+        if ws is None:
+            return
+        text = ctx.text.strip().lower()
+        choice = self._pick_option(text, options)
+        if choice is None:
+            await ctx.reply_text(
+                f"Unknown {noun}: {text}\nTry again (or /cancel):"
+            )
+            self._expect_input(ctx.user_id, retry_handler)
+            return
+        try:
+            setter(ws, choice)
+        except ValueError as exc:
+            await ctx.reply_text(f"{exc}\nTry again (or /cancel):")
+            self._expect_input(ctx.user_id, retry_handler)
+            return
+        await ctx.reply_text(f"{set_label} set to: {choice}\n{descriptions[choice]}")
+
     async def cmd_permission(self, ctx: BotContext) -> None:
         ws = await self._require_ws(ctx)
         if ws is None:
             return
-        current = workspace.get_permission(ws)
-        options = workspace.AVAILABLE_PERMISSIONS
-        lines = [f"Current permission: {current}\n", "Available modes:"]
-        for option_index, option in enumerate(options, 1):
-            marker = " <-" if option == current else ""
-            description = workspace.PERMISSION_DESCRIPTIONS[option]
-            lines.append(f"  {option_index}. {option} - {description}{marker}")
+        notes: list[str] = []
         ceiling = workspace.permission_ceiling()
         if ceiling != "full":
-            lines.append(
+            notes.append(
                 f"\n(Capped at '{ceiling}' by config max_permission;"
                 " higher modes are rejected.)"
             )
-        lines.append(
+        notes.append(
             "\nTip: chat surfaces can't show a per-tool approval dialog, so"
             " 'confirm' is best-effort. For ask-before-acting behavior on"
             " any backend use /style collaborative — it pauses the turn for"
             " your reply."
         )
-        lines.append("\nEnter a number or mode name (or /cancel):")
-        await ctx.reply_text("\n".join(lines))
-        self._expect_input(ctx.user_id, self._receive_permission)
+        await self._show_described_picker(
+            ctx,
+            current=workspace.get_permission(ws),
+            current_label="permission",
+            plural_label="modes",
+            noun="mode",
+            options=workspace.AVAILABLE_PERMISSIONS,
+            descriptions=workspace.PERMISSION_DESCRIPTIONS,
+            notes=notes,
+            receiver=self._receive_permission,
+        )
 
     async def _receive_permission(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
-            return
-        text = ctx.text.strip().lower()
-        options = workspace.AVAILABLE_PERMISSIONS
-        permission = self._pick_option(text, options)
-        if permission is None:
-            await ctx.reply_text(
-                f"Unknown mode: {text}\nTry again (or /cancel):"
-            )
-            self._expect_input(ctx.user_id, self._receive_permission)
-            return
-        try:
-            workspace.set_permission(ws, permission)
-        except ValueError as exc:
-            await ctx.reply_text(f"{exc}\nTry again (or /cancel):")
-            self._expect_input(ctx.user_id, self._receive_permission)
-            return
-        description = workspace.PERMISSION_DESCRIPTIONS[permission]
-        await ctx.reply_text(f"Permission set to: {permission}\n{description}")
-
+        await self._receive_described_choice(
+            ctx,
+            noun="mode",
+            options=workspace.AVAILABLE_PERMISSIONS,
+            descriptions=workspace.PERMISSION_DESCRIPTIONS,
+            setter=workspace.set_permission,
+            set_label="Permission",
+            retry_handler=self._receive_permission,
+        )
 
     async def cmd_style(self, ctx: BotContext) -> None:
         ws = await self._require_ws(ctx)
         if ws is None:
             return
-        current = workspace.get_interaction_style(ws)
-        options = workspace.AVAILABLE_STYLES
-        lines = [
-            f"Current interaction style: {current}\n",
-            "Available styles:",
-        ]
-        for option_index, option in enumerate(options, 1):
-            marker = " <-" if option == current else ""
-            description = workspace.STYLE_DESCRIPTIONS[option]
-            lines.append(f"  {option_index}. {option} - {description}{marker}")
-        lines.append(
-            "\nCollaborative makes the agent ask before big or ambiguous"
-            " actions and pause for your reply; autonomous makes it decide"
-            " and proceed. Applies to chat turns (scheduled runs are always"
-            " autonomous)."
+        await self._show_described_picker(
+            ctx,
+            current=workspace.get_interaction_style(ws),
+            current_label="interaction style",
+            plural_label="styles",
+            noun="style",
+            options=workspace.AVAILABLE_STYLES,
+            descriptions=workspace.STYLE_DESCRIPTIONS,
+            notes=[
+                "\nCollaborative makes the agent ask before big or ambiguous"
+                " actions and pause for your reply; autonomous makes it decide"
+                " and proceed. Applies to chat turns (scheduled runs are always"
+                " autonomous)."
+            ],
+            receiver=self._receive_style,
         )
-        lines.append("\nEnter a number or style name (or /cancel):")
-        await ctx.reply_text("\n".join(lines))
-        self._expect_input(ctx.user_id, self._receive_style)
 
     async def _receive_style(self, ctx: BotContext) -> None:
-        ws = await self._require_ws(ctx)
-        if ws is None:
-            return
-        text = ctx.text.strip().lower()
-        options = workspace.AVAILABLE_STYLES
-        style = self._pick_option(text, options)
-        if style is None:
-            await ctx.reply_text(
-                f"Unknown style: {text}\nTry again (or /cancel):"
-            )
-            self._expect_input(ctx.user_id, self._receive_style)
-            return
-        workspace.set_interaction_style(ws, style)
-        description = workspace.STYLE_DESCRIPTIONS[style]
-        await ctx.reply_text(f"Interaction style set to: {style}\n{description}")
+        await self._receive_described_choice(
+            ctx,
+            noun="style",
+            options=workspace.AVAILABLE_STYLES,
+            descriptions=workspace.STYLE_DESCRIPTIONS,
+            setter=workspace.set_interaction_style,
+            set_label="Interaction style",
+            retry_handler=self._receive_style,
+        )
 
 
     async def cmd_effort(self, ctx: BotContext) -> None:
@@ -3685,19 +3754,19 @@ class BotPlatform(ABC):
                 on_complete=lambda _: self._pending_reply_delivery_users.discard(uid),
             )
 
-    async def _deliver_staged_reply(
-        self, record: dict, *, ws: str | None = None,
-        result: agent.AgentResult | None = None,
-        awaiting_uid: str | None = None,
-    ) -> bool:
-        """Own each delivery so explicit cancellation can interrupt its I/O."""
-        uid = record["user_id"]
+    async def _run_owned_delivery(
+        self,
+        uid: str,
+        registry: dict[str, set[asyncio.Task[Any]]],
+        coro: Coroutine[Any, Any, _DeliveryResult],
+        cancelled_default: _DeliveryResult,
+    ) -> _DeliveryResult:
+        """Own an outbound task so /stop can cancel stalled delivery I/O."""
         if self._cancel_work_depths.get(uid, 0):
-            return False
-        task = asyncio.create_task(self._deliver_current_staged_reply(
-            record, ws=ws, result=result, awaiting_uid=awaiting_uid,
-        ))
-        tasks = self._reply_delivery_tasks.setdefault(uid, set())
+            coro.close()
+            return cancelled_default
+        task = asyncio.create_task(coro)
+        tasks = registry.setdefault(uid, set())
         tasks.add(task)
         try:
             return await task
@@ -3705,11 +3774,26 @@ class BotPlatform(ABC):
             current = asyncio.current_task()
             if current is not None and current.cancelling():
                 raise
-            return False
+            return cancelled_default
         finally:
             tasks.discard(task)
             if not tasks:
-                self._reply_delivery_tasks.pop(uid, None)
+                registry.pop(uid, None)
+
+    async def _deliver_staged_reply(
+        self, record: dict, *, ws: str | None = None,
+        result: agent.AgentResult | None = None,
+        awaiting_uid: str | None = None,
+    ) -> bool:
+        """Own each delivery so explicit cancellation can interrupt its I/O."""
+        return await self._run_owned_delivery(
+            record["user_id"],
+            self._reply_delivery_tasks,
+            self._deliver_current_staged_reply(
+                record, ws=ws, result=result, awaiting_uid=awaiting_uid,
+            ),
+            False,
+        )
 
     async def _deliver_current_staged_reply(
         self, record: dict, *, ws: str | None = None,
@@ -4220,23 +4304,7 @@ class BotPlatform(ABC):
 
     async def _run_detached_delivery(self, uid: str, delivery: Coroutine[None, None, None]) -> None:
         """Own each outbound callback so cancellation can interrupt stalled I/O."""
-        if self._cancel_work_depths.get(uid, 0):
-            delivery.close()
-            return
-        task = asyncio.create_task(delivery)
-        tasks = self._detached_delivery_tasks.setdefault(uid, set())
-        tasks.add(task)
-        try:
-            await task
-        except asyncio.CancelledError:
-            # A user cancelled this child send; keep the shared watcher alive.
-            current = asyncio.current_task()
-            if current is not None and current.cancelling():
-                raise
-        finally:
-            tasks.discard(task)
-            if not tasks:
-                self._detached_delivery_tasks.pop(uid, None)
+        await self._run_owned_delivery(uid, self._detached_delivery_tasks, delivery, None)
 
     async def _report_live_blocked_detached_task(self, record: dict, message: str) -> None:
         uid = record["user_id"]
@@ -5549,13 +5617,7 @@ class BotPlatform(ABC):
         tasks = [task for task in owned if not task.done()]
         for task in tasks:
             task.cancel()
-        pending = set(tasks)
-        interrupted: asyncio.CancelledError | None = None
-        while pending:
-            try:
-                _, pending = await asyncio.wait(pending)
-            except asyncio.CancelledError as error:
-                interrupted = error
+        interrupted = await wait_all_settled(tasks)
         for task in tasks:
             if not task.cancelled():
                 with suppress(Exception):

@@ -13,6 +13,7 @@ from ..base import (
     resolve_inside_workspace,
     summarize_path,
 )
+from ...utils import IMAGE_EXTENSIONS
 
 
 _READ_FILE_MAX_CHARS = 128 * 1024
@@ -89,9 +90,7 @@ class ReadFileTool(AgentTool):
         if not os.path.isfile(target):
             return f"File not found: {args.get('path')}"
 
-        if os.path.splitext(target)[1].lower() in {
-            ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp",
-        }:
+        if os.path.splitext(target)[1].lower() in IMAGE_EXTENSIONS:
             return await asyncio.to_thread(
                 _describe_image_file, target, args.get("path"),
             )

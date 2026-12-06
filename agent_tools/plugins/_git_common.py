@@ -9,15 +9,19 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+from collections.abc import Iterable
 import os
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 from ..base import truncate_with_marker
-from ...process_launch import create_captured_subprocess
+from ...process_launch import (
+    await_process_launch, create_captured_subprocess, reap_failed_subprocess,
+)
 from ...utils import (
     clip_status_value, close_subprocess_pipe, has_managed_process_group,
-    kill_and_wait, wait_for_process_exit,
+    kill_and_wait, settle_task, wait_for_process_exit,
 )
 
 MAX_OUTPUT_CHARS = 12_000
@@ -199,13 +203,10 @@ async def git_once(
                 reader.result()
     except BaseException:
         if proc.returncode is None or has_managed_process_group(proc):
-            cleanup = asyncio.create_task(kill_and_wait(proc))
-            while not cleanup.done():
-                try:
-                    await asyncio.wait((cleanup,))
-                except asyncio.CancelledError:
-                    continue
-            cleanup.result()
+            await settle_task(
+                asyncio.create_task(kill_and_wait(proc)),
+                reraise_cancel=False,
+            )
         raise
     finally:
         close_subprocess_pipe(proc, 1)
@@ -237,35 +238,7 @@ async def _spawn_git(
     launch = asyncio.create_task(create_captured_subprocess(
         argv, cwd=workspace, env=env, start_new_session=os.name != "nt",
     ))
-    try:
-        # wait() retains the owned launch on cancellation without creating
-        # a shield future that logs an already-consumed failure on 3.14.
-        await asyncio.wait((launch,))
-        return launch.result()
-    except asyncio.CancelledError:
-        cleanup = asyncio.create_task(_reap_cancelled_git_launch(launch))
-        while not cleanup.done():
-            try:
-                await asyncio.wait((cleanup,))
-            except asyncio.CancelledError:
-                continue
-        cleanup.result()
-        raise
-
-
-async def _reap_cancelled_git_launch(
-    launch: asyncio.Task[asyncio.subprocess.Process],
-) -> None:
-    try:
-        proc = await launch
-    except (Exception, asyncio.CancelledError):
-        return
-    try:
-        if proc.returncode is None or has_managed_process_group(proc):
-            await kill_and_wait(proc)
-    finally:
-        close_subprocess_pipe(proc, 1)
-        close_subprocess_pipe(proc, 2)
+    return await await_process_launch(launch, reap_failed_subprocess)
 
 
 def bounded(text: str) -> str:
@@ -320,3 +293,26 @@ async def run_git(argv: list[str], workspace: str) -> tuple[str, str]:
     if returncode != 0:
         raise GitFailedError(first_stderr_line(stderr))
     return stdout, stderr
+
+
+def validate_git_action(args: dict[Any, Any], actions: Iterable[str]) -> str:
+    """Validate and return *args['action']* or raise ValueError."""
+    action = args.get("action")
+    action_list = tuple(actions)
+    if not isinstance(action, str) or action not in action_list:
+        raise ValueError(f"'action' must be one of {', '.join(action_list)}")
+    return action
+
+
+def summarize_git_action(args: dict[Any, Any], *keys: str) -> str:
+    """Format a compact status label for a git tool call."""
+    action = args.get("action") if isinstance(args, dict) else None
+    detail = ""
+    if isinstance(args, dict):
+        for key in keys:
+            value = args.get(key)
+            if isinstance(value, str) and value:
+                detail = value
+                break
+    suffix = f" ({clip_status_value(detail)})" if detail else ""
+    return f"git {clip_status_value(action or '?', 40)}{suffix}"

@@ -12,6 +12,7 @@ from ..execution_state import native_session_id, record_missing_native_session
 from ..process_launch import (
     await_process_launch, create_piped_subprocess, create_prompt_subprocess, reap_failed_subprocess,
 )
+from ..utils import cancel_and_settle, settle_task
 from .base import (
     AgentResult, Backend, CachedModelCatalog, ChatEvent, NativeSessionUnavailableError,
     effort_band, fresh_model_catalog, record_backend_error, record_completed_work,
@@ -60,17 +61,6 @@ class _StartupStderr(asyncio.StreamReader):
             return prefix + await self._source.read(size)
         chunk, self._prefix = self._prefix[:size], self._prefix[size:]
         return chunk
-
-
-async def _stop_task(task: asyncio.Task) -> None:
-    task.cancel()
-    while not task.done():
-        try:
-            await asyncio.wait((task,))
-        except asyncio.CancelledError:
-            continue
-    if not task.cancelled():
-        task.exception()
 
 
 def _command_prefix() -> list[str] | None:
@@ -289,17 +279,11 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
         except BaseException:
             async def cleanup_startup() -> None:
                 try:
-                    await _stop_task(stderr_task)
+                    await cancel_and_settle(stderr_task)
                 finally:
                     await reap_failed_subprocess(proc)
 
-            cleanup = asyncio.create_task(cleanup_startup())
-            while not cleanup.done():
-                try:
-                    await asyncio.wait((cleanup,))
-                except asyncio.CancelledError:
-                    continue
-            cleanup.result()
+            await settle_task(asyncio.create_task(cleanup_startup()), reraise_cancel=False)
             raise
 
     @staticmethod
@@ -324,7 +308,13 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
     async def cleanup_process(self, proc: asyncio.subprocess.Process) -> None:
         task = self._stdin_tasks.pop(id(proc), None)
         if task is not None:
-            await _stop_task(task)
+            await cancel_and_settle(task)
+
+    @staticmethod
+    def _reset_step_state(result: AgentResult) -> None:
+        setattr(result, "_antigravity_step_index", None)
+        setattr(result, "_antigravity_step_has_text", False)
+        setattr(result, "_antigravity_response_done", False)
 
     @staticmethod
     def _matching_conversation(event: dict, result: AgentResult) -> bool:
@@ -378,9 +368,7 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
                 setattr(result, "_antigravity_step_has_text", step_has_text)
                 setattr(result, "_antigravity_response_done", step.get("state") == "DONE" and step_has_text)
             elif step.get("step_type") == "tool":
-                setattr(result, "_antigravity_step_index", None)
-                setattr(result, "_antigravity_step_has_text", False)
-                setattr(result, "_antigravity_response_done", False)
+                self._reset_step_state(result)
                 info = step.get("tool_info")
                 if not isinstance(info, dict):
                     info = {}
@@ -398,9 +386,7 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
                         and isinstance(parameters, dict) and parameters):
                     record_completed_work(result, name, parameters)
             else:
-                setattr(result, "_antigravity_step_index", None)
-                setattr(result, "_antigravity_step_has_text", False)
-                setattr(result, "_antigravity_response_done", False)
+                self._reset_step_state(result)
         elif kind == "result":
             terminal = event.get("result")
             if not isinstance(terminal, dict):
@@ -432,9 +418,7 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
             if isinstance(usage, dict):
                 result.usage = dict(usage)
             response_done = getattr(result, "_antigravity_response_done", False)
-            setattr(result, "_antigravity_step_index", None)
-            setattr(result, "_antigravity_step_has_text", False)
-            setattr(result, "_antigravity_response_done", False)
+            self._reset_step_state(result)
             if terminal.get("status") != "SUCCESS":
                 error = terminal.get("error")
                 if not isinstance(error, str) or not error.strip():

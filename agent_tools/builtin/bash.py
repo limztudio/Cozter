@@ -11,12 +11,14 @@ from typing import Any, ClassVar
 
 from ..base import AgentTool
 from ... import supervision
+from ...process_launch import await_process_launch
 from ...utils import (
     clip_status_value,
     close_subprocess_pipe,
     has_managed_process_group,
     kill_and_wait,
     mark_process_group_leader,
+    settle_task,
     wait_for_process_exit,
 )
 
@@ -79,13 +81,10 @@ class BashTool(AgentTool):
             else:
                 await wait_for_process_exit(proc)
         except BaseException:
-            cleanup = asyncio.create_task(_kill_command_tree(proc))
-            while not cleanup.done():
-                try:
-                    await asyncio.wait((cleanup,))
-                except asyncio.CancelledError:
-                    continue
-            cleanup.result()
+            await settle_task(
+                asyncio.create_task(_kill_command_tree(proc)),
+                reraise_cancel=False,
+            )
             raise
         finally:
             close_subprocess_pipe(proc, 1)
@@ -154,29 +153,10 @@ async def _spawn_command(
         return proc
 
     launch = asyncio.create_task(create())
-    try:
-        # wait() lets creation settle without forwarding cancellation to it.
-        await asyncio.wait((launch,))
-        return launch.result()
-    except asyncio.CancelledError:
-        cleanup = asyncio.create_task(_reap_cancelled_command_launch(launch))
-        while not cleanup.done():
-            try:
-                await asyncio.wait((cleanup,))
-            except asyncio.CancelledError:
-                # Repeated /stop must not abandon a process being handed over.
-                continue
-        cleanup.result()
-        raise
+    return await await_process_launch(launch, _reap_command_process)
 
 
-async def _reap_cancelled_command_launch(
-    launch: asyncio.Task[asyncio.subprocess.Process],
-) -> None:
-    try:
-        proc = await launch
-    except (Exception, asyncio.CancelledError):
-        return
+async def _reap_command_process(proc: asyncio.subprocess.Process) -> None:
     try:
         await _kill_command_tree(proc)
     finally:

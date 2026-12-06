@@ -43,6 +43,7 @@ from .base import (
     collect_cleanup_errors,
     copy_file_with_limit_async,
     reserve_upload_path,
+    retry_rate_limited,
     upload_limit_message,
     upload_size_exceeds_limit,
     write_bytes_atomically,
@@ -1228,8 +1229,7 @@ class SignalBot(BotPlatform):
         apart, and a server-requested ``Retry after N seconds`` delay is
         honored with a bounded retry instead of surfacing an error.
         """
-        last_exc: BaseException | None = None
-        for attempt in range(1, _SIGNAL_SEND_MAX_ATTEMPTS + 1):
+        async def _send_once() -> Any:
             async with self._send_lock:
                 now = time.monotonic()
                 wait = (
@@ -1241,30 +1241,28 @@ class SignalBot(BotPlatform):
                     await asyncio.sleep(wait)
                 try:
                     return await self._rpc_request(method, params)
-                except Exception as exc:
-                    last_exc = exc
-                    parsed = _signal_rate_limit_delay(exc)
-                    if parsed is None:
-                        raise
-                    if attempt >= _SIGNAL_SEND_MAX_ATTEMPTS:
-                        break
-                    delay = max(
-                        parsed,
-                        _SIGNAL_SEND_BASE_DELAY_SEC * (2 ** (attempt - 1)),
-                    )
-                    logger.warning(
-                        "Signal throttled send (attempt %d/%d); "
-                        "retrying in %.1fs: %s",
-                        attempt,
-                        _SIGNAL_SEND_MAX_ATTEMPTS,
-                        delay,
-                        _safe_error_message(exc),
-                    )
                 finally:
                     self._last_send_monotonic = time.monotonic()
-            await asyncio.sleep(delay)
-        assert last_exc is not None
-        raise last_exc
+
+        def _retry_delay(exc: BaseException, attempt: int) -> float | None:
+            parsed = _signal_rate_limit_delay(exc)
+            if parsed is None:
+                return None
+            return max(parsed, _SIGNAL_SEND_BASE_DELAY_SEC * (2 ** (attempt - 1)))
+
+        return await retry_rate_limited(
+            _send_once,
+            max_attempts=_SIGNAL_SEND_MAX_ATTEMPTS,
+            retry_delay=_retry_delay,
+            on_retry=lambda attempt, delay, exc: logger.warning(
+                "Signal throttled send (attempt %d/%d); "
+                "retrying in %.1fs: %s",
+                attempt,
+                _SIGNAL_SEND_MAX_ATTEMPTS,
+                delay,
+                _safe_error_message(exc),
+            ),
+        )
 
     def _is_own_sent_echo(
         self,

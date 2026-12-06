@@ -24,7 +24,7 @@ import re
 import socket
 import urllib.parse
 
-from ..utils import clip_status_value, close_subprocess_pipe, is_path_within
+from ..utils import clip_status_value, close_subprocess_pipe, contextvar_scope, is_path_within
 from . import _http_types
 
 _MAX_FETCH_BYTES = 5 * 1024 * 1024
@@ -211,11 +211,8 @@ def tool_permission_scope(approval: str) -> Iterator[None]:
     spawned processes must receive the mode explicitly. Model arguments
     never select this scope.
     """
-    token = _TOOL_PERMISSION.set(approval)
-    try:
+    with contextvar_scope(_TOOL_PERMISSION, approval):
         yield
-    finally:
-        _TOOL_PERMISSION.reset(token)
 
 
 def resolve_workspace_entry(workspace: str, path: str) -> str:

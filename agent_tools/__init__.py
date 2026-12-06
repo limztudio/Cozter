@@ -49,6 +49,7 @@ from glob import has_magic
 from typing import Any
 
 from .. import supervision
+from ..utils import cancel_and_settle, contextvar_scope
 from .base import AgentTool
 from .base import resolve_inside_workspace, tool_permission_scope, truncate_with_marker
 from .discovery import DISCOVERY_RESULT_MAX
@@ -66,15 +67,6 @@ DIAGNOSTIC_READ_TOOL_NAMES: frozenset[str] = frozenset({
 _DIAGNOSTIC_READING: ContextVar[bool] = ContextVar("cozter_diagnostic_reading", default=False)
 
 
-@contextmanager
-def _bool_flag_scope(var: ContextVar[bool]) -> Iterator[None]:
-    token = var.set(True)
-    try:
-        yield
-    finally:
-        var.reset(token)
-
-
 def diagnostic_reading_active() -> bool:
     """Whether this internal diagnostic phase can inspect only local files."""
     return _DIAGNOSTIC_READING.get()
@@ -83,7 +75,7 @@ def diagnostic_reading_active() -> bool:
 @contextmanager
 def diagnostic_reading_scope() -> Iterator[None]:
     """Restrict a diagnostic and its child tasks to local builtin reads."""
-    with _bool_flag_scope(_DIAGNOSTIC_READING):
+    with contextvar_scope(_DIAGNOSTIC_READING, True):
         yield
 
 
@@ -95,7 +87,7 @@ def skill_planning_active() -> bool:
 @contextmanager
 def skill_planning_scope() -> Iterator[None]:
     """Give the Flexible planner skill discovery without ordinary tool access."""
-    with _bool_flag_scope(_SKILL_PLANNING):
+    with contextvar_scope(_SKILL_PLANNING, True):
         yield
 
 
@@ -330,25 +322,6 @@ def _diagnostic_search_refusal(name: str, args: dict, workspace_path: str) -> st
     )
 
 
-async def _settle_diagnostic_read(task: asyncio.Task[Any]) -> None:
-    """Cancel a killable read once; preserve operator stops during cleanup."""
-    if not task.done() and not task.cancelling():
-        task.cancel("diagnostic search budget exceeded")
-    cancelled: asyncio.CancelledError | None = None
-    while not task.done():
-        try:
-            await asyncio.wait((task,))
-        except asyncio.CancelledError as exc:
-            if cancelled is None:
-                cancelled = exc
-    try:
-        task.result()
-    except BaseException:
-        pass
-    if cancelled is not None:
-        raise cancelled
-
-
 async def execute_tool(
     name: str,
     args: dict,
@@ -466,7 +439,7 @@ async def execute_tool(
                 except TimeoutError:
                     if budget is None:
                         raise
-                    await _settle_diagnostic_read(tool_task)
+                    await cancel_and_settle(tool_task, "diagnostic search budget exceeded")
                     outcome = "diagnostic_budget"
                     diagnosis = (
                         "Search exceeded the diagnostic budget; its owned scan has stopped."
@@ -497,19 +470,7 @@ async def execute_tool(
         except asyncio.CancelledError:
             outcome = "cancelled"
             if tool_task is not None:
-                if not tool_task.done() and not tool_task.cancelling():
-                    tool_task.cancel()
-                while not tool_task.done():
-                    try:
-                        await asyncio.wait((tool_task,))
-                    except asyncio.CancelledError:
-                        continue
-                try:
-                    tool_task.result()
-                except BaseException:
-                    # A late failure must be observed without replacing the
-                    # caller's original cancellation or reporting success.
-                    pass
+                await cancel_and_settle(tool_task, reraise_cancel=False)
             raise
         except TimeoutError:
             outcome = "timeout"

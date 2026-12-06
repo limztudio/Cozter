@@ -38,7 +38,7 @@ from .. import agent_tools as tools, config as cfg, supervision
 from ..agent_tools.base import public_http_pool_scope
 from ..agent_tools.builtin.bash import shell_context
 from ..execution_state import current_run
-from ..utils import clip_status_value, iter_bounded_lines, validate_json_nesting
+from ..utils import clip_status_value, contextvar_scope, iter_bounded_lines, validate_json_nesting
 from ._http_process import HttpAgentProcess, http_error_translator
 from ._http_context import (
     ContextLengthError, ContextProjectionError, context_budget, context_error, payload_bytes, project_payload,
@@ -89,11 +89,8 @@ _EOF_SUCCESS_FINISH_REASONS = frozenset({
 @contextmanager
 def http_continuation_scope(bootstrap_prompt: str | None) -> Iterator[None]:
     """Keep full parent scope available if an HTTP delta cannot restore history."""
-    token = _HTTP_CONTINUATION_BOOTSTRAP.set(bootstrap_prompt)
-    try:
+    with contextvar_scope(_HTTP_CONTINUATION_BOOTSTRAP, bootstrap_prompt):
         yield
-    finally:
-        _HTTP_CONTINUATION_BOOTSTRAP.reset(token)
 
 
 def extract_model_ids(payload: object) -> tuple[str, ...]:

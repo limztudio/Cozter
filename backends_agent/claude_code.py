@@ -824,12 +824,6 @@ class ClaudeCodeBackend(Backend):
             return
 
         if event_type == "result":
-            if event.get("is_error") or str(event.get("subtype", "")).startswith("error"):
-                record_missing_native_session(event.get("result"))
-                errors = event.get("errors")
-                if isinstance(errors, list):
-                    for message in errors:
-                        record_missing_native_session(message)
             # Terminal event: streamed text else cumulative 'result'.
             apply_terminal_result_event(event, result)
             return

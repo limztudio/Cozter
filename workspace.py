@@ -1,5 +1,4 @@
 import asyncio
-import copy
 import logging
 import os
 from collections.abc import Callable
@@ -8,12 +7,18 @@ from . import backends_agent
 from . import config
 from . import flexible
 from .agent_tools.base import coerce_int_arg
-from .utils import CONFIG_DIR, COZTER_DIR, is_path_within
-from .utils import ensure_lock
-from .utils import load_json_object
-from .utils import read_bytes_digest
-from .utils import save_json_object
-from .utils import stat_mtime_size
+from .utils import (
+    CONFIG_DIR,
+    COZTER_DIR,
+    JsonCacheEntry,
+    ensure_lock,
+    is_path_within,
+    load_cached_json_object,
+    load_json_object,
+    read_bytes_digest,
+    save_json_object,
+    stat_mtime_size,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +107,7 @@ def ensure_workspace_state_dir(workspace_path: str, *parts: str) -> str:
     return workspace_state_path(workspace_path, *parts)
 
 
-_state_cache: tuple[str, int | None, int | None, str, dict] | None = None
+_STATE_CACHE: dict[str, JsonCacheEntry] = {}
 
 
 def _load_all() -> dict:
@@ -111,30 +116,15 @@ def _load_all() -> dict:
     Shape: {user_id_str: {current: {bot_id: path}, recent: [path, ...]}}.
     Scheduler enumeration and per-turn routing read this repeatedly.
     """
-    global _state_cache
-    mtime_ns, size = stat_mtime_size(WORKSPACE_STATE_PATH)
-    snapshot = read_bytes_digest(WORKSPACE_STATE_PATH)
-    if (
-        _state_cache is not None
-        and _state_cache[:3] == (WORKSPACE_STATE_PATH, mtime_ns, size)
-        and snapshot is not None and snapshot[1] == _state_cache[3]
-    ):
-        return copy.deepcopy(_state_cache[4])
-    data = load_json_object(
-        WORKSPACE_STATE_PATH, "workspace state file", logger,
-        raw=snapshot[0] if snapshot is not None else None,
+    return load_cached_json_object(
+        WORKSPACE_STATE_PATH, "workspace state file", logger, _STATE_CACHE,
+        stat_fn=stat_mtime_size, digest_fn=read_bytes_digest, load_fn=load_json_object,
     )
-    _state_cache = (
-        (WORKSPACE_STATE_PATH, mtime_ns, size, snapshot[1], copy.deepcopy(data))
-        if snapshot is not None and mtime_ns is not None else None
-    )
-    return data
 
 
 def _save_all(data: dict) -> None:
     save_json_object(WORKSPACE_STATE_PATH, data)
-    global _state_cache
-    _state_cache = None
+    _STATE_CACHE.pop(WORKSPACE_STATE_PATH, None)
 
 
 def _get_user(user_id: int | str) -> dict:
@@ -314,7 +304,7 @@ def _settings_path(workspace_path: str) -> str:
     return workspace_state_path(workspace_path, "settings.json")
 
 
-_SETTINGS_CACHE: dict[str, tuple[int | None, int | None, str, dict]] = {}
+_SETTINGS_CACHE: dict[str, JsonCacheEntry] = {}
 
 
 def _load_settings(workspace_path: str) -> dict:
@@ -326,20 +316,10 @@ def _load_settings(workspace_path: str) -> dict:
     covers same-size rewrites landing inside one mtime tick, which a
     bare mtime+size key would serve stale on coarse filesystems.
     """
-    path = _settings_path(workspace_path)
-    mtime_ns, size = stat_mtime_size(path)
-    cached = _SETTINGS_CACHE.get(path)
-    snapshot = read_bytes_digest(path)
-    if cached is not None and cached[0] == mtime_ns and cached[1] == size:
-        if snapshot is not None and snapshot[1] == cached[2]:
-            return dict(cached[3])
-    data = load_json_object(path, "workspace settings", logger,
-                            raw=snapshot[0] if snapshot is not None else None)
-    if snapshot is not None and mtime_ns is not None:
-        _SETTINGS_CACHE[path] = (mtime_ns, size, snapshot[1], dict(data))
-    else:
-        _SETTINGS_CACHE.pop(path, None)
-    return data
+    return load_cached_json_object(
+        _settings_path(workspace_path), "workspace settings", logger, _SETTINGS_CACHE,
+        stat_fn=stat_mtime_size, digest_fn=read_bytes_digest, load_fn=load_json_object,
+    )
 
 
 def _save_settings(workspace_path: str, settings: dict) -> None:
@@ -424,16 +404,20 @@ def set_backend_name(workspace_path: str, name: str) -> None:
     )
 
 
+def _coerce_summary_backend_name(settings: dict) -> str:
+    return _coerce_backend_name(
+        settings.get("summary_backend"),
+        DEFAULT_SUMMARY_BACKEND,
+        allowed=SUMMARY_BACKENDS,
+    )
+
+
 def get_summary_backend_name(workspace_path: str) -> str:
     """Backend that runs compaction / auto-titling for this workspace.
 
     Also the agent that plans and merges every ``flexible`` turn.
     """
-    return _coerce_backend_name(
-        _load_settings(workspace_path).get("summary_backend"),
-        DEFAULT_SUMMARY_BACKEND,
-        allowed=SUMMARY_BACKENDS,
-    )
+    return _coerce_summary_backend_name(_load_settings(workspace_path))
 
 
 def set_summary_backend_name(workspace_path: str, name: str) -> None:
@@ -581,10 +565,7 @@ def get_run_config(workspace_path: str) -> tuple[str, str, str, str, str]:
     """
     settings = _load_settings(workspace_path)
     backend_name = _coerce_backend_name(settings.get("backend"))
-    summary_backend = _coerce_backend_name(
-        settings.get("summary_backend"), DEFAULT_SUMMARY_BACKEND,
-        allowed=SUMMARY_BACKENDS,
-    )
+    summary_backend = _coerce_summary_backend_name(settings)
     return (
         backend_name,
         _resolve_model(settings, backend_name, workspace_path=workspace_path),
@@ -612,19 +593,21 @@ def _require_model(model: str) -> str:
     return model
 
 
+def _set_scoped_model(
+    workspace_path: str, backend_name: str, model: str, scope: str = CHAT_SCOPE,
+) -> None:
+    _set_setting(workspace_path, _model_key(backend_name, scope), model)
+
+
 def set_model(workspace_path: str, model: str) -> None:
     _require_model(model)
-    backend_name = get_backend_name(workspace_path)
-    _set_setting(workspace_path, _model_key(backend_name), model)
+    _set_scoped_model(workspace_path, get_backend_name(workspace_path), model)
 
 
 def get_summary_model(workspace_path: str) -> str:
     """Summary model scoped to the summary backend (not the chat backend)."""
     settings = _load_settings(workspace_path)
-    summary_backend = _coerce_backend_name(
-        settings.get("summary_backend"), DEFAULT_SUMMARY_BACKEND,
-        allowed=SUMMARY_BACKENDS,
-    )
+    summary_backend = _coerce_summary_backend_name(settings)
     return _resolve_model(
         settings, summary_backend, SUMMARY_SCOPE, workspace_path=workspace_path,
     )
@@ -633,9 +616,8 @@ def get_summary_model(workspace_path: str) -> str:
 def set_summary_model(workspace_path: str, model: str) -> None:
     """Store the summary model under the summary backend's key."""
     _require_model(model)
-    summary_backend = get_summary_backend_name(workspace_path)
-    _set_setting(
-        workspace_path, _model_key(summary_backend, SUMMARY_SCOPE), model,
+    _set_scoped_model(
+        workspace_path, get_summary_backend_name(workspace_path), model, SUMMARY_SCOPE,
     )
 
 
@@ -690,11 +672,11 @@ def get_flexible_model(workspace_path: str, tier: str) -> str:
 
 def set_flexible_model(workspace_path: str, tier: str, model: str) -> None:
     _require_model(model)
-    backend_name = get_flexible_backend_name(workspace_path, tier)
-    _set_setting(
+    _set_scoped_model(
         workspace_path,
-        _model_key(backend_name, _flexible_scope(tier)),
+        get_flexible_backend_name(workspace_path, tier),
         model,
+        _flexible_scope(tier),
     )
 
 

@@ -17,6 +17,8 @@ import time
 from typing import Any
 import uuid
 
+from .utils import contextvar_scope
+
 logger = logging.getLogger(__name__)
 _WORKER: ContextVar[Worker | None] = ContextVar("cozter_supervised_worker", default=None)
 _OPERATION: ContextVar[Operation | None] = ContextVar("cozter_supervised_operation", default=None)
@@ -57,30 +59,20 @@ class Operation:
 
 @contextmanager
 def worker_scope(workspace_path: str, *, summary_backend_name: str, summary_model: str | None) -> Iterator[None]:
-    token = _WORKER.set(Worker(workspace_path, summary_backend_name, summary_model))
-    try:
+    with contextvar_scope(_WORKER, Worker(workspace_path, summary_backend_name, summary_model)):
         yield
-    finally:
-        _WORKER.reset(token)
 
 
 @contextmanager
 def operation_scope(ticket: Operation | None) -> Iterator[None]:
-    token = _OPERATION.set(ticket)
-    try:
+    with contextvar_scope(_OPERATION, ticket):
         yield
-    finally:
-        _OPERATION.reset(token)
 
 
 @contextmanager
 def diagnostic_scope() -> Iterator[None]:
-    token = _DISABLED.set(True)
-    try:
-        with operation_scope(None):
-            yield
-    finally:
-        _DISABLED.reset(token)
+    with contextvar_scope(_DISABLED, True), operation_scope(None):
+        yield
 
 
 def new_operation(

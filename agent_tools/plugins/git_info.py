@@ -20,7 +20,6 @@ from ..base import (
     object_parameters,
     resolve_workspace_entry,
 )
-from ...utils import clip_status_value
 from ._git_common import (
     GitFailedError as _GitFailedError,
     MAX_OUTPUT_CHARS,
@@ -32,6 +31,8 @@ from ._git_common import (
     finish_git_run_error as _finish_git_run_error,
     first_stderr_line,
     git_once as _git_once,
+    summarize_git_action,
+    validate_git_action,
 )
 
 _ACTIONS = (
@@ -130,14 +131,8 @@ class GitInfoTool(AgentTool):
     )
 
     async def run(self, workspace_path: str, args: dict) -> str:
-        action = args.get("action")
-        if not isinstance(action, str) or action not in _ACTIONS:
-            return (
-                "Error: 'action' must be one of "
-                + ", ".join(_ACTIONS)
-            )
-
         try:
+            action = validate_git_action(args, _ACTIONS)
             argv = self._build_argv(workspace_path, action, args)
             offset = _output_offset(args)
         except ValueError as exc:
@@ -165,8 +160,17 @@ class GitInfoTool(AgentTool):
         return _page_output(window, stderr)
 
     @staticmethod
+    def _revision_arg(args: dict) -> str:
+        ref = args.get("ref")
+        return (
+            _checked_ref(ref.strip())
+            if isinstance(ref, str) and ref.strip()
+            else "HEAD"
+        )
+
+    @classmethod
     def _build_argv(
-        workspace_path: str, action: str, args: dict,
+        cls, workspace_path: str, action: str, args: dict,
     ) -> list[str]:
         """Build the fixed read-only argv; raise ValueError for bad args."""
         argv: list[str] = ["git", "-C", os.path.realpath(workspace_path)]
@@ -214,12 +218,7 @@ class GitInfoTool(AgentTool):
         if action == "stashes":
             return argv + ["stash", "list"]
         if action == "show":
-            ref = args.get("ref")
-            revision = (
-                _checked_ref(ref.strip())
-                if isinstance(ref, str) and ref.strip()
-                else "HEAD"
-            )
+            revision = cls._revision_arg(args)
             return argv + [
                 "show", "--no-ext-diff", "--no-textconv", "--stat",
                 "--oneline", revision,
@@ -229,12 +228,7 @@ class GitInfoTool(AgentTool):
             raise ValueError("'blame' needs 'path' (a workspace file)")
         resolved = resolve_workspace_entry(workspace_path, pathspec.strip())
         line = args.get("line")
-        ref = args.get("ref")
-        revision = (
-            _checked_ref(ref.strip())
-            if isinstance(ref, str) and ref.strip()
-            else "HEAD"
-        )
+        revision = cls._revision_arg(args)
         line_count = args.get("line_count")
         if line_count is not None:
             if (
@@ -288,14 +282,7 @@ class GitInfoTool(AgentTool):
         return stdout, stderr
 
     def summarize(self, args: dict) -> str:
-        action = args.get("action") if isinstance(args, dict) else None
-        path = args.get("path") if isinstance(args, dict) else None
-        ref = args.get("ref") if isinstance(args, dict) else None
-        detail = path if isinstance(path, str) and path else (
-            ref if isinstance(ref, str) and ref else ""
-        )
-        suffix = f" ({clip_status_value(detail)})" if detail else ""
-        return f"git {clip_status_value(action or '?', 40)}{suffix}"
+        return summarize_git_action(args, "path", "ref")
 
 
 if __name__ == "__main__":

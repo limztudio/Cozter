@@ -32,11 +32,11 @@ class SessionMemoryProjectionTests(unittest.TestCase):
             Path(directory, "mismatch.json").write_text('{"id":"wrong"}', encoding="utf-8")
             order = ["b.json", "corrupt.json", "a.json", "mismatch.json", "c.json"]
             with mock.patch.object(session.os, "listdir", return_value=order):
-                full = session.list_sessions_with_data(tmp)
                 projected = session.list_session_memory(tmp)
+            full = [session.load_session(tmp, sid) for sid in ("c", "b", "a")]
             self.assertEqual(projected, [
                 {key: data[key] for key in ("id", "name", "created", "long_term")}
-                for data in full
+                for data in full if data is not None
             ])
             self.assertEqual([data["id"] for data in projected], ["c", "b", "a"])
             self.assertTrue(all("messages" not in data for data in projected))

@@ -19,7 +19,6 @@ from ..base import (
     AgentTool,
     object_parameters,
 )
-from ...utils import clip_status_value
 from ._git_common import (
     GitFailedError as _GitFailedError,
     MAX_OUTPUT_CHARS,
@@ -27,6 +26,8 @@ from ._git_common import (
     finish_git_output as _finish_git_output,
     finish_git_run_error as _finish_git_run_error,
     run_git as _run_git,
+    summarize_git_action,
+    validate_git_action,
 )
 
 _ACTIONS = ("fetch", "pull", "push", "remotes")
@@ -60,9 +61,10 @@ class GitSyncTool(AgentTool):
     )
 
     async def run(self, workspace_path: str, args: dict) -> str:
-        action = args.get("action")
-        if not isinstance(action, str) or action not in _ACTIONS:
-            return f"Error: 'action' must be one of {', '.join(_ACTIONS)}"
+        try:
+            action = validate_git_action(args, _ACTIONS)
+        except ValueError as exc:
+            return f"Error: {exc}"
         rest = self._build_argv(action, args)
         if isinstance(rest, str):
             return rest
@@ -131,13 +133,7 @@ class GitSyncTool(AgentTool):
         return tail
 
     def summarize(self, args: dict) -> str:
-        action = args.get("action") if isinstance(args, dict) else None
-        remote = args.get("remote") if isinstance(args, dict) else None
-        suffix = (
-            f" ({clip_status_value(remote)})"
-            if isinstance(remote, str) and remote else ""
-        )
-        return f"git {clip_status_value(action or '?', 40)}{suffix}"
+        return summarize_git_action(args, "remote")
 
 
 if __name__ == "__main__":

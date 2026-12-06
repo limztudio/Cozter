@@ -239,7 +239,7 @@ class ColonyConsolidationConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     expected_local = "New local fact." if change == "local" else "Original local fact."
                     self.assertEqual(latest["long_term"], [expected_local])
-                    self.assertEqual(len(session.list_sessions_with_data(ws)), 2 if change == "created" else 1)
+                    self.assertEqual(len(session.list_sessions(ws)), 2 if change == "created" else 1)
 
     async def test_consolidation_accepts_appended_messages_and_preserves_rename(self) -> None:
         with tempfile.TemporaryDirectory() as ws:
