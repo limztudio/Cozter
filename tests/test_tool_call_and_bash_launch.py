@@ -1,4 +1,4 @@
-"""Behavioral regressions found by the checkpoint-three complete tools audit."""
+"""Tests for tool-call handling and bash launch edge cases."""
 
 from __future__ import annotations
 

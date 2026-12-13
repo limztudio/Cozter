@@ -1,4 +1,4 @@
-"""Focused regressions for the 2026-10-13 core source audit."""
+"""Tests for JPEG and WebP image dimension parsing."""
 
 import os
 import struct

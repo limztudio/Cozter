@@ -1,10 +1,4 @@
-"""Tests for the auto-updater's guarded git operations.
-
-``fetch_and_pull`` must not ``git pull`` over a checkout that is being
-developed on (dirty tree or local commits ahead of upstream); it should
-still pull a clean, current checkout. These tests stub ``updater._git`` so
-no real repository is touched.
-"""
+"""Tests for ``updater.fetch_and_pull`` skipping dirty or diverged checkouts (stubbed git)."""
 
 import subprocess
 import unittest

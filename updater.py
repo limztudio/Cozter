@@ -18,7 +18,6 @@ WINDOWS_SUPERVISOR_ENV = "COZTER_WINDOWS_SUPERVISED"
 
 
 def _git(*args: str) -> subprocess.CompletedProcess:
-    """Run a git command, returning the CompletedProcess."""
     # Disable interactive prompts without changing user git config.
     environment = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="0")
     return subprocess.run(
@@ -42,19 +41,11 @@ def _git_str(*args: str, default: str = "") -> str:
 
 
 def _get_head_commit() -> str:
-    """Return the full hash of the current HEAD commit on disk, or ''."""
     return _git_str("rev-parse", "HEAD")
 
 
 def _working_tree_dirty() -> bool:
-    """True if the checkout has uncommitted (non-ignored) changes.
-
-    Guards the auto-pull: when Cozter manages its own repo and someone is
-    editing it (a developer, or an agent turn writing files), a
-    ``git pull`` would fight that work. Any git error - lock contention,
-    not-a-repo - is treated as dirty so we never mutate an indeterminate
-    state.
-    """
+    """True if the checkout has uncommitted changes or git fails."""
     try:
         result = _git("status", "--porcelain")
     except OSError:
@@ -69,14 +60,7 @@ def _upstream_ref() -> str:
 
 
 def _local_ahead_of_upstream() -> bool:
-    """True when automatic pulling is unsafe for the current checkout.
-
-    A checkout with unpushed local commits is being developed on, not
-    just deployed - auto-pulling it is at best a no-op and at worst fights
-    the developer, so skip the pull. A branch without a tracking upstream
-    is also not a deploy target, so skip it instead of issuing a bare
-    ``git pull`` that fails on every update interval.
-    """
+    """True when local commits exist or no upstream branch is tracked."""
     upstream = _upstream_ref()
     if not upstream:
         return True
@@ -96,7 +80,6 @@ def _local_ahead_of_upstream() -> bool:
 
 
 def init_startup_commit() -> None:
-    """Snapshot the commit hash this process started with."""
     global _startup_commit
     _startup_commit = _get_head_commit()
     logger.info("Startup commit: %s", _startup_commit)
@@ -129,7 +112,6 @@ def _log_git_unavailable() -> None:
 
 
 def _fetch_origin() -> bool:
-    """Refresh remote refs without modifying the working tree."""
     try:
         fetch = _git("fetch", "origin")
     except OSError:
@@ -142,13 +124,7 @@ def _fetch_origin() -> bool:
 
 
 def _skip_pull_reason() -> str | None:
-    """Return why an auto-pull should be skipped, or None to proceed.
-
-    Shared by the update-check and the actual pull: a dirty working tree
-    or a branch that is ahead of its upstream means the checkout is being
-    developed on rather than merely deployed, and a fast-forward pull
-    would fight that work.
-    """
+    """Return why auto-pull should skip, or None when safe to pull."""
     if _working_tree_dirty():
         return "working tree has uncommitted changes"
     if _local_ahead_of_upstream():
@@ -187,13 +163,7 @@ def _remote_update_available() -> bool:
 
 
 def check_for_update() -> bool:
-    """Fetch safely and report whether an update/restart is needed.
-
-    Fetch only touches Git's remote refs, so normal message intake can stay
-    live while this check runs. Pulling is deliberately deferred until the
-    runtime has paused new turns and existing turns have finished.
-    """
-    # Skip fetch if HEAD already moved locally.
+    """Fetch origin and report whether a remote update or local HEAD move needs restart."""
     if _head_changed():
         return True
     fetched = _fetch_origin()
@@ -215,17 +185,7 @@ def _restart_required_after_pull() -> bool:
 
 
 def fetch_and_pull() -> bool:
-    """Fetch origin, pull if behind; return whether a restart is required.
-
-    This detects both remote updates and manual pulls that happened while
-    the process was running.
-
-    The auto-pull is skipped when the working tree is dirty or the local
-    branch is ahead of its upstream - i.e. the checkout is being developed
-    on rather than merely deployed. HEAD-change detection still runs in
-    that case, so a developer's own commit or manual pull is picked up and
-    a restart is scheduled as before.
-    """
+    """Fetch origin and fast-forward pull if clean and behind; return whether restart is needed."""
     if _head_changed():
         return True
     if not _fetch_origin():
@@ -260,13 +220,7 @@ def fetch_and_pull() -> bool:
 
 
 def requirements_changed_since_startup() -> bool:
-    """Return whether requirements changed between process start and HEAD.
-
-    A code-only update still needs a restart, but resolving unchanged loose
-    dependencies on every update adds startup delay and can upgrade unrelated
-    packages. If Git cannot establish the comparison, return True so the
-    updater remains conservative and repairs dependencies before restart.
-    """
+    """Return whether requirements.txt changed since startup (True on git error)."""
     if not _startup_commit:
         return True
     try:
@@ -309,20 +263,7 @@ def install_requirements() -> None:
 
 
 def restart_script(exit_code: int = 0) -> None:
-    """Restart the current process.
-
-    POSIX daemon mode re-execs this process directly, so updates do not
-    depend on an external service manager restarting an exited process.
-
-    Windows daemon launches always hand restart responsibility to a
-    supervisor. ``run_cozter.ps1`` is the normal supervisor, and the venv
-    bootstrap supplies one for a direct ``python -m Cozter`` launch. This
-    avoids recursively spawning a Python child and retaining every prior
-    Python process as a waiting parent after an update.
-
-    CLI mode passes exit_code=99 so the in-process respawn loop in
-    ``Cozter.__main__._cli_respawner_loop`` re-launches the bot.
-    """
+    """Restart this process: exec on POSIX, exit 75 for Windows supervisor, or exit *exit_code*."""
     logger.info("Restarting (exit code %d)...", exit_code)
     if exit_code == 0:
         if os.name == "nt":
@@ -333,7 +274,7 @@ def restart_script(exit_code: int = 0) -> None:
                     WINDOWS_SUPERVISOR_ENV,
                 )
             os._exit(WINDOWS_SUPERVISOR_RESTART_EXIT_CODE)
-            return  # pylint: disable=unreachable  # reachable when os._exit is mocked in tests
+            return  # Reachable when os._exit is mocked in tests.
         parent_dir = os.path.dirname(MODULE_ROOT)
         os.chdir(parent_dir)
         with contextlib.suppress(Exception):

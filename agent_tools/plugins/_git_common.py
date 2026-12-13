@@ -1,9 +1,4 @@
-"""Shared plumbing for the git agent-tool plugins.
-
-``git_info``/``git_ops``/``git_sync`` share ref validation, one
-cancellation-safe runner, and one output clipper; per-tool tables, argv
-builders, and permission levels stay in their own modules.
-"""
+"""Shared helpers for the git plugins (ref checks, runner, output window)."""
 
 from __future__ import annotations
 
@@ -54,12 +49,7 @@ class _GitCapture:
 
 @dataclass
 class GitTextWindow:
-    """Retain a character window while draining and counting all UTF-8 output.
-
-    Incremental decoding keeps offsets stable when a multibyte character spans
-    pipe reads. Only the requested window, one read chunk, and decoder state
-    remain in memory, including when the requested offset is far into a patch.
-    """
+    """Keep a bounded character window while counting full UTF-8 stream output."""
 
     offset: int
     limit: int
@@ -125,10 +115,7 @@ def check_ref(name: str) -> str:
 
 
 def clean_ref(value: object, *, what: str = "ref") -> tuple[str | None, str | None]:
-    """Validate a branch/tag/ref name; return (value, error).
-
-    Tuple form for builders that return model-facing ``"Error: ..."`` strings.
-    """
+    """Validate a branch/tag/ref name and return ``(value, error)``."""
     if not isinstance(value, str) or not value.strip():
         return None, f"Error: '{what}' must be a non-empty string"
     name = value.strip()

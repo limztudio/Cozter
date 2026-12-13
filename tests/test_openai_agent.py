@@ -1,12 +1,4 @@
-"""Tests for the shared OpenAI-compatible loop's transient-failure retry.
-
-The streaming/retry client lives in backends_agent._openai_agent and is
-used by both the llama and zai backends. A completion is safe to retry
-because tool side effects only run after _stream_completion returns, so
-dropped connections / read timeouts / HTTP 429 / 5xx are retried with
-backoff. These tests stub the single-attempt request so no real server is
-contacted.
-"""
+"""Offline retry tests for the OpenAI-compatible loop in ``_openai_agent``."""
 
 import asyncio
 import copy

@@ -75,12 +75,7 @@ class ListDirTool(AgentTool):
     def _list_entries(
         target: str, max_results: int,
     ) -> tuple[list[str], int]:
-        """Return sorted leading entries without materializing a huge directory.
-
-        We still scan every entry to report the exact omitted count, but a
-        bounded heap keeps memory at ``O(max_results)`` and reduces selection
-        work from sorting every name to ``O(n log max_results)``.
-        """
+        """Return sorted top *max_results* entries using a bounded heap, plus total count."""
         entry_count = 0
 
         def entries():

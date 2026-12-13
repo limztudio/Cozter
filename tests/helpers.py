@@ -64,11 +64,7 @@ class OfflineHttpBackend(openai_agent.OpenAIChatBackend):
 
 
 class OfflineBot(BotPlatform):
-    """Concrete no-op platform base for focused bot-logic tests.
-
-    Individual tests override only the I/O behavior relevant to the scenario,
-    keeping the abstract-platform plumbing in one place.
-    """
+    """No-op BotPlatform base for bot logic tests."""
 
     @property
     def platform_id(self) -> str:
@@ -101,12 +97,7 @@ async def persist_queue_entry(
     bot: BotPlatform, user_id: str, text: str, chat_id: str,
     *, ephemeral: bool = False, workspace_path: str | None = None,
 ) -> str:
-    """Stage an existing durable job without simulating a new inbound admission.
-
-    Checkpoint and restart tests need a persisted row independently of the
-    in-memory dispatch cache. Admission itself is tested through the platform's
-    canonical admission method instead of this fixture.
-    """
+    """Save a durable queue row directly (without going through admission)."""
     if ephemeral and workspace_path is None:
         workspace_path = await bot._current_workspace_for_turn(user_id, chat_id)
     entry_id = uuid.uuid4().hex

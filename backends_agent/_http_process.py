@@ -1,16 +1,4 @@
-"""Shared adapters for in-process HTTP-agent backends.
-
-The orchestrator in :mod:`agent` expects ``backend.launch()`` to return
-an :class:`asyncio.subprocess.Process` - the CLI backends (codex,
-copilot, claude_code) provide that natively, but HTTP backends like
-llama don't spawn anything. :class:`HttpAgentProcess` fakes the
-process surface (stdout reader, kill, wait, returncode) so the
-orchestrator stays backend-agnostic.
-
-:func:`http_error_translator` is an async context manager that
-converts aiohttp's exception hierarchy into ``RuntimeError`` with
-bot-user-facing messages for any HTTP agent's request path.
-"""
+"""Process adapter and error mapper for in-process HTTP agent loops."""
 
 from __future__ import annotations
 
@@ -29,14 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 class HttpAgentProcess:
-    """Process-like adapter for in-process HTTP agent loops.
-
-    Duck-types :class:`asyncio.subprocess.Process` so the orchestrator
-    in :mod:`agent` consumes events identically to CLI-backed agents:
-    ``stdout``/``stderr`` are async streams, ``kill`` cancels the
-    underlying task, ``wait`` blocks until it settles, and
-    ``returncode`` reports success / cancel / error.
-    """
+    """Process-like adapter for in-process HTTP agent loops (stdout, kill, wait)."""
 
     pid: int = -1
 
@@ -106,17 +87,7 @@ class HttpAgentProcess:
 async def http_error_translator(
     label: str,
 ) -> AsyncIterator[None]:
-    """Map aiohttp client errors to user-facing ``RuntimeError`` messages.
-
-    Wrap the request lifecycle (post + body read) to get clear bot-side
-    error messages instead of raw aiohttp exception strings::
-
-        async with http_error_translator(f"X at {url}"):
-            async with sess.post(...) as resp:
-                ...
-
-    *label* names the service.
-    """
+    """Turn aiohttp errors into clear RuntimeError messages for *label*."""
     try:
         yield
     except aiohttp.ClientConnectorError as exc:

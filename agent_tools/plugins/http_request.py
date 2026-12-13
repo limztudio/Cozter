@@ -1,14 +1,4 @@
-"""Plugin: call HTTP APIs with any method against public hosts.
-
-``web_fetch`` is GET-only and returns readable text, so HTTP backends
-(llama, meta, zai, ...) had no way to interact with REST APIs - no
-POST/PUT/PATCH, no request headers, no request body. This plugin adds a
-bounded JSON-friendly request tool. It reuses web_fetch's public-host
-safety model (syntax checks plus DNS answers restricted to globally
-routable addresses, re-validated on every redirect hop) and, unlike
-web_fetch, *shows* 4xx/5xx response bodies, because that is where APIs
-explain their errors.
-"""
+"""Plugin: call public HTTP APIs with any method and return status/body (including 4xx/5xx)."""
 
 from __future__ import annotations
 
@@ -114,11 +104,7 @@ async def _request_following_redirects(
     headers: dict[str, str],
     body: str | None,
 ) -> tuple[int, str, str, str, str | None]:
-    """Send the request, re-validating every redirect hop.
-
-    Returns ``(status, final_method, final_url, content_type, text_body)`` where
-    ``text_body`` is ``None`` for non-textual (binary) response bodies.
-    """
+    """Send the request across safe redirects and return (status, method, url, type, text)."""
     current_url = url
     current_method = method
     current_body = body

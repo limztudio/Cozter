@@ -1,19 +1,4 @@
-"""Agent backends - per-CLI adapters for running the AI agent.
-
-A backend encapsulates the three things that differ between CLIs:
-  1. How to launch the subprocess (args, cwd, prompt delivery mechanism)
-  2. How to parse its streamed JSON events into ChatEvent objects
-  3. How to extract the agent's final text reply (for compaction)
-
-The orchestrator in agent.py is backend-neutral: session management,
-context building, compaction policy, and session logging stay there.
-
-One entry is not a CLI at all: ``flexible`` is a meta-agent that routes
-each sub-task of a request to one of the *direct* backends below. Hence
-the lists - :data:`DIRECT_BACKENDS` can run turns and Flexible tiers,
-:data:`SUMMARY_BACKENDS` also enforce the restrictions required for internal
-calls, and :data:`AVAILABLE_BACKENDS` is what a user may pick to chat with.
-"""
+"""Agent backend adapters (CLIs, HTTP loops, and the flexible meta-agent)."""
 
 from .base import Backend
 from .antigravity_cli import AntigravityCliBackend

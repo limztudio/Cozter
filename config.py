@@ -68,14 +68,7 @@ _config_cache_data: dict | None = None
 
 
 def _load_config_object() -> dict:
-    """Read config.json and require the top-level JSON value to be an object.
-
-    Results are cached by path + mtime + size + content digest so runtime
-    getters avoid re-parsing the file on every call. A config edit changes
-    mtime/size and takes effect on the next getter without a restart; the
-    digest covers same-size rewrites landing inside one mtime tick, which a
-    bare mtime+size key would serve stale on coarse filesystems.
-    """
+    """Read config.json as a dict, cached by path, mtime, size, and SHA-256."""
     global _config_cache_path, _config_cache_mtime_ns
     global _config_cache_size, _config_cache_digest, _config_cache_data
     mtime_ns, size = stat_mtime_size(CONFIG_PATH)
@@ -113,19 +106,11 @@ def _load_config_object() -> dict:
 
 
 def _config_dir() -> str:
-    """Return the actual parent of the configurable config path."""
     return os.path.dirname(os.path.abspath(CONFIG_PATH)) or "."
 
 
 def _restrict_config_permissions(path: str, mode: int) -> None:
-    """Enforce owner-only POSIX permissions for token-bearing config state.
-
-    POSIX's normal umask commonly makes new files world-readable.  Config
-    holds bot and API tokens, so restrict both the directory and file on
-    creation and tighten pre-existing installations on their next startup.
-    Windows ACLs are not expressible through :func:`os.chmod`, so Windows
-    deployments retain their configured directory ACLs instead.
-    """
+    """Set owner-only POSIX mode on token-bearing config paths (no-op on Windows)."""
     if os.name == "nt":
         return
     try:
@@ -154,14 +139,7 @@ def _create_default_config() -> None:
 
 
 def _read_config_value(key: str):
-    """Read a single key from config.json on each call.
-
-    Returns ``None`` if the file is missing (CLI mode without setup).
-    JSON / OS errors propagate - daemon mode validates the file in
-    :func:`load_config` before any getter runs, and a broken config
-    in either mode should surface as an error rather than silently
-    falling back to defaults.
-    """
+    """Read *key* from config.json; return None if missing, raise on bad JSON."""
     try:
         return _load_config_object().get(key)
     except FileNotFoundError:
@@ -179,13 +157,7 @@ def _get_nonempty_string(key: str) -> str:
 
 
 def _get_https_url(key: str) -> str:
-    """Return a configured HTTPS URL, falling back safely when malformed.
-
-    Some endpoints are called with a bearer token.  Treating an accidental
-    ``http://`` override as valid would transmit that secret in clear text,
-    so those getters use this narrower form instead of the generic non-empty
-    string reader.
-    """
+    """Return an HTTPS URL (keeps bearer tokens from being sent over http://)."""
     value = _get_nonempty_string(key)
     try:
         parsed = urlsplit(value)
@@ -215,31 +187,20 @@ def get_llama_server_url() -> str:
 
 
 def get_llama_max_agent_turns() -> int:
-    """Return the per-turn cap on llama agent-loop iterations."""
     return _get_int_at_least("llama_max_agent_turns", 1)
 
 
 def get_llama_tool_repeat_limit() -> int:
-    """Return the cap on identical repeated tool calls within a turn."""
     return _get_int_at_least("llama_tool_repeat_limit", 1)
 
 
 def get_llama_max_retries() -> int:
-    """Retry attempts for transient llama HTTP failures (>= 0; 0 disables).
-
-    Zero is meaningful here ("do not retry"), so this uses the shared
-    integer reader with a zero minimum.
-    """
+    """Retry count for llama HTTP failures (>= 0; 0 disables)."""
     return _get_int_at_least("llama_max_retries", 0)
 
 
 def get_show_usage() -> bool:
-    """Whether to append a per-turn token/cost footer to replies.
-
-    Only backends that report usage (codex's turn.completed, Claude Code's
-    and Grok's result) produce one; others are silent regardless. Defaults
-    to True.
-    """
+    """Whether to append a token/cost footer when the backend reports usage."""
     value = _read_config_value("show_usage")
     if isinstance(value, bool):
         return value
@@ -247,16 +208,9 @@ def get_show_usage() -> bool:
 
 
 def get_max_permission() -> str:
-    """Highest permission any workspace may use - an operator-wide cap.
+    """Highest permission allowed across workspaces (default ``"auto"``).
 
-    Defaults to ``"auto"``, which forbids the sandbox-bypassing ``"full"``
-    mode across every workspace. An operator must explicitly set ``"full"``
-    to allow that bypass, or can use ``"deny"`` for a read-only bot. Runtime
-    config edits that are malformed fail closed to ``"deny"`` rather than
-    accidentally widening a previously restrictive ceiling. Daemon startup
-    rejects malformed values with a clear error. Enforced in :mod:`workspace`
-    (clamps the effective permission and rejects setting a higher one via
-    ``/permission``).
+    Bad runtime values fail closed to ``"deny"``; startup rejects them.
     """
     try:
         # Keep default if missing; null returns "deny".
@@ -323,12 +277,7 @@ def get_hang_long_running_review_seconds() -> int:
 
 
 def get_update_idle_timeout() -> int:
-    """Diagnostic interval while the update loop waits for active turns.
-
-    Long-running turns are allowed to finish. If the wait reaches this
-    interval, the loop dumps diagnostics and continues waiting instead of
-    restarting through active work. Defaults to 1200s.
-    """
+    """Seconds between diagnostic dumps while waiting on active turns before update."""
     return _get_int_at_least("update_idle_timeout", 1)
 
 
@@ -341,34 +290,12 @@ def get_flexible_max_parallel_workers() -> int:
 
 
 def get_dump_traceback_interval() -> int:
-    """Interval (seconds) between automatic thread-traceback dumps.
-
-    Implemented via ``faulthandler.dump_traceback_later`` so a wedged
-    daemon (deadlock, busy loop in C) leaves periodic evidence in the
-    log even though no Python exception is raised. 0 disables the
-    periodic dump; the on-demand ``SIGUSR1`` dump always works.
-    """
+    """Seconds between automatic thread-traceback dumps (0 disables; SIGUSR1 always works)."""
     return _get_int_at_least("dump_traceback_interval", 0)
 
 
 def get_extra_models(backend_name: str) -> list[str]:
-    """Extra model IDs to offer for *backend_name*, from config.json.
-
-    The built-in per-backend lists in ``backends_agent/`` are a curated
-    snapshot and go stale as providers ship new models. This lets users
-    expose newer or private/self-hosted models without editing source::
-
-        {
-            "extra_models": {
-                "codex": ["my-private-codex-model"],
-                "llama": ["my-local-model"],
-            }
-        }
-
-    Malformed entries (missing key, non-object value, non-string items)
-    are ignored, returning an empty list. Copilot's picker ignores extras
-    because it requires the workspace's authenticated catalog.
-    """
+    """Extra model IDs per backend from config.json (Copilot ignores extras)."""
     value = _read_config_value("extra_models")
     if not isinstance(value, dict):
         return []
@@ -378,24 +305,7 @@ def get_extra_models(backend_name: str) -> list[str]:
 def get_model_context_window(
     backend_name: str, model: str | None,
 ) -> int | None:
-    """Return an operator-configured context window for one backend/model.
-
-    Compaction checks this operator override before adapter metadata, so it
-    can also correct a provider-specific deployment. It covers private,
-    auto-routed, and self-hosted models whose providers do not expose a
-    numeric context capacity. Exact model IDs win over a backend-local
-    ``"*"`` default::
-
-        {
-            "model_context_windows": {
-                "llama": {"qwen3-coder": 32768, "auto": 32768},
-                "zai": {"private-glm": 128000}
-            }
-        }
-
-    Invalid values are ignored so malformed configuration falls back to the
-    model adapter (and ultimately the message-interval safeguard).
-    """
+    """Configured context-window override for *backend_name*/*model* (or ``"*"``)."""
     windows = _read_config_value("model_context_windows")
     if not isinstance(windows, dict):
         return None

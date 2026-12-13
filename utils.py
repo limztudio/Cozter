@@ -43,14 +43,7 @@ _BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
 
 def is_path_within(path: object, root: object) -> bool:
-    """Return whether *path* resolves inside *root*, including *root*.
-
-    This is the common filesystem-boundary check for workspace and provider
-    state paths. Resolving both values rejects ``..`` traversal and symlink
-    escapes; ``commonpath`` avoids sibling-prefix false positives such as
-    treating ``/work2`` as part of ``/work``. Invalid values and paths on
-    different drives are safely treated as outside.
-    """
+    """True if *path* resolves inside *root* (including *root* itself)."""
     if not isinstance(path, str) or not isinstance(root, str):
         return False
     if not path or not root or "\x00" in path or "\x00" in root:
@@ -67,16 +60,7 @@ def is_path_within(path: object, root: object) -> bool:
 
 
 def try_parse_int(value: str) -> int | None:
-    """Return *value* as an integer, or ``None`` when it is invalid.
-
-    Python limits conversion of exceptionally long decimal strings to avoid
-    denial-of-service inputs.  User-facing parsers should turn that
-    ``ValueError`` into an ordinary invalid value rather than let it escape a
-    command or scheduler loop. Bools and non-string numerics are rejected:
-    ``int(True) == 1`` and ``int(1.9) == 1`` would silently turn junk into
-    a different number (callers pass stripped text, so this only fires on
-    direct misuse).
-    """
+    """Parse decimal string *value* as int, or return None on bad or huge input."""
     if not isinstance(value, str):
         return None
     try:
@@ -153,14 +137,7 @@ def _webp_dimensions(head: bytes) -> tuple[int, int] | None:
 
 
 def probe_image_dimensions(path: str) -> tuple[int, int, str] | None:
-    """Return (width, height, format) for common image files, else None.
-
-    Pure-stdlib header probe (PNG/JPEG/GIF/WebP/BMP) so photo uploads can
-    be described without adding a Pillow dependency. Reads only the first
-    64 KiB of headers; never raises. One shared implementation replaces
-    the copies that used to live in the bot platform, the read_file
-    tool, and the signal adapter.
-    """
+    """Return ``(width, height, format)`` for PNG/JPEG/GIF/WebP/BMP, else None."""
     try:
         with open(path, "rb") as file_handle:
             head = file_handle.read(64 * 1024)
@@ -250,13 +227,7 @@ def drain_queue(
 
 
 def atomic_write(target: str, data: dict, temp_dir: str) -> None:
-    """Write data as JSON to target atomically via a temp file + os.replace.
-
-    A crash during the write leaves the temp file orphaned but the target
-    untouched, so the file is never left in a half-written corrupt state.
-    Both the new file and its containing directory are synced on POSIX: the
-    directory sync makes the rename itself durable across a power loss.
-    """
+    """Write JSON to *target* safely using a temp file, fsync, and os.replace."""
     file_descriptor, temp_path = tempfile.mkstemp(dir=temp_dir, suffix=".tmp")
     try:
         with os.fdopen(file_descriptor, "w", encoding="utf-8") as file_handle:
@@ -273,14 +244,7 @@ def atomic_write(target: str, data: dict, temp_dir: str) -> None:
 
 
 def fsync_directory(path: str) -> None:
-    """Sync a POSIX directory so a preceding rename survives a crash.
-
-    ``os.replace`` makes a new file visible atomically, but its directory
-    entry can still be lost after a sudden power failure unless the parent
-    directory is synced too. Windows does not expose a portable directory
-    file descriptor through :func:`os.open`, so its existing replace behavior
-    is retained there.
-    """
+    """Sync a POSIX directory so a rename survives crash (no-op on Windows)."""
     if os.name == "nt":
         return
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
@@ -449,13 +413,7 @@ def _finalize_background_task(
 
 
 def terminate_windows_process_tree(pid: object) -> bool:
-    """Best-effort terminate the Windows process tree rooted at *pid*.
-
-    ``asyncio`` has no Windows equivalent of POSIX process groups.  Calling
-    ``taskkill /T`` is therefore the common teardown primitive for both
-    long-lived backend processes and short-lived CLI probes.  The boolean
-    result lets callers choose their appropriate single-process fallback.
-    """
+    """Best-effort kill of a Windows process tree via ``taskkill /T /F``."""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return False
     try:
@@ -474,13 +432,7 @@ def terminate_windows_process_tree(pid: object) -> bool:
 
 
 def mark_process_group_leader(process: asyncio.subprocess.Process) -> None:
-    """Record the POSIX process group owned by a newly spawned process.
-
-    Call this immediately after creating a process with
-    ``start_new_session=True``.  The process's PID is then also the process
-    group ID, and remains useful after the leader has exited while one of its
-    children still owns a captured stdout/stderr descriptor.
-    """
+    """Record the POSIX group ID after starting a process in a new session."""
     if os.name == "nt":
         return
     pid = getattr(process, "pid", None)
@@ -528,21 +480,7 @@ _WORKER_KILL_DEFER = threading.local()
 
 
 def terminate_process_group(process: asyncio.subprocess.Process) -> None:
-    """Force-stop a subprocess and, where possible, all of its children.
-
-    CLI backends are spawned with ``start_new_session`` so each leads a new
-    process group. Killing only the parent PID orphans the grandchildren the
-    CLI spawns (builds, test runs, MCP servers via its own bash tool): they
-    are reparented to init and keep running - and mutating the workspace -
-    after /stop or an inject-restart. POSIX can signal the new process group;
-    Windows instead uses ``taskkill /T`` to terminate the process tree rooted
-    at the backend process.
-
-    Guarded so we never signal our own group (which would kill the bot):
-    a process that isn't a group leader (its pgid equals ours) or the
-    fake HttpAgentProcess (pid <= 0, whose ``kill()`` just cancels a task)
-    falls back to a single-target ``process.kill()``.
-    """
+    """Kill *process* and its child tree, never signaling our own process group."""
     pid = getattr(process, "pid", None)
     if os.name == "nt":
         if terminate_windows_process_tree(pid):
@@ -567,14 +505,7 @@ def terminate_process_group(process: asyncio.subprocess.Process) -> None:
 
 
 def close_subprocess_pipe(process: object, pipe_descriptor: int) -> None:
-    """Best-effort close one captured subprocess pipe transport.
-
-    ``StreamReader`` has no public close operation.  This is only used after
-    Cozter has abandoned a reader because a descendant outside the owned tree
-    retained the descriptor; closing the private asyncio pipe transport then
-    releases the otherwise-leaked file descriptor and lets the subprocess
-    transport finish.
-    """
+    """Best-effort close of an abandoned asyncio subprocess pipe transport."""
     transport = getattr(process, "_transport", None)
     get_pipe_transport = getattr(transport, "get_pipe_transport", None)
     if not callable(get_pipe_transport):
@@ -595,14 +526,7 @@ async def abandon_subprocess_stream_task(
 
 
 async def terminate_process_group_async(process: asyncio.subprocess.Process) -> None:
-    """Force-stop a subprocess tree without blocking the event loop.
-
-    Windows native process trees need a blocking ``taskkill`` spawn, which
-    runs in a worker thread. In-process HTTP adapters cancel an asyncio task
-    through ``kill()`` and must stay on that task's owning event loop. POSIX
-    group signals likewise need no blocking child process. Both paths retain
-    the synchronous teardown seam for callers that mock it.
-    """
+    """Stop a process tree off-loop on Windows or on-loop for POSIX and HTTP."""
     pid = getattr(process, "pid", None)
     if os.name == "nt" and isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
         def run_on_worker() -> bool:
@@ -624,13 +548,7 @@ async def terminate_process_group_async(process: asyncio.subprocess.Process) -> 
 
 
 async def kill_and_wait(process: asyncio.subprocess.Process) -> None:
-    """Kill a subprocess (its group if it leads one) and await its exit.
-
-    Do not await ``Process.wait()`` here: asyncio can defer that waiter until
-    every captured pipe closes, including one still held by a descendant that
-    escaped the process group.  The child watcher has already reaped the
-    parent once ``returncode`` is populated.
-    """
+    """Kill a subprocess tree and wait for exit without waiting on open pipes."""
     await terminate_process_group_async(process)
     try:
         await asyncio.wait_for(
@@ -645,14 +563,7 @@ async def kill_and_wait(process: asyncio.subprocess.Process) -> None:
 
 
 async def wait_for_process_exit(process: asyncio.subprocess.Process) -> int:
-    """Wait until a process has exited without waiting for inherited pipes.
-
-    ``asyncio.subprocess.Process.wait()`` can wait for its captured pipe
-    transports to close as well as for the child itself.  A descendant that
-    inherited stdout or stderr therefore makes it unsuitable for deciding
-    whether the parent has exited.  ``returncode`` is populated by the child
-    watcher independently of those pipes.
-    """
+    """Wait for *process* exit without waiting on inherited pipe transports."""
     while process.returncode is None:
         await asyncio.sleep(_PROCESS_EXIT_POLL_INTERVAL)
     return process.returncode
@@ -664,16 +575,7 @@ async def finish_process_stderr(
     *,
     preserve_process_tree: Callable[[], bool] | None = None,
 ) -> str:
-    """Return captured stderr without letting an inherited pipe block cleanup.
-
-    The normal drain remains lossless.  If an exited parent leaves stderr open
-    in a child, signal the owned group and give the reader a bounded grace
-    period.  A descendant that deliberately escaped that group cannot be
-    forced down portably, so cancel its reader rather than holding a cancelled
-    turn (or daemon shutdown) forever.  A caller that has already recognized a
-    provider-owned detached task can instead preserve its tree by supplying a
-    predicate; its inherited pipe is still closed after the same bounded grace.
-    """
+    """Drain stderr with a short grace after exit so open child pipes do not hang."""
     try:
         if stderr_task.done():
             return await stderr_task
@@ -762,11 +664,7 @@ def save_cached_json_object(
 
 
 def stat_mtime_size(path: str) -> tuple[int | None, int | None]:
-    """Return ``(mtime_ns, size)`` for *path*, or ``(None, None)`` on OSError.
-
-    Shared by the small mtime+size-guarded JSON caches (colony, session,
-    workspace state/settings) so the stat idiom lives in one place.
-    """
+    """Return ``(mtime_ns, size)`` for *path*, or ``(None, None)`` on OSError."""
     try:
         stat_result = os.stat(path)
         return stat_result.st_mtime_ns, stat_result.st_size
@@ -775,12 +673,7 @@ def stat_mtime_size(path: str) -> tuple[int | None, int | None]:
 
 
 def read_bytes_digest(path: str) -> tuple[bytes, str] | None:
-    """Return ``(raw, sha256)`` for *path*, or ``None`` when unreadable.
-
-    Lets tiny mtime+size-guarded JSON caches confirm a stat hit without
-    re-parsing: same-size rewrites landing inside one mtime tick otherwise
-    serve stale data on coarse filesystems.
-    """
+    """Return ``(raw, sha256)`` for *path*, or None (catches same-size edits)."""
     try:
         with open(path, "rb") as file_handle:
             raw = file_handle.read()
@@ -885,13 +778,7 @@ def json_digest(value: object) -> str:
 
 
 def validate_json_nesting(value: object) -> None:
-    """Reject decoded JSON too deeply nested for recursive state consumers.
-
-    Newer CPython JSON decoders can accept substantially deeper nesting than
-    deepcopy or serialization can process. Walk iteratively with memory
-    proportional to depth so even those decoded inputs fail cleanly before
-    they reach a cache or a persisted record.
-    """
+    """Reject deeply nested JSON iteratively so deepcopy and dumps stay safe."""
     stack: list[Iterator[Any]] = [iter((value,))]
     while stack:
         try:
@@ -925,12 +812,7 @@ def _is_http_event_stream(stream: asyncio.StreamReader) -> bool:
 async def iter_stream_lines(
     stream: asyncio.StreamReader, chunk_size: int = 64 * 1024,
 ) -> AsyncIterator[str]:
-    """Yield decoded stdout lines without ``readline()`` limits.
-
-    Individual JSONL lines are bounded so a broken child that omits a newline
-    cannot make the in-memory decoder buffer grow without limit. An oversized
-    line is discarded and the next complete line is still processed.
-    """
+    """Yield decoded lines from *stream*, dropping oversized lines."""
     async def chunks() -> AsyncIterator[bytes]:
         while chunk := await stream.read(chunk_size):
             yield chunk
@@ -952,15 +834,7 @@ async def iter_bounded_lines(
     log: logging.Logger | None = None,
     on_line_too_long: Callable[[], None] | None = None,
 ) -> AsyncIterator[str]:
-    """Decode newline-delimited *chunks* while bounding each retained line.
-
-    Both subprocess JSONL and HTTP SSE transports can receive arbitrarily
-    chunked data. Keeping the framing logic here makes their memory cap and
-    recovery behavior identical: discard an oversized line, then resume at
-    the next newline instead of retaining an unbounded malformed stream.
-    A transport that cannot safely lose a line may supply
-    ``on_line_too_long`` to raise before discarding it.
-    """
+    """Decode newline-delimited *chunks*, dropping or rejecting lines over *max_line_bytes*."""
     buffer = bytearray()
     discarding_long_line = False
 
@@ -1036,23 +910,7 @@ async def iter_process_json_events(
     on_invalid: Callable[[str], None] | None = None,
     preserve_process_tree: Callable[[], bool] | None = None,
 ) -> AsyncIterator[dict]:
-    """Yield JSON events while detecting descendants that keep stdout open.
-
-    A CLI parent can emit its final JSON line, spawn a background child that
-    inherits stdout/stderr, and exit.  Waiting only for ``stdout`` EOF then
-    hangs forever: EOF arrives only after that child exits.  Race the next
-    stream event against the parent process wait; once the parent has exited,
-    bound the time spent reading/decoding and the size of its remaining output,
-    including immediately ready events.  Time spent in the caller while an
-    event is yielded does not consume that drain allowance.  A caller that has
-    already recognized a provider-owned detached task can supply a predicate to
-    keep that tree alive; the inherited stdout reader is still abandoned after
-    the same bounded grace.
-
-    The caller still owns normal process teardown.  This helper only handles
-    the special parent-exited/stream-still-open case that would otherwise
-    prevent the caller from reaching its ``finally`` block.
-    """
+    """Yield JSON events, bounding post-exit reads if a child holds stdout open."""
     stream = process.stdout
     assert stream is not None
     if _is_http_event_stream(stream):
@@ -1238,11 +1096,7 @@ def strip_marker_block(text: str, tag: str) -> str:
 
 
 def _validated_line_budget(budget: object) -> int | None:
-    """Validate a char budget as a real non-negative int, else None.
-
-    Rejects bools (True would silently become 1) and non-integral
-    floats, and accepts integral floats by truncation-free conversion.
-    """
+    """Return *budget* as a non-negative int (rejecting bools/non-ints), else None."""
     if isinstance(budget, bool):
         return None
     if isinstance(budget, float):
@@ -1257,12 +1111,7 @@ def _validated_line_budget(budget: object) -> int | None:
 
 
 def _validated_split_limit(limit: object) -> int:
-    """Validate a chunk-split limit as a positive int, else raise.
-
-    Rejects bools (True would silently split per-character) and
-    non-integral floats, and accepts integral floats by conversion.
-    Non-int types raise TypeError; non-positive ints raise ValueError.
-    """
+    """Return *limit* as a positive int; raise TypeError/ValueError on bad input."""
     if isinstance(limit, bool):
         raise ValueError("limit must be >= 1")
     if isinstance(limit, float):
@@ -1283,13 +1132,7 @@ def take_recent_lines(
     budget: int,
     formatter,
 ) -> list[str]:
-    """Format the most recent items that fit in *budget* chars.
-
-    Iterates ``items`` newest-first, calls ``formatter(item)`` on each,
-    accumulates lines until the next one would exceed ``budget``, then
-    reverses back into chronological order. Newlines that join the
-    output count toward the budget.
-    """
+    """Format the newest *items* that fit in *budget* chars, in original order."""
     if not isinstance(items, list) or not callable(formatter):
         return []
     validated = _validated_line_budget(budget)
@@ -1332,13 +1175,7 @@ def parse_bullets(block: str | None) -> list[str]:
 
 
 def text_chunk_ranges(text: str, limit: int) -> list[tuple[int, int]]:
-    """Return contiguous <=limit text ranges, preferring newline boundaries.
-
-    The ranges always cover *text* exactly. When a newline is used as a
-    boundary it stays at the end of the preceding range, rather than being
-    silently discarded with any adjacent blank lines. Keeping offsets also
-    lets rich-text senders preserve style ranges after splitting.
-    """
+    """Split *text* into ``<= limit`` ranges, keeping trailing newlines in each range."""
     if not isinstance(text, str):
         return []
     limit = _validated_split_limit(limit)
@@ -1374,14 +1211,7 @@ async def drain_llm_subprocess(
     log: logging.Logger | None = None,
     timeout: float | None = None,
 ) -> str:
-    """Drain an internal response, keeping its last complete message.
-
-    A positive ``timeout`` bounds response draining. Without one, the call
-    runs until completion or cancel; the caller owns its launch deadline.
-    The subprocess is *always* killed and reaped on exit — including on
-    cancellation — so /stop or any other exception path can't leak a
-    running subprocess past the cancelled task.
-    """
+    """Read an internal response and always kill/reap the process on exit."""
     active_log = log or logger
     from . import supervision
 
@@ -1457,18 +1287,7 @@ async def run_internal_backend(
     missing_level: int = logging.ERROR,
     timeout: float | None = None,
 ) -> str | None:
-    """Launch and drain an internal no-tools backend call.
-
-    Internal prompts include user-controlled conversation content.  Keep them
-    at the least-privileged ``deny`` level instead of treating summarization,
-    titling, and routing as a reason to bypass backend safety controls.
-
-    A positive ``timeout`` bounds launch and response together, including
-    backend startup. Without one, the call runs until completion or cancel.
-
-    Return ``None`` when the backend executable is missing and an empty
-    string when it runs without producing an agent response.
-    """
+    """Run an internal ``deny``-mode backend call. Return None if CLI missing, "" on error."""
     from . import supervision, workspace
 
     effort = workspace.get_summary_reasoning_effort(workspace_path)

@@ -44,12 +44,7 @@ Options:
 
 
 def _validate_launch_args(args: list[str]) -> None:
-    """Print help or reject unsupported launcher arguments before startup.
-
-    This runs only for an actual module/script launch, never on a normal
-    import. In particular, help and typoed flags must not create config state,
-    bootstrap a virtual environment, or accidentally start a daemon.
-    """
+    """Print help or reject unknown CLI args before setup or config creation."""
     if any(argument in _HELP_FLAGS for argument in args):
         print(_USAGE, end="")
         raise SystemExit(0)
@@ -92,13 +87,7 @@ _REQUIRED_RUNTIME_MODULES = (
 
 
 def _requirement_parser() -> Any:
-    """Return a PEP 508 parser without requiring a project dependency.
-
-    A fresh venv has pip (and therefore its vendored packaging parser), but
-    use a public ``packaging`` install when present. Keeping this lazy means a
-    stripped system Python still reaches the normal bootstrap error rather
-    than failing while importing the launcher itself.
-    """
+    """Return a PEP 508 parser (public packaging or pip's vendored copy)."""
     try:
         from packaging.requirements import Requirement as PublicRequirement
         return PublicRequirement
@@ -128,13 +117,7 @@ def _iter_runtime_requirements(path: str):
 
 
 def _runtime_dependency_issues(requirements_path: str) -> list[str]:
-    """Return missing imports or installed versions outside requirements.txt.
-
-    This is local metadata work only, so normal startup does not contact a
-    package index. It closes the manual-update gap where a pre-existing venv
-    still imports an older dependency after requirements tightened its safe
-    version range.
-    """
+    """Check local package metadata against requirements.txt (no network)."""
     issues: list[str] = [
         f"missing module {module}"
         for module in _REQUIRED_RUNTIME_MODULES
@@ -198,7 +181,7 @@ def _ensure_venv_and_reexec() -> None:
     args = [python, "-m", "Cozter", *sys.argv[1:]]
     if os.name == "nt":
         # 3.13 Windows execve can crash: keep one supervisor.
-        from . import updater as _windows_updater  # pylint: disable=redefined-outer-name
+        from . import updater as _windows_updater
 
         environment[_windows_updater.WINDOWS_SUPERVISOR_ENV] = "1"
         while True:
@@ -213,14 +196,7 @@ _ensure_venv_and_reexec()
 
 
 def _install_dependencies() -> None:
-    """Repair missing or version-incompatible declared runtime dependencies.
-
-    ``pip install -r`` is deliberately not run on every daemon start: pip may
-    contact an index even when every dependency is already installed, which
-    blocks Socket Mode startup. Normal code updates still install their
-    declared requirements through :func:`updater.install_requirements` before
-    the restart.
-    """
+    """Install missing or mismatched packages from requirements.txt (no-op when ok)."""
     requirements_path = os.path.join(os.path.dirname(__file__), "requirements.txt")
     if not os.path.exists(requirements_path):
         return
@@ -326,11 +302,7 @@ def _prune_old_crash_files() -> None:
 
 
 def log_crash(error: BaseException) -> str:
-    """Write a timestamped crash report to .log/ and return the file path.
-
-    Prunes older crash reports to the _MAX_CRASH_FILES retention cap so a
-    crash loop cannot accumulate unbounded files before the fix lands.
-    """
+    """Write a crash report to .log/, prune old ones, and return its path."""
     os.makedirs(LOG_DIR, exist_ok=True)
     now = datetime.now()
     crash_file = os.path.join(
@@ -352,13 +324,7 @@ _dump_file: TextIO | None = None
 
 
 def _get_dump_file() -> TextIO:
-    """Open (once) and return the diagnostics dump file handle.
-
-    Writes diagnostics into ``.log/diagnostics.log`` so a SIGUSR1 dump
-    or a faulthandler crash capture lands somewhere greppable alongside
-    the main log, rather than only to the original stderr of the
-    daemon (which systemd may rotate away).
-    """
+    """Open (once) and return ``.log/diagnostics.log`` so dumps survive stderr rotation."""
     global _dump_file
     if _dump_file is None:
         os.makedirs(LOG_DIR, exist_ok=True)
@@ -372,17 +338,7 @@ def _get_dump_file() -> TextIO:
 def dump_runtime_diagnostics(
     bots: list[BotPlatform] | None = None, *, reason: str = "",
 ) -> None:
-    """Dump asyncio tasks, active threads, and turn state to the log.
-
-    Triggered on-demand by SIGUSR1, and reusable from the stuck-wait
-    critical path. Uses ``Task.print_stack`` (stable across Python
-    versions, unlike ``asyncio.dump_traceback``) and renders into the
-    diagnostics file plus the logger so it shows up regardless of how
-    the daemon was launched.
-
-    *bots* is optional so this can be called before platforms exist or
-    from contexts that only want the task/thread dump.
-    """
+    """Write asyncio tasks, threads, and optional bot turn state to ``diagnostics.log``."""
     label = f" ({reason})" if reason else ""
     dump_file = _get_dump_file()
     dump_file.write(f"\n===== diagnostics dump{label} @ {datetime.now().isoformat()} =====\n")
@@ -437,14 +393,7 @@ def dump_runtime_diagnostics(
 
 
 def _enable_faulthandler() -> None:
-    """Enable faulthandler so faults dump all threads to the log.
-
-    Catches segfaults (SIGSEGV etc.) and, via dump_traceback_later, a
-    wedged main thread that holds the GIL without making progress.
-    Writes into the diagnostics file so output survives systemd log
-    rotation. Kept best-effort: if faulthandler is unavailable or the
-    file isn't writable yet, the daemon still runs.
-    """
+    """Enable best-effort faulthandler dumps into ``diagnostics.log``."""
     try:
         import faulthandler
     except ImportError:  # pragma: no cover - stdlib on all supported Py
@@ -474,12 +423,7 @@ def _bot_label(bot: BotPlatform) -> str:
 async def _wait_for_update_idle(
     bots: list[BotPlatform], *, log_message: str,
 ) -> None:
-    """Wait until no platform is actively producing an agent reply.
-
-    Intake remains open while long-running turns finish. If the wait exceeds
-    ``config.get_update_idle_timeout()``, emit diagnostics and continue
-    waiting instead of restarting through active work.
-    """
+    """Wait until active turns finish, logging diagnostics each idle-timeout step."""
     last_log = 0.0
     last_diagnostic = loop_start = asyncio.get_running_loop().time()
     while True:
@@ -634,12 +578,7 @@ async def update_loop(
     bots: list[BotPlatform], interval: int, restart_code: int = 0,
     *, startup_tasks: list[asyncio.Task[None]] | None = None,
 ) -> None:
-    """Periodically fetch and restart only when an update is available.
-
-    restart_code is the exit code used when an update is found. The
-    daemon uses 0 for POSIX re-execution or the Windows supervisor;
-    CLI mode uses ``CLI_RESTART_EXIT_CODE`` for its outer respawn loop.
-    """
+    """Poll for updates and restart with *restart_code* when new code lands."""
     while True:
         await asyncio.sleep(interval)
         try:
@@ -656,11 +595,9 @@ async def update_loop(
 
 
 def _cli_mode_requested() -> bool:
-    """Return True if the user passed --cli on the command line."""
     return any(argument in _CLI_MODE_FLAGS for argument in sys.argv[1:])
 
 
-# Two-phase CLI lifecycle: launcher vs bot child.
 _CLI_CHILD_ENV = "COZTER_CLI_CHILD"
 
 
@@ -669,12 +606,7 @@ def _cli_child_mode() -> bool:
 
 
 def _cli_respawner_loop() -> int:
-    """Spawn the bot subprocess in a loop; relaunch on exit-99.
-
-    Runs in the user's current terminal. Inherits stdin/stdout/stderr
-    so the bot has direct access to the terminal. Returns the bot's
-    final non-restart exit code.
-    """
+    """Run the CLI bot child in a loop, relaunching on ``CLI_RESTART_EXIT_CODE``."""
     bot_env = {**os.environ, _CLI_CHILD_ENV: "1"}
     command = [sys.executable, "-m", "Cozter", *sys.argv[1:]]
     while True:
@@ -684,12 +616,7 @@ def _cli_respawner_loop() -> int:
 
 
 async def main_cli() -> None:
-    """Run the local stdin/stdout chat surface in the current terminal.
-
-    Always attaches the update_loop and exits with
-    ``CLI_RESTART_EXIT_CODE`` when new code is pulled so the outer
-    respawner relaunches the bot in place.
-    """
+    """Run the local stdin/stdout chat loop with update restarts."""
     from .backends_bot.cli import CliBot
 
     cli_interval = config_module.DEFAULT_UPDATE_CHECK_INTERVAL
@@ -720,12 +647,7 @@ async def main_cli() -> None:
 async def _start_platform(
     bot: BotPlatform, stop_event: asyncio.Event,
 ) -> bool:
-    """Retry a safely cleaned platform attempt while retaining task ownership.
-
-    Adapters raise PlatformNotReadyError only after successful cleanup.
-    Configuration, durable-state, and cleanup failures escape immediately.
-    Both the attempt and stop waiter are joined before this helper returns.
-    """
+    """Retry ``PlatformNotReadyError`` until started or *stop_event* fires."""
     delay = _PLATFORM_START_RETRY_BASE_SEC
     stop_task = asyncio.create_task(stop_event.wait())
     start_task: asyncio.Task[None] | None = None

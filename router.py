@@ -31,14 +31,7 @@ def _truncate_router_text(text: str, limit: int) -> str:
 
 
 def _build_session_block(data: dict) -> str:
-    """Return one bounded session description for the routing prompt.
-
-    Session summaries and long-term memory are model-produced persisted text,
-    so neither may be trusted to remain small.  Keeping the whole block under
-    the advertised per-session cap protects the router even when old state is
-    malformed or unusually verbose.  The id remains first, allowing a useful
-    choice whenever it fits in normal session-id bounds.
-    """
+    """Format one session block within the cap, keeping id first."""
     session_id = (
         data.get("id") if isinstance(data, dict) else None
     )
@@ -105,13 +98,7 @@ def _build_router_prompt(
 
 
 def _parse_router_output(raw: str, valid_ids: set[str]) -> str | None:
-    """Return a session id, "NEW", or None if the output is unparseable.
-
-    The model is instructed to output exactly one line, but in practice
-    it sometimes adds a trailing period, code-fences, or explanatory
-    text. We scan lines and take the first that's either "NEW" or a
-    known session id.
-    """
+    """Return the first ``NEW`` or known session id in *raw*, else None."""
     if not isinstance(raw, str):
         return None
     for line in raw.splitlines():
@@ -132,11 +119,7 @@ async def select_or_create_session(
     *,
     backend_name: str | None = None,
 ) -> tuple[str, dict]:
-    """Pick the session whose topic best matches *prompt*, else create one.
-
-    Shortcuts an LLM call for the trivial cases (zero sessions →
-    create new). Returns (session_id, loaded session data).
-    """
+    """Pick the best-matching session for *prompt*, or create a new one."""
     backend = backends_agent.get_backend(backend_name)
 
     sessions_data, total_sessions = session.list_newest_sessions_with_data(

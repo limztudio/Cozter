@@ -66,11 +66,7 @@ class WebSearchTool(AgentTool):
         async def _try_endpoint(
             template: str,
         ) -> tuple[list[str], list[str], bool]:
-            """Try one endpoint twice; return (lines, failures, page).
-
-            The caller races both endpoints and returns the first usable
-            result, then cancels any unfinished request.
-            """
+            """Try one search endpoint up to twice and return (lines, failures, saw_page)."""
             url = template.format(qs=encoded)
             host = urllib.parse.urlsplit(url).netloc
             local_failures: list[str] = []
@@ -139,11 +135,7 @@ class WebSearchTool(AgentTool):
 
 
 def _parse_results(body: str, max_results: int) -> list[str]:
-    """Extract numbered result lines from either DuckDuckGo frontend.
-
-    ``html`` uses ``class="result__a"`` anchors; ``lite`` uses plain anchors
-    in its results table. One generic anchor scan + filters covers both.
-    """
+    """Extract numbered result lines from DuckDuckGo html or lite markup."""
     results: list[str] = []
     seen: set[str] = set()
     scan_capped = False

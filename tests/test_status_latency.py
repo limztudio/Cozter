@@ -1,8 +1,4 @@
-"""Regression tests for noncritical chat status I/O.
-
-The live "Thinking..." preview is useful, but a delayed platform API call
-must never block the agent stream or the final answer.
-"""
+"""Tests ensuring slow chat status I/O never blocks agent work or final replies."""
 
 import asyncio
 import tempfile

@@ -1,18 +1,4 @@
-"""Z.ai (Zhipu GLM) backend: OpenAI-compatible cloud API.
-
-Z.ai serves the GLM models (glm-5.4, glm-5.3, glm-5.3-flash/flashx, glm-5.2, glm-5.1,
-glm-5, ...) through OpenAI-compatible endpoints with Bearer auth. It reuses
-the shared :class:`OpenAIChatBackend` loop; this module supplies only Z.ai's
-specifics - the endpoint, the Authorization header built from the configured
-API key, the model, and the GLM model list.
-
-Config: ``config.json``'s ``zai_api_key`` (required to use it),
-``zai_base_url`` (default ``https://api.z.ai/api/paas/v4``, already
-includes the version so only ``/chat/completions`` is appended),
-and ``zai_max_retries``. Pick the model with
-``/model`` (or set the workspace default); add private or regional GLM ids via
-``extra_models`` in config without editing source.
-"""
+"""Z.ai (Zhipu GLM) backend: OpenAI-compatible cloud loop."""
 
 from __future__ import annotations
 
@@ -115,13 +101,7 @@ _THREE_LEVEL_EFFORT_LEVELS = ("low", "high", "max")
 
 
 def _capability_model_id(model: str | None) -> str:
-    """Normalize Z.ai's model suffixes for local capability lookups.
-
-    The request must keep the exact selected ID -- notably the Coding Plan's
-    ``glm-5.4[1m]`` / ``glm-5.3[1m]`` / ``glm-5.3-flash[1m]`` long-context spelling -- while
-    effort, tool-streaming, context, and preserved-thinking support are
-    shared with its base model.
-    """
+    """Strip [1m] suffix for local capability lookup (keep exact ID on wire)."""
     if not isinstance(model, str):
         return ""
     return model.strip().casefold().removesuffix("[1m]")
@@ -223,14 +203,7 @@ class ZaiBackend(CachedOpenAIChatBackend):
         model: str | None,
         effort_fields: dict,
     ) -> dict:
-        """Enable Z.ai's preserved-thinking contract for an agent turn.
-
-        The Coding Plan endpoint enables this by default, while the standard
-        endpoint requires ``clear_thinking: false``. Preserve the caller's
-        explicit thinking mode and reasoning effort; when no effort override
-        was selected, request the provider's normal enabled-thinking mode so
-        an upcoming tool result can carry the required opaque block.
-        """
+        """Set clear_thinking=false so tool calls keep opaque thinking blocks."""
         del model
         thinking = effort_fields.get("thinking")
         if isinstance(thinking, dict):
@@ -240,15 +213,7 @@ class ZaiBackend(CachedOpenAIChatBackend):
         return {"thinking": {"type": "enabled", "clear_thinking": False}}
 
     def _tool_request_fields(self, model: str | None) -> dict:
-        """Enable incremental tool-call deltas on documented agent models.
-
-        ``tool_stream`` is supported by documented text chat-completion
-        models from GLM-4.6 onward, plus the GLM-5.3-Flash/FlashX multimodal models.
-        Older vision schemas deliberately omit the field, so those models
-        keep standard streamed tool-call deltas. The shared SSE parser handles
-        either shape. Unrecognized account-specific IDs intentionally omit the
-        optional field until provider documentation confirms compatibility.
-        """
+        """Enable tool_stream on documented GLM models that support it."""
         selected = _capability_model_id(model or self.default_model)
         return {"tool_stream": True} if selected in _TOOL_STREAM_MODELS else {}
 

@@ -1,8 +1,4 @@
-"""Signal adapter: wires signal-cli group messages to BotPlatform.
-
-This backend talks to Signal through a shared signal-cli daemon JSON-RPC
-Unix or TCP socket. The daemon lifecycle is owned outside Cozter.
-"""
+"""Signal adapter for signal-cli group chats over an external daemon socket."""
 
 from __future__ import annotations
 
@@ -93,12 +89,7 @@ _SIGNAL_INLINE_START_RE = re.compile(r"[`*_~|]")
 
 
 def _signal_rate_limit_delay(error: BaseException) -> float | None:
-    """Return the server-requested wait when signal-cli reports a throttle.
-
-    Matches ``RetryLaterException: Retry after N seconds`` (and any other
-    ``Retry after N seconds`` wording). Returns None when the error is not
-    a rate-limit so callers only sleep-and-retry on real throttles.
-    """
+    """Parse ``Retry after N seconds`` wait from signal-cli error text, else None."""
     match = _SIGNAL_RETRY_AFTER_RE.search(str(error))
     if match is None:
         return None
@@ -713,17 +704,7 @@ class SignalBot(BotPlatform):
         return result
 
     async def _start_receive_subscription(self) -> None:
-        """Subscribe during startup without losing an immediate socket EOF.
-
-        The reader task can observe EOF after ``subscribeReceive`` returns but
-        before :meth:`start` records that receive handling is active.  Its
-        normal reconnect path intentionally does nothing until receive has
-        started, so that ordering would leave the bot marked subscribed on a
-        dead transport.  Record the completed subscription and receive state
-        together, then recover explicitly if the reader already went away.
-        Once ``_receive_started`` is true, any later EOF schedules the normal
-        reconnect path.
-        """
+        """Subscribe and mark receive active together so early EOF triggers reconnect."""
         subscription = await self._subscribe_receive()
 
         self._receive_subscription = subscription
@@ -1218,16 +1199,7 @@ class SignalBot(BotPlatform):
     async def _paced_rpc_request(
         self, method: str, params: dict[str, Any],
     ) -> Any:
-        """Serialize sends, pace attachments, and honor Retry-After throttles.
-
-        Signal's attachment CDN throttles rapid-fire uploads with
-        ``RetryLaterException: Retry after N seconds``. Without pacing and
-        a wait-and-retry, attaching many files fails most of them. The
-        lock keeps back-to-back ``send`` calls (text chunks + attachments
-        from one agent reply) at least ``_SIGNAL_SEND_MIN_INTERVAL_SEC``
-        apart, and a server-requested ``Retry after N seconds`` delay is
-        honored with a bounded retry instead of surfacing an error.
-        """
+        """Serialize sends, space attachments out, and retry on Retry-After."""
         async def _send_once() -> Any:
             async with self._send_lock:
                 now = time.monotonic()
@@ -1733,12 +1705,7 @@ def _normalize_group_id(value: Any) -> str:
 
 
 def _signal_id_text(value: Any) -> str:
-    """Stringify a Signal identifier without coercing junk types.
-
-    Booleans, dicts, lists, floats, and None must not become "True" or
-    "{...}" sender/account ids. Only non-empty strings (stripped) and
-    plain ints (excluding bool) are usable ids.
-    """
+    """Return trimmed ID text for non-empty str or plain int (reject bool and others)."""
     if isinstance(value, bool):
         return ""
     if isinstance(value, str):

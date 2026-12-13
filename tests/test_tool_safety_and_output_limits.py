@@ -1,4 +1,4 @@
-"""Behavioral regressions found while auditing the complete tool surface."""
+"""Tests for tool safety checks and output size limits."""
 
 from __future__ import annotations
 

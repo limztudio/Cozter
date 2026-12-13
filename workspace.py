@@ -28,14 +28,7 @@ MAX_RECENT = 50
 
 
 def canonicalize_workspace_path(path: str) -> str:
-    """Return a stable local identity for a workspace path.
-
-    A workspace can be opened through ``.``, ``..``, a trailing slash, or a
-    symlink.  State and lock registries must treat those spellings as one
-    workspace; otherwise separate agent turns can mutate the same files at
-    once.  Preserve an unresolvable path so malformed persisted state still
-    follows the existing validation/error path instead of crashing a read.
-    """
+    """Normalize a workspace path for state and locks, keeping bad paths unraised."""
     try:
         return os.path.normcase(os.path.realpath(os.path.abspath(path)))
     except (OSError, ValueError):
@@ -43,14 +36,7 @@ def canonicalize_workspace_path(path: str) -> str:
 
 
 def _workspace_state_dir(path: str, *, create: bool = False) -> tuple[str, str]:
-    """Return ``(workspace_root, state_dir)`` after enforcing containment.
-
-    Workspace state is normally stored directly in ``<workspace>/.cozter``.
-    A workspace is user-selectable, though, so an existing ``.cozter``
-    symlink must never redirect settings, sessions, schedules, or uploads to
-    another directory owned by the bot account.  Internal symlinks remain
-    usable when their resolved target stays inside the canonical workspace.
-    """
+    """Return ``(workspace_root, .cozter_dir)`` after checking it stays inside root."""
     root = canonicalize_workspace_path(path)
     if not root or "\x00" in root:
         raise ValueError("invalid workspace path")
@@ -68,12 +54,7 @@ def _workspace_state_dir(path: str, *, create: bool = False) -> tuple[str, str]:
 
 
 def workspace_state_path(workspace_path: str, *parts: str) -> str:
-    """Build a state path that resolves inside *workspace_path*.
-
-    This validates both the ``.cozter`` directory and every existing path
-    component below it, rejecting a symlinked sessions/uploads/file target
-    before code can read or write through it.
-    """
+    """Build a state path inside *workspace_path*, rejecting symlink escapes."""
     root, state_dir = _workspace_state_dir(workspace_path)
     if any(
         not isinstance(part, str)
@@ -94,12 +75,7 @@ def workspace_state_path(workspace_path: str, *parts: str) -> str:
 
 
 def ensure_workspace_state_dir(workspace_path: str, *parts: str) -> str:
-    """Create a nested workspace-state directory, then re-check containment.
-
-    ``workspace_state_path`` validates existing components. Creating a new
-    nested directory can follow a pre-existing symlink, so the path is
-    resolved again after ``makedirs``.
-    """
+    """Create a nested ``.cozter`` subdirectory and re-check containment."""
     if not parts:
         raise ValueError("invalid workspace state path component")
     path = workspace_state_path(workspace_path, *parts)
@@ -111,11 +87,7 @@ _STATE_CACHE: dict[str, JsonCacheEntry] = {}
 
 
 def _load_all() -> dict:
-    """Load workspace state, cached by file stamp and content digest.
-
-    Shape: {user_id_str: {current: {bot_id: path}, recent: [path, ...]}}.
-    Scheduler enumeration and per-turn routing read this repeatedly.
-    """
+    """Load cached workspace state: ``{user_id: {current: {bot_id: path}, recent: [...]}}``."""
     return load_cached_json_object(
         WORKSPACE_STATE_PATH, "workspace state file", logger, _STATE_CACHE,
         stat_fn=stat_mtime_size, digest_fn=read_bytes_digest, load_fn=load_json_object,
@@ -186,12 +158,7 @@ def get_recent(
 def iter_current_workspaces(
     bot_id: int | str,
 ) -> list[tuple[str, str]]:
-    """Return [(user_id, workspace_path)] for users with a current ws on *bot_id*.
-
-    Used by the scheduler to enumerate active (user, workspace) pairs
-    independent of whether the platform addresses users directly
-    (Telegram) or via channels (Slack).
-    """
+    """Return ``[(user_id, workspace_path)]`` for users with a workspace on *bot_id*."""
     pairs: list[tuple[str, str]] = []
     for user_key, state in _load_all().items():
         if not isinstance(state, dict):
@@ -309,14 +276,7 @@ _SETTINGS_CACHE: dict[str, JsonCacheEntry] = {}
 
 
 def _load_settings(workspace_path: str) -> dict:
-    """Return workspace settings, cached by file mtime+size+content digest.
-
-    A turn reads settings many times (backend, model, permission,
-    effort, budgets); re-parsing the same small JSON on every getter
-    is pure overhead. Saves invalidate the cache. The digest
-    covers same-size rewrites landing inside one mtime tick, which a
-    bare mtime+size key would serve stale on coarse filesystems.
-    """
+    """Load workspace settings, cached by mtime, size, and SHA-256."""
     return load_cached_json_object(
         _settings_path(workspace_path), "workspace settings", logger, _SETTINGS_CACHE,
         stat_fn=stat_mtime_size, digest_fn=read_bytes_digest, load_fn=load_json_object,
@@ -337,7 +297,6 @@ def _set_setting(workspace_path: str, key: str, value: object) -> None:
 
 
 def _validate_choice(value: str, options: list[str], label: str) -> None:
-    """Raise a consistent error when a persisted setting is not selectable."""
     if value not in options:
         raise ValueError(f"Unknown {label}: {value}. Available: {options}")
 
@@ -360,18 +319,12 @@ def _coerce_backend_name(
     *,
     allowed: list[str] | None = None,
 ) -> str:
-    """Validate a stored backend name, falling back to *default*.
-
-    *allowed* narrows the accepted set - summary agents and flexible's
-    tiers pass DIRECT_BACKENDS so a stale ``flexible`` value in an old
-    settings file can never route back into the meta-agent.
-    """
+    """Return valid backend name or *default* (*allowed* prevents stale ``flexible`` loops)."""
     options = AVAILABLE_BACKENDS if allowed is None else allowed
     return _coerce_choice(name, options, default)
 
 
 def _coerce_choice(value: object, options: list[str], default: str) -> str:
-    """Return a valid stored option, otherwise its safe default."""
     return value if isinstance(value, str) and value in options else default
 
 
@@ -438,14 +391,7 @@ def _with_extra_models(
     *,
     allow_unverified_extras: bool = True,
 ) -> list[str]:
-    """Append user-configured extra models to a backend's built-in list.
-
-    Built-in lists are a curated snapshot; ``config.extra_models`` lets
-    users add newer/private models without editing source. Built-ins come
-    first, extras keep their order, and duplicates are dropped. An
-    account-authoritative backend can disable unverified extras so a policy
-    restricted picker never shows an unavailable model.
-    """
+    """Append unique ``config.extra_models`` unless *allow_unverified_extras* is False."""
     seen: set[str] = set()
     models: list[str] = []
     for entry in base:
@@ -559,12 +505,7 @@ def _resolve_model(
 
 
 def get_run_config(workspace_path: str) -> tuple[str, str, str, str, str]:
-    """Return (chat_backend, model, summary_model, permission, summary_backend).
-
-    The summary backend (and the summary model resolved against it) can
-    differ from the chat backend - users may want, say, codex to run
-    chat turns while a cheap local llama handles compaction.
-    """
+    """Return ``(chat_backend, model, summary_model, permission, summary_backend)``."""
     settings = _load_settings(workspace_path)
     backend_name = _coerce_backend_name(settings.get("backend"))
     summary_backend = _coerce_summary_backend_name(settings)
@@ -589,7 +530,6 @@ def get_model(workspace_path: str) -> str:
 
 
 def _require_model(model: str) -> str:
-    """Validate a model id shared by the three set_*_model setters."""
     if not isinstance(model, str) or not model:
         raise ValueError("model must be a non-empty string")
     return model
@@ -760,7 +700,6 @@ def _set_reasoning_effort(workspace_path: str, key: str, effort: int) -> None:
 
 
 def set_reasoning_effort(workspace_path: str, effort: int) -> None:
-    """Clamp to 0-100 and persist."""
     _set_reasoning_effort(workspace_path, "reasoning_effort", effort)
 
 
@@ -899,15 +838,7 @@ _RUN_LOCKS: dict[str, asyncio.Lock] = {}
 
 
 def get_run_lock(workspace_path: str) -> asyncio.Lock:
-    """Serialize whole agent turns within a workspace.
-
-    Distinct from :func:`get_lock`, which guards individual file
-    read/writes and is taken *inside* a turn (session logging, compaction).
-    A separate lock lets a turn hold this one for its full duration -
-    preventing two concurrent turns in the same workspace (e.g. a user
-    message racing a scheduled ``/reserve`` run) from interleaving file
-    edits - without deadlocking on the non-reentrant file lock.
-    """
+    """Per-workspace lock for whole turns (separate from file lock ``get_lock``)."""
     return _lock_for(_RUN_LOCKS, workspace_path)
 
 
@@ -915,12 +846,5 @@ _MEMORY_MAINTENANCE_LOCKS: dict[str, asyncio.Lock] = {}
 
 
 def get_memory_maintenance_lock(workspace_path: str) -> asyncio.Lock:
-    """Serialize long-term-memory rewrites for one workspace.
-
-    Compaction and colony consolidation both snapshot long-term memory, make
-    a potentially slow backend call, then replace that memory.  Their normal
-    file lock deliberately covers only the short read/write critical sections,
-    so this separate lock spans the full maintenance transaction without
-    blocking foreground turns from appending ordinary session messages.
-    """
+    """Per-workspace lock for compaction and colony runs (keeps foreground appends unblocked)."""
     return _lock_for(_MEMORY_MAINTENANCE_LOCKS, workspace_path)

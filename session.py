@@ -1,11 +1,4 @@
-"""Session management - stored in each workspace's .cozter/sessions/.
-
-Each user has a "last session" pointer at
-``.cozter/last_session.json`` so that conversations resume in the
-same session across bot restarts. The router is only consulted when
-that pointer is missing or stale (workspace just created, session
-file deleted, user ran ``/newsession``).
-"""
+"""Workspace sessions in ``.cozter/sessions/`` and ``last_session.json``."""
 
 import json
 import logging
@@ -42,12 +35,7 @@ def _sessions_dir(workspace: str) -> str:
 
 
 def _is_safe_session_id(session_id: object) -> TypeGuard[str]:
-    """Return whether *session_id* is safe to use as one file-name part.
-
-    Session IDs normally come from :func:`uuid.uuid4`, but they are also
-    restored from JSON state.  Do not let a corrupt or hand-edited value turn
-    the session file helpers into a path traversal on either POSIX or Windows.
-    """
+    """True when *session_id* is safe as a single file name (no path escape)."""
     return (
         isinstance(session_id, str)
         and bool(session_id.strip())
@@ -72,13 +60,7 @@ def _last_session_path(workspace: str) -> str:
 
 
 def _load_last_session_map(workspace: str) -> dict:
-    """Return the user_id -> session_id map for *workspace* (empty on failure).
-
-    JSON corruption is logged and swallowed: this is a UX hint, not
-    load-bearing state, so a broken file falls back to "no last session"
-    rather than blocking the turn. Cached by file stamp and digest; a turn reads
-    this map several times (resolve + persist + re-resolve).
-    """
+    """Load cached ``user_id -> session_id`` map (empty on failure)."""
     return load_cached_json_object(
         _last_session_path(workspace), "last_session file", logger, _LAST_SESSION_CACHE,
         stat_fn=stat_mtime_size, digest_fn=read_bytes_digest, load_fn=load_json_object,
@@ -104,7 +86,6 @@ def get_last_session(workspace: str, user_id: int | str) -> str | None:
 def set_last_session(
     workspace: str, user_id: int | str, session_id: str,
 ) -> None:
-    """Record that *user_id* is now working in *session_id*."""
     if not _is_safe_session_id(session_id):
         logger.warning("Refusing to persist unsafe session id: %r", session_id)
         return
@@ -114,7 +95,6 @@ def set_last_session(
 
 
 def _safe_text(value: object, default: str = "") -> str:
-    """Return a string for persisted free-text fields."""
     if isinstance(value, str):
         return value
     if value is None:
@@ -173,12 +153,7 @@ def _normalize_session_data(value: object, *, path: str = "") -> dict | None:
 
 
 def _coerce_compacted_count(data: dict) -> int:
-    """Return a non-negative ``compacted_count`` from session data.
-
-    Stored counts can be absent or malformed (hand-edited state, a partial
-    write): treat any non-int, bool, or negative value as zero rather than
-    letting a bogus number inflate the displayed message tally.
-    """
+    """Return a non-negative ``compacted_count`` (0 on bad data)."""
     value = data.get("compacted_count", 0)
     if (
         not isinstance(value, int)
@@ -199,12 +174,7 @@ def total_message_count(data: dict) -> int:
 
 
 def format_message_line(message: dict, cap: int | None = MESSAGE_CONTENT_MAX) -> str:
-    """Format a session message as ``Role: content``.
-
-    Content is truncated with an ellipsis when it exceeds *cap*.
-    Pass ``cap=None`` to disable truncation (used by compaction, where
-    the per-call budget is large enough to afford full message text).
-    """
+    """Format *message* as ``Role: content``, clipping over *cap* unless None."""
     message = message if isinstance(message, dict) else {}
     role = message.get("role", "?")
     if not isinstance(role, str) or not role:
@@ -229,13 +199,7 @@ def format_message_line(message: dict, cap: int | None = MESSAGE_CONTENT_MAX) ->
 def format_context_blocks(
     data: dict, colony_items: list[str] | None = None,
 ) -> list[str]:
-    """Render persisted conversation context in normal prompt order.
-
-    Ordinary agent turns and compaction both use the same durable context:
-    workspace-wide colony notes followed by session-scoped memory, summary,
-    and recent messages. Keeping the formatting here prevents their prompt
-    formats from drifting apart.
-    """
+    """Render colony, long-term memory, summary, and recent messages in prompt order."""
     parts: list[str] = []
     if isinstance(colony_items, list) and colony_items:
         parts.append("[Colony]")
@@ -278,11 +242,7 @@ def take_recent_messages(
     *,
     cap: int | None = MESSAGE_CONTENT_MAX,
 ) -> list[str]:
-    """Format the most recent messages that fit in *budget* chars.
-
-    Each line is formatted via :func:`format_message_line` with the given
-    *cap*. Wrapper around :func:`utils.take_recent_lines`.
-    """
+    """Format the newest messages that fit in *budget* chars."""
     return take_recent_lines(
         messages, budget, lambda message: format_message_line(message, cap=cap),
     )
@@ -316,25 +276,14 @@ def _load_session_path(
 
 
 def list_session_memory(workspace: str) -> list[dict]:
-    """Return normalized identity/name/date/memory without retaining transcripts.
-
-    Each file still passes the same containment, JSON, and identity checks as
-    a full session load. Projection happens before the next file is parsed;
-    sorting preserves the full loader's created-date and directory tie order.
-    """
+    """Load id, name, created, and long_term per session without keeping transcripts."""
     return _list_sessions_with_data(workspace, limit=None, memory_only=True)
 
 
 def list_newest_sessions_with_data(
     workspace: str, limit: int,
 ) -> tuple[list[dict], int]:
-    """Return (newest *limit* sessions' data, total session count).
-
-    Files are ordered by mtime (newest first) and parsed until *limit*
-    valid sessions are found; corrupt files do not hide usable older ones.
-    Older sessions are counted but skipped. Falls back to directory order
-    when mtimes are unavailable.
-    """
+    """Return ``(newest limit sessions, total session count)``, newest by mtime."""
     return _list_sessions_with_data(workspace, limit=limit)
 
 
@@ -399,11 +348,7 @@ def _list_sessions_with_data(
 
 
 def _newest_first(sessions_dir: str, filenames: list[str], limit: int) -> list[str]:
-    """Order session files newest-first by mtime, keeping *limit* names.
-
-    Falls back to the raw directory order when no file can be stated,
-    so behavior never degrades below the previous full scan.
-    """
+    """Sort *filenames* newest-first by mtime, keeping *limit* names."""
     if limit < 1:
         return []
     stamped: list[tuple[int, str]] = []
@@ -428,11 +373,7 @@ def list_sessions(workspace: str) -> list[dict]:
 
 
 def create_session(workspace: str, name: str | None = None) -> dict:
-    """Create a new session and return its metadata.
-
-    The auto-compaction interval is read from workspace settings at
-    compaction time, so it isn't stored on the session itself.
-    """
+    """Create and save a new session."""
     session_id = uuid.uuid4().hex[:12]
     now = datetime.now().isoformat()
     data: dict = {
@@ -470,11 +411,7 @@ def save_session(workspace: str, session_id: str, data: dict) -> None:
 
 
 def delete_session(workspace: str, session_id: str) -> bool:
-    """Remove a session file. Returns True if a file was deleted.
-
-    Used by the scheduler to clean up the ephemeral session it spins
-    up to run a scheduled command.
-    """
+    """Delete a session file and its native state. Return True if deleted."""
     if not _is_safe_session_id(session_id):
         logger.warning("Refusing to delete unsafe session id: %r", session_id)
         return False
@@ -500,12 +437,7 @@ def delete_session(workspace: str, session_id: str) -> bool:
 
 
 def is_default_name(name: str | None) -> bool:
-    """True if *name* still matches the auto-generated ``Session YYYY-MM-DD``.
-
-    Used as the trigger for auto-renaming: a session whose name has
-    been changed (manually or by a previous title pass) is left alone
-    so we don't overwrite a meaningful title with a stale draft.
-    """
+    """True if *name* is still the default ``Session YYYY-MM-DD`` name."""
     if not name:
         return True
     if not name.startswith("Session "):
@@ -556,12 +488,7 @@ def append_messages(
 def merge_partial_memory(
     retained: list[str], additions: list[str], cap: int,
 ) -> list[str]:
-    """Append new facts within *cap* without evicting unseen retained facts.
-
-    A partial model input cannot authorize removal of facts it never saw.
-    Reserve space for retained memory before accepting generated additions;
-    even pre-existing over-cap memory remains intact in this partial path.
-    """
+    """Add new facts up to *cap* without dropping existing unseen facts."""
     merged = list(retained)
     seen = set(retained)
     for item in additions:
@@ -584,28 +511,13 @@ def set_summary(
     summarized_count: int,
     first_message_tail: str | None = None,
 ) -> None:
-    """Store a compacted summary, keeping only the last *keep_recent* messages.
+    """Save a compacted summary, keeping the last *keep_recent* messages.
 
-    long_term_rewrite, when provided, replaces the long_term list entirely.
-    None means the model did not emit a rewrite block; the existing list is
-    kept unchanged. The list is capped at LONG_TERM_CAP after writing.
-
-    title, when provided and non-empty, replaces the session name. The
-    compaction prompt asks the model for a short title alongside the
-    summary so the user-visible name reflects the latest topic.
-
-    summarized_count is how many messages existed (and were thus covered by
-    *summary*) when the compaction snapshot was taken. Compaction runs outside
-    the workspace lock, so a concurrent turn can append messages while the
-    summary is being computed; trimming against the *current* length would
-    drop those newer, un-summarized messages. Trimming against the snapshot
-    count instead keeps everything appended since. Callers must provide the
-    nonnegative snapshot count explicitly.
-
-    first_message_tail is an internal lossless-compaction escape hatch for an
-    oversized oldest message. When supplied with summarized_count=0, the
-    summary covers only a bounded prefix while this replaces the same raw
-    message with its unseen suffix in the one durable write.
+    *long_term_rewrite* replaces ``long_term`` when not None (capped at
+    ``LONG_TERM_CAP``). *title* replaces the session name when non-empty.
+    *summarized_count* is the snapshot message count so newer concurrent turns
+    stay intact. *first_message_tail* replaces an oversized first message with
+    its unseen suffix when ``summarized_count=0``.
     """
     if (
         isinstance(summarized_count, bool)

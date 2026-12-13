@@ -1,25 +1,7 @@
-"""Workspace-level shared memory ("colony").
+"""Workspace-wide shared memory (``.cozter/colony.json``).
 
-Colony is a workspace-shared layer that sits above each session's
-``long_term`` list. Every Nth per-session compaction (``colony_interval``,
-default 3, configurable in workspace settings), the agent looks across
-all sessions in the workspace, finds long-term items that recur or
-overlap, and promotes them into the colony — removing them from each
-session's own list so there's a single canonical place for them.
-
-When building the prompt for any turn, the colony is prepended to the
-session's long-term list and summary so the agent sees both
-workspace-shared and session-scoped knowledge.
-
-File shape (``.cozter/colony.json``):
-    {
-        "items": ["fact 1", "fact 2", ...],
-        "compact_count": <int>
-    }
-
-``compact_count`` is bumped after every successful per-session
-compaction; when ``compact_count % colony_interval == 0`` we run the
-consolidation pass.
+Every Nth compaction (``colony_interval``, default 3), recurring items across
+sessions are promoted here and removed from individual sessions.
 """
 
 import asyncio
@@ -64,7 +46,6 @@ def _cap_to_newest(items: list[str]) -> tuple[list[str], int]:
 
 
 def _normalize_compact_count(value: object) -> int:
-    """Coerce a loaded compact_count to a non-negative int."""
     if isinstance(value, bool) or not isinstance(value, int):
         return 0
     return max(0, value)
@@ -123,11 +104,7 @@ def get_compact_count(workspace: str) -> int:
 
 
 def bump_compact_count(workspace: str) -> int:
-    """Increment the workspace-wide compaction counter and return its new value.
-
-    Caller is expected to hold the workspace lock so two concurrent
-    compactions don't both observe the same count.
-    """
+    """Increment and save ``compact_count``. Caller must hold the workspace lock."""
     data = _load(workspace)
     data["compact_count"] = _normalize_compact_count(
         data.get("compact_count", 0)
@@ -222,13 +199,7 @@ def _parse_consolidate_output(
 
 
 def _bounded_colony_lines(items: list[str], budget: int) -> tuple[list[str], bool]:
-    """Format a bounded prefix of colony items without dropping all context.
-
-    If one old item is itself enormous, retain a marked prefix rather than
-    skipping it and returning no session input at all.  This affects only the
-    consolidation prompt; stored colony text is left untouched until the
-    model returns a replacement list.
-    """
+    """Format colony items within *budget*, clipping an oversized item for the prompt."""
     lines: list[str] = []
     used = 0
     for item in items:
@@ -300,13 +271,7 @@ def maybe_trigger(
     *,
     backend_name: str | None,
 ) -> None:
-    """Fire a consolidation task when the configured interval is hit.
-
-    Should be called after a successful compaction (auto or manual)
-    has bumped the workspace-wide compaction counter. Fire-and-forget:
-    the user-visible reply isn't gated on it, and a shutdown mid-pass
-    just leaves the colony unchanged for the next interval hit.
-    """
+    """Start a background colony pass when *compact_count* hits ``colony_interval``."""
     interval = workspace_module.get_colony_interval(workspace_path)
     if compact_count % interval != 0:
         return
@@ -329,13 +294,7 @@ async def consolidate(
     *,
     backend_name: str | None = None,
 ) -> bool:
-    """Promote recurring long-term items into the workspace-shared colony.
-
-    Reads every session's ``long_term`` list, asks the backend to
-    identify items that recur across sessions, writes the new colony
-    list, and rewrites each session's ``long_term`` with the promoted
-    items removed. Returns True on a successful apply.
-    """
+    """Promote recurring long-term facts across sessions into colony. Returns True if applied."""
     workspace_key = workspace_module.canonicalize_workspace_path(workspace_path)
     if workspace_key in _CONSOLIDATE_IN_FLIGHT:
         logger.info(

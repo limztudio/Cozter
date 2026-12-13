@@ -1,14 +1,4 @@
-"""Plugin: persistent workspace notes the agent can read and append to.
-
-Notes live at ``.cozter/notes.md`` inside the workspace and survive
-compaction, ``/stop``, and restarts - unlike conversation memory, which
-keeps only recent raw messages. Use them to jot down where a task
-stands before ending a turn, so any later turn (this session, a resumed
-one, or a fresh session in the same workspace) can pick the work back
-up. The directory name matches Cozter's runtime-data convention and is
-skipped by the discovery tools, so notes never pollute grep/glob/tree
-output.
-"""
+"""Plugin: read and append workspace notes stored in .cozter/notes.md."""
 
 from __future__ import annotations
 
@@ -163,12 +153,7 @@ class NotesTool(AgentTool):
 
 
 def _read_notes_text(target: str) -> str:
-    """Return the notes tail, tolerating a missing file.
-
-    Reading from the end matters: the newest entries live at the tail, so
-    an oversized legacy file must not push them out of the window that a
-    later append sees (a head read would silently drop them).
-    """
+    """Read the tail of notes.md so newest entries stay in budget."""
     try:
         with open(target, "rb") as file_handle:
             file_handle.seek(0, os.SEEK_END)
@@ -183,12 +168,7 @@ def _read_notes_text(target: str) -> str:
 
 @contextmanager
 def _notes_transaction(target: str) -> Iterator[None]:
-    """Serialize read/modify/replace and clear across threads and processes.
-
-    A separate stable inode is required because publication replaces notes.md.
-    Never unlink the lock file: a waiter may still own its old inode. Resolve
-    aliases to the same key, including when clear removes a symlink entry.
-    """
+    """Lock notes updates via a separate lock file (never unlinked while waiters exist)."""
     canonical = os.path.normcase(os.path.realpath(target))
     key = hashlib.sha256(os.fsencode(canonical)).hexdigest()
     getuid = getattr(os, "getuid", None)
@@ -232,15 +212,7 @@ def _notes_transaction(target: str) -> Iterator[None]:
 
 
 def _fit_entries(parts: list[str]) -> str:
-    """Combine *parts* and trim to the newest entries within budget.
-
-    Entries are ``## <timestamp>`` headed blocks. Trimming walks the
-    entries from newest to oldest and keeps as many whole entries as the
-    keep budget allows, so a trim never severs an entry mid-line.
-    Byte sizes are accumulated once while splitting (entries are
-    substrings of *combined*, so each already-known size is reused in
-    the keep pass instead of re-encoding every entry).
-    """
+    """Join parts and drop oldest entries until within the size limit."""
     combined = "".join(parts)
     combined_bytes = combined.encode("utf-8", errors="replace")
     if len(combined_bytes) <= _NOTES_MAX_BYTES:

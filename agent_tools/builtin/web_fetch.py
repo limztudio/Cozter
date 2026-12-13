@@ -30,25 +30,14 @@ _FETCH_RETRY_DELAY_SECONDS = 0.4
 
 
 class _FetchRefusedError(Exception):
-    """A deterministic fetch refusal that a retry cannot fix.
-
-    Covers HTTP error statuses, refused content types, refused redirect
-    targets, and redirect loops. Transport failures (connection resets,
-    DNS hiccups) stay ordinary exceptions so the caller can retry them
-    once. Requests run until completion or cancellation.
-    """
+    """Refusal error that retries will not fix (bad status, type, or redirect)."""
 
 
 async def _fetch_following_redirects(
     session: _http_types.ClientSession,
     url: str,
 ) -> tuple[str, str, str, bool]:
-    """GET *url* with per-hop validation; return url/type/body/cap state.
-
-    Every redirect target is re-validated against the public-address
-    policy before it is followed, and deterministic refusals raise
-    :class:`_FetchRefusedError` so the caller never retries them.
-    """
+    """GET url, check each redirect host, and return (url, content_type, body, capped)."""
     current_url = url
     redirects = 0
     while True:

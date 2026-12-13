@@ -1,34 +1,8 @@
-"""Reusable tool surface for chat-completion agent backends.
+"""Backend-agnostic tool surface for HTTP and CLI agents.
 
-This package is backend-agnostic: any agent loop that does
-chat-completion + function-calling (llama-server, OpenAI, Mistral,
-Gemini, Claude API, LM Studio, etc.) can drive it. The package never
-sees backend protocol details - callers extract ``(name, args)`` from
-their native tool-call format and hand them in.
-
-Layout (builtin vs plugins):
-
-  - ``agent_tools/builtin/*.py`` - the baseline toolkit shipped
-    with the bot. Always loaded. ``is_plugin`` stays False.
-  - ``agent_tools/plugins/*.py`` - user drop-in zone. Loaded the same
-    way; instances are marked ``is_plugin = True`` after registration.
-    See ``plugins/README.md`` for the template.
-
-HTTP backends (llama, zai, future Mistral/Gemini/...) see builtin and
-plugins identically as typed tools in :data:`TOOL_SCHEMA`. CLI
-backends (codex, claude_code, copilot, grok, antigravity_cli) cannot accept external tool
-injections; for them the orchestrator prepends :func:`cli_plugin_prelude`
-to the prompt so the model knows to invoke plugins through its own
-``bash`` tool via ``python -m Cozter.agent_tools.plugins.<name>``.
-
-Backends consume:
-
-  - :data:`TOOL_SCHEMA` - OpenAI-shape ``tools`` list (builtin + plugins).
-  - :func:`execute_tool` - run a tool by ``name`` + parsed ``args``.
-  - :func:`tool_signature` - stable JSON fingerprint for repeat detection.
-  - :func:`summarize_tool_use` - one-line status-display formatter.
-  - :func:`parse_openai_call` - convenience for OpenAI-shape callers.
-  - :func:`cli_plugin_prelude` - prompt addendum for CLI backends.
+Built-in tools live in ``agent_tools/builtin/`` and user drop-in tools in
+``agent_tools/plugins/`` (files starting with ``_`` are skipped). HTTP backends
+use :data:`TOOL_SCHEMA`; CLI backends call plugins via :func:`cli_plugin_prelude`.
 """
 
 from __future__ import annotations
@@ -92,13 +66,7 @@ def skill_planning_scope() -> Iterator[None]:
 
 
 def _load_subpackage(subpackage: str, *, mark_as_plugin: bool) -> None:
-    """Import every module of ``agent_tools/<subpackage>/`` so tool classes
-    inside auto-register via ``AgentTool.__init_subclass__``. New
-    registrations are tagged with ``is_plugin`` per the flag.
-
-    Files starting with ``_`` are skipped, so an example plugin can
-    ship in-tree without being live until renamed.
-    """
+    """Import non-``_`` modules in ``agent_tools/<subpackage>/`` so tools register."""
     package_name = f"{__name__}.{subpackage}"
     try:
         package = importlib.import_module(package_name)
@@ -246,11 +214,7 @@ _EmitFunc = Callable[[dict], None]
 
 
 def parse_openai_call(call: dict) -> tuple[str, dict]:
-    """Pull ``(name, args)`` out of an OpenAI-shape tool_call dict.
-
-    Per the OpenAI spec, ``function.arguments`` is a JSON string; some
-    servers return an already-parsed object. Accept both.
-    """
+    """Extract ``(name, args)`` from an OpenAI tool-call dict (string or dict args)."""
     if not isinstance(call, dict):
         return "", {}
     function_payload = call.get("function")
@@ -531,14 +495,7 @@ def summarize_tool_use(name: str, args: dict) -> str:
 
 
 def cli_plugin_prelude() -> str:
-    """Prompt addendum enumerating plugins for CLI backends.
-
-    Returns ``""`` if no plugins are loaded. Otherwise returns a
-    paragraph describing each plugin (name, description, args, and
-    a bash-mode invocation template) so CLI-backed agents that can't
-    receive typed tool definitions can still call plugins through
-    their built-in ``bash`` / shell tool.
-    """
+    """List loaded plugins for CLI prompt bash calls, or return ``""`` if none."""
     _ensure_tools_loaded()
     plugins = [tool for tool in _TOOLS if tool.is_plugin]
     if not plugins:

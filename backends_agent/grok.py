@@ -1,25 +1,4 @@
-"""Grok Build CLI backend.
-
-Grok Build's headless ``streaming-messages-json`` output follows the
-Anthropic Messages-style JSONL shape.  It carries whole assistant messages,
-tool uses, and a terminal ``result`` event, which makes it a better fit for
-Cozter than the delta-oriented ``streaming-json`` format:
-
-  - ``assistant.message.content`` contains ``text`` and ``tool_use`` blocks
-  - ``user.message.content`` contains tool results (not shown as chat status)
-  - ``result`` carries the final aggregate reply plus usage and cost metadata
-
-The CLI receives its prompt through ``--prompt-file`` so Cozter's history
-budget is not truncated by the platform argv limit.  Headless permission
-modes map Cozter's four levels onto Grok flags that actually stick in
-headless ``--prompt-file`` runs: always-approve for ``full``, always-approve
-inside the workspace sandbox for ``auto``, and ``dontAsk`` plus a read-only
-sandbox for ``confirm``/``deny``.  Grok's native ``auto`` classifier is a
-TUI feature; this CLI currently ignores it in headless mode and falls back
-to ask/default, which would hang or deny tool calls.  Restricted calls also
-allowlist only non-mutating workspace tools and explicitly disallow the MCP
-discovery tools that Grok otherwise keeps visible.
-"""
+"""Grok Build CLI backend using headless streaming-messages-json."""
 
 import asyncio
 import logging
@@ -74,13 +53,7 @@ _PROMPT_FILE_PREFIX = "cozter-grok-prompt-"
 
 
 def _model_line_id(line: str) -> str | None:
-    """Preserve the former model regex's greedy ID with bounded scans.
-
-    The first token is the longest possible ID. If a description is needed,
-    its final ')' must also be the first ')' after its opener. A rightmost
-    legal '(' inside the token reproduces greedy ID backtracking, including
-    attached parentheses, without repeatedly scanning a malformed suffix.
-    """
+    """Extract the model ID from a ``grok models`` line with bounded scans."""
     match = _MODEL_LINE_PREFIX_RE.match(line)
     if match is None:
         return None
@@ -100,11 +73,7 @@ def _model_line_id(line: str) -> str | None:
 
 
 def _parse_models_output(output: str | bytes) -> tuple[str, ...]:
-    """Extract model IDs from the human-readable ``grok models`` listing.
-
-    Plain text (not JSON) by design; only entries under the
-    ``Available models`` heading count (banners/diagnostics excluded).
-    """
+    """Read model IDs under ``Available models`` in ``grok models`` text output."""
     if isinstance(output, bytes):
         output = output.decode("utf-8", errors="replace")
     if not isinstance(output, str):
@@ -223,10 +192,7 @@ class GrokBackend(CachedModelCatalog, Backend):
     def effort_levels_for_model(
         self, model: str | None,
     ) -> tuple[str, ...]:
-        """Return only the effort values the selected Grok model accepts.
-
-        Unknown IDs stay on the three-level subset (bad --effort exits).
-        """
+        """Return allowed effort values for *model* (unknown IDs use the 3-level subset)."""
         selected = (model or self.default_model).strip()
         return _FALLBACK_MODEL_EFFORT_LEVELS.get(
             selected, _COMMON_EFFORT_LEVELS,
@@ -361,15 +327,7 @@ class GrokBackend(CachedModelCatalog, Backend):
 
     @staticmethod
     def _error_message(event: dict) -> str:
-        """Return Grok's human-readable error across its two envelopes.
-
-        Stream-level errors use ``message``.  Terminal headless failures,
-        including model-selection failures, instead expose one or more strings
-        under ``errors`` and leave both ``error`` and ``result`` absent.  Do
-        not stringify provider objects: an absent usable message must retain
-        the common ``Unknown error`` fallback instead of leaking a Python
-        representation into a chat reply.
-        """
+        """Get error text from message/error/result/errors without dumping objects."""
         for key in ("message", "error", "result"):
             message = event.get(key)
             if isinstance(message, str) and message.strip():

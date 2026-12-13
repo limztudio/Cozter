@@ -1,10 +1,4 @@
-"""Tests for bot command handlers, driven through a capturing fake bot.
-
-Exercises the real BotPlatform command logic (validation + state mutation
-+ replies) without any chat platform: a concrete subclass captures
-send_text, and each handler runs under asyncio.run against a temp
-workspace. The global workspace-state file is redirected to the tempdir.
-"""
+"""Tests for BotPlatform command handlers using an offline fake bot."""
 
 import asyncio
 from datetime import datetime

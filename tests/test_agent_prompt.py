@@ -1,9 +1,4 @@
-"""Tests for agent._build_contextual_prompt's configurable budget.
-
-The context block (colony + memory + summary + recent messages) is trimmed
-to a character budget, dropping the oldest recent messages first. A larger
-budget must keep more history; the user's new message is always present.
-"""
+"""Tests for context budget trimming in agent._build_contextual_prompt."""
 
 import asyncio
 import json

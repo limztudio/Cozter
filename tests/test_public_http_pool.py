@@ -1,8 +1,4 @@
-"""Offline local-server checks for worker-owned public HTTP connections.
-
-Fixture resolvers deliberately route fixture.test to loopback. Production
-PublicResolver is separately exercised without that bypass for refusals.
-"""
+"""Offline local-server tests for HTTP connection pooling and DNS checks."""
 
 import asyncio
 import copy

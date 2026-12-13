@@ -1,11 +1,4 @@
-"""Tests for the flexible meta-agent.
-
-Flexible understands a request with the summary model, splits it into
-difficulty-graded sub-tasks, runs each on the agent+model bound to its
-tier, and merges the workers' reports into one reply. These cover the
-plan parser (a cheap model writes it, so it must be forgiving), the
-per-tier settings, and the routing/merge loop itself.
-"""
+"""Tests for flexible planning, settings, routing, and merging."""
 
 import asyncio
 import tempfile
@@ -627,16 +620,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
     async def test_textless_workers_never_reply_with_a_placeholder(
         self,
     ) -> None:
-        """A worker that says nothing must not be quoted back as an answer.
-
-        ``AgentResult.text`` starts empty rather than holding the
-        "(no response)" placeholder, precisely so the merge step cannot
-        mistake it for a report and relay it to the user as the reply.
-
-        A misconfigured agent breaks every step at once, so the merge is
-        stubbed out too: the reply the user is left with has to name the
-        tier that went quiet, or there is nothing to act on.
-        """
+        """Quiet worker (empty text) must report the missing tier, not relay an empty answer."""
         async def silent_worker(*_args, **_kwargs):
             result = AgentResult()
             # Tool events but no text: a backend dying mid-turn.

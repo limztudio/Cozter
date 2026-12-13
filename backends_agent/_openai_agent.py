@@ -1,18 +1,4 @@
-"""Shared in-process agent loop for OpenAI-compatible chat backends.
-
-llama-server, Z.ai (GLM), and any other server that speaks OpenAI-style
-``/chat/completions`` with streaming + tool calls share one tool-calling
-loop: send messages + tools, execute independent read-only ``tool_calls``
-in bounded batches while preserving state-changing tool barriers,
-append the results, and re-call until the model stops calling tools. The
-loop runs inside a fake ``asyncio.subprocess.Process`` (HttpAgentProcess)
-so agent.py consumes its events the same way it does the CLI backends'.
-
-:class:`OpenAIChatBackend` owns everything provider-agnostic (the loop,
-event parsing, streaming client). A concrete backend supplies only the
-differences via hooks: the chat endpoint URL, auth headers, how a model
-name is resolved, and the per-loop safety limits.
-"""
+"""Shared in-process agent loop for OpenAI-compatible chat backends."""
 
 from __future__ import annotations
 
@@ -97,13 +83,7 @@ def http_continuation_scope(bootstrap_prompt: str | None) -> Iterator[None]:
 
 
 def extract_model_ids(payload: object) -> tuple[str, ...]:
-    """Extract unique, non-empty IDs from an OpenAI-style ``/models`` payload.
-
-    Shared by the HTTP backends (llama-server, Meta Model API, Z.ai) so the
-    parsing of ``{"data": [{"id": ...}, ...}`` lives in one place. IDs are
-    stripped of surrounding whitespace; duplicates and empties are dropped
-    while preserving first-seen order.
-    """
+    """Extract unique, non-empty IDs from an OpenAI-style ``/models`` response."""
     if not isinstance(payload, dict):
         return ()
     data = payload.get("data")
@@ -137,17 +117,7 @@ def fetch_model_ids(
     timeout: float,
     headers: dict[str, str] | None = None,
 ) -> tuple[str, ...]:
-    """Fetch and parse an OpenAI-style ``/models`` catalog.
-
-    The HTTP backends use the same small, synchronous discovery
-    request. Keeping it here avoids providers drifting in response decoding
-    or model-ID normalization while still letting each backend choose its URL,
-    timeout, authentication headers, and fallback behavior.
-
-    Only ``http``/``https`` catalog URLs are fetched: a hand-edited
-    ``*_base_url`` reaching a ``file:``/custom-scheme URL must fail loudly
-    instead of reading local files through this probe.
-    """
+    """Fetch and parse ``/models`` from an HTTP or HTTPS URL."""
     try:
         scheme = urllib.parse.urlsplit(url).scheme.lower()
     except ValueError:
@@ -180,17 +150,7 @@ def discover_bearer_models(
     keep_model_id: Callable[[object], bool] | None = None,
     fetch: Callable[..., tuple[str, ...]] = fetch_model_ids,
 ) -> tuple[str, ...]:
-    """Discover an OpenAI-style ``/models`` catalog with a Bearer key.
-
-    Shared by the Meta Model API and Z.ai backends: without a key the
-    curated *fallback_models* are returned without a network probe; a
-    failed probe or an empty-after-filter catalog also falls back.
-    *keep_model_id* filters known non-chat IDs from the live catalog while
-    allowing unknown account-specific IDs; ``None`` keeps every ID.
-    *fetch* is the catalog probe (default :func:`fetch_model_ids`);
-    backends pass their module-level alias so tests can keep patching
-    the per-backend ``fetch_model_ids`` name.
-    """
+    """Fetch Bearer-auth models, returning *fallback_models* if unset, empty, or failed."""
     if not api_key:
         logger.debug(
             "%s API key is unset; using fallback model list", label,
@@ -259,12 +219,7 @@ def _is_blocked_tool_result(result: str) -> bool:
 
 
 def _parallel_read_tool(name: str) -> bool:
-    """Group trusted builtin reads and explicit whole-tool read-only opt-ins.
-
-    Plugin names alone never grant concurrency: a replacement for a builtin
-    must declare its own contract, and mixed-action tools remain barriers.
-    Permission checks still run independently inside execute_tool.
-    """
+    """Return True if *name* is a read-only builtin or explicit parallel-safe tool."""
     tool = tools.TOOLS_BY_NAME.get(name)
     return (
         tool is not None and (
@@ -397,17 +352,7 @@ def _repair_http_tool_arguments(
 def _restore_owned_http_messages(
     saved: object, pending: object,
 ) -> tuple[list[dict[str, Any]], int]:
-    """Validate private history and return its restored messages and JSON size.
-
-    Results are checkpointed individually and may complete out of order. The
-    provider transcript always receives them in the original tool-call order.
-    Missing outcomes require fresh verification, rather than assuming that a
-    write or command failed when cancellation raced its completion.
-
-    The execution record's get() already returns an owned copy. Reusing it
-    avoids copying every nested call again; carrying its validated byte count
-    avoids immediately serializing the same unchanged history a second time.
-    """
+    """Restore saved transcript messages in call order and return (messages, bytes)."""
     if saved is None:
         return [], 0
     if not isinstance(saved, list):
@@ -456,11 +401,7 @@ def _restore_owned_http_messages(
 
 
 class OpenAIChatBackend(Backend):
-    """Backend that drives an OpenAI-compatible chat-completions endpoint.
-
-    Subclasses override the hooks below; the loop, event parsing, and
-    streaming client are inherited.
-    """
+    """In-process agent backend for OpenAI-compatible chat endpoints."""
 
     supports_read_only_workers = True
     supports_typed_plugins = True
@@ -489,14 +430,7 @@ class OpenAIChatBackend(Backend):
         percent: int,
         _model: str | None = None,
     ) -> dict[str, Any]:
-        """Provider-specific request fields for a reasoning-effort override.
-
-        OpenAI-compatible servers conventionally accept
-        ``reasoning_effort``. Providers with a different request shape can
-        override this hook without duplicating the agent loop. ``model`` is
-        the resolved request model so providers can account for model-specific
-        parameter support.
-        """
+        """Provider request fields for reasoning effort (uses *model* for capabilities)."""
         native_effort = self.convert_effort(percent)
         return {"reasoning_effort": native_effort} if native_effort else {}
 
@@ -512,34 +446,15 @@ class OpenAIChatBackend(Backend):
         return "backend default (no override)"
 
     def _tool_request_fields(self, _model: str | None) -> dict[str, Any]:
-        """Return provider fields for a streaming completion with tools.
-
-        Most OpenAI-compatible servers need no extra fields. Providers that
-        expose opt-in streaming for incremental tool-call arguments can
-        override this hook without sending an unsupported field on ordinary
-        chat or the final no-tools completion.
-        """
+        """Extra provider request fields for streaming calls when tools are active."""
         return {}
 
     def _supports_tools_for_model(self, _model: str | None) -> bool:
-        """Whether the selected model accepts this agent's function schema.
-
-        OpenAI-compatible backends normally support function tools for every
-        selected model. A provider can opt out a documented chat-only model
-        without exposing a tool schema it will reject; the model still gets a
-        normal text-only agent turn.
-        """
+        """Return True if *model* accepts function tool schemas."""
         return True
 
     def _preserve_reasoning_content(self, _model: str | None) -> bool:
-        """Whether assistant reasoning must be retained across tool turns.
-
-        Some OpenAI-compatible providers require their opaque reasoning
-        blocks to be returned unmodified with the following tool result.
-        Keep that provider-specific message field opt-in: ordinary
-        OpenAI-compatible servers must continue receiving the standard
-        assistant/tool transcript shape.
-        """
+        """Return True if *model* needs opaque reasoning kept across tool turns."""
         return False
 
     def _preserved_reasoning_request_fields(
@@ -560,16 +475,7 @@ class OpenAIChatBackend(Backend):
         return False
 
     def _max_segments(self) -> int:
-        """Hard cap on auto-continue segments.
-
-        Only relevant when :meth:`_auto_continue_after_tool_limit` is True:
-        without it the segment loop has no exit when the model keeps calling
-        tools and never returns a tool-free answer, so it would re-plan
-        forever (unbounded API calls, unbounded message growth). Each segment
-        is up to :meth:`_max_agent_turns` tool-call turns, so the default
-        bounds a run at 8 x 40 = 320 tool turns before a final answer is
-        forced.
-        """
+        """Max auto-continue segments so an endless tool loop eventually exits."""
         return 8
 
     def _max_retries(self) -> int:
@@ -1272,12 +1178,7 @@ class OpenAIChatBackend(Backend):
 
 
 class CachedOpenAIChatBackend(CachedModelCatalog, OpenAIChatBackend):
-    """OpenAI-compatible backend with a short-lived, thread-safe model cache.
-
-    Providers can implement :meth:`_fetch_models` to obtain their live model
-    catalog. The common cache avoids a network request each time users open a
-    model picker while retaining the existing one-minute refresh cadence.
-    """
+    """OpenAI-compatible backend with a thread-safe cached model list."""
 
     def _model_catalog_key(self) -> object:
         return (
@@ -1401,15 +1302,7 @@ async def _stream_completion(
     label: str,
     session: aiohttp.ClientSession | None = None,
 ) -> tuple[str, str, list[dict]]:
-    """POST the chat/completions endpoint (streaming); retry transient fails.
-
-    Returns ``(text, reasoning_content, tool_calls)``. Connection drops
-    and HTTP 429/5xx are retried with exponential backoff up to
-    *max_retries* times. Malformed tool-call batches use the same bounded
-    retry before any call is persisted or executed. Other bad statuses and
-    malformed responses are not retried. Generation runs until completion
-    or cancellation.
-    """
+    """Stream /chat/completions with retries for transient errors; return (text, reasoning, tool_calls)."""
     started = time.monotonic()
     retries = 0
     outcome = "error"
@@ -1460,12 +1353,7 @@ async def _stream_once(
     label: str,
     session: aiohttp.ClientSession | None = None,
 ) -> tuple[str, str, list[dict]]:
-    """One streaming attempt; raise _RetryableError for transient failures.
-
-    Parses Server-Sent Events. ``data:`` lines carry JSON deltas;
-    ``data: [DONE]`` terminates the stream. Generation runs until completion
-    or cancellation.
-    """
+    """Run one SSE streaming request; raise _RetryableError for transient errors."""
     timeout = aiohttp.ClientTimeout(
         total=None, connect=_HTTP_CONNECT_TIMEOUT,
         sock_connect=_HTTP_CONNECT_TIMEOUT,
@@ -1707,12 +1595,7 @@ async def _post_completion_stream(
 
 
 async def _drain_completion_tail(response: aiohttp.ClientResponse) -> None:
-    """Keep normal completed responses reusable without waiting on stalled tails.
-
-    Finishing the small [DONE]/usage trailer permits connection reuse. The
-    completion is already retained, so a slow or broken tail must not hold
-    the turn open or trigger another model request.
-    """
+    """Drain short trailing SSE chunks so keep-alive connections stay reusable."""
     async def drain() -> None:
         remaining = _COMPLETION_TAIL_DRAIN_BYTES
         while remaining > 0:
@@ -1729,14 +1612,7 @@ async def _drain_completion_tail(response: aiohttp.ClientResponse) -> None:
 
 
 async def _read_error_body(response: aiohttp.ClientResponse) -> str:
-    """Read a bounded, best-effort error-body preview from *response*.
-
-    The user-facing error format only includes at most 500 characters, but
-    ``ClientResponse.text()`` first reads the entire payload.  A reverse
-    proxy can attach an unexpectedly large diagnostic page to a 4xx/5xx
-    response, so cap the raw read before decoding it.  A malformed declared
-    charset should not hide the useful HTTP status either.
-    """
+    """Read and decode a bounded error body preview from *response*."""
     body = await response.content.read(_MAX_HTTP_ERROR_BODY_BYTES)
     encoding = getattr(response, "charset", None) or "utf-8"
     try:
@@ -1748,13 +1624,7 @@ async def _read_error_body(response: aiohttp.ClientResponse) -> str:
 async def _iter_sse_lines(
     content: aiohttp.StreamReader,
 ) -> AsyncIterator[str]:
-    """Yield decoded SSE lines while bounding each retained line.
-
-    Raw chunk reads avoid aiohttp's comparatively small ``readline()`` cap,
-    which some providers exceed with one complete tool-call argument. A
-    malformed stream that exceeds the cap aborts this attempt: discarding an
-    argument delta and accepting a later [DONE] could execute a partial call.
-    """
+    """Yield decoded SSE lines within the size cap (avoids aiohttp readline limit)."""
     def line_too_long() -> None:
         raise _SseEventTooLargeError(
             f"SSE line exceeded {_MAX_SSE_LINE_BYTES} byte limit",
@@ -1773,13 +1643,7 @@ async def _iter_sse_lines(
 async def _iter_sse_events(
     content: aiohttp.StreamReader,
 ) -> AsyncIterator[str]:
-    """Yield complete SSE ``data`` events, including multiline payloads.
-
-    Server-Sent Events join multiple ``data:`` fields in one blank-line
-    delimited event with newline characters.  Parsing each physical line
-    separately loses valid pretty-printed JSON, so frame events here before
-    the completion parser decodes them.
-    """
+    """Join multi-line ``data:`` fields into complete SSE event payloads."""
     data_lines: list[str] = []
     event_bytes = 0
     async for line in _iter_sse_lines(content):
@@ -1809,13 +1673,7 @@ async def _iter_sse_events(
 def _merge_tool_call(
     buffers: dict[int, dict[str, Any]], delta: object,
 ) -> int:
-    """Fold a streaming tool-call delta into its buffer and return byte delta.
-
-    Argument fragments remain as a list until the stream completes, avoiding
-    quadratic copying from repeatedly appending to one growing string. The
-    return value tracks a replacement or append in the caller's aggregate
-    completion budget.
-    """
+    """Append a streamed tool-call delta to its list buffer and return added bytes."""
     if not isinstance(delta, dict):
         return 0
 
@@ -1902,13 +1760,7 @@ def _merge_tool_call(
 def _vision_parts_for_prompt(
     prompt: str, workspace_path: str,
 ) -> list[dict[str, Any]] | None:
-    """Build multimodal user content for *prompt*, or None to stay text-only.
-
-    Delegates marker scanning + workspace checks to the shared
-    ``backends_agent.base`` helpers so every vision backend resolves the
-    same image set. Returns None when no in-workspace image is referenced
-    (normal text turn) so the text-only message shape is preserved.
-    """
+    """Build multimodal user content for *prompt*, or None when no workspace image matches."""
     images = vision_image_url_parts(
         attachment_image_paths(prompt, workspace_path),
     )
@@ -1920,16 +1772,7 @@ def _vision_parts_for_prompt(
 def _tools_for_approval(
     approval: str, compaction: bool,
 ) -> list[dict] | None:
-    """Tool schema exposed to the model for this turn, by permission.
-
-    - deny / compaction: no tools (chat only).
-    - confirm: read-only tools only. A chat bot can't prompt per tool call,
-      so confirm becomes a look-but-don't-touch surface; ``execute_tool``
-      also blocks state-changing tools as a backstop. Use /style
-      collaborative for ask-before-acting on state changes.
-    - auto: workspace-bounded tools; direct host-access tools require full.
-    - full: the full tool set.
-    """
+    """Return tool schemas allowed for *approval* and *compaction*."""
     if tools.diagnostic_reading_active():
         if compaction or approval not in {"auto", "full", "confirm"}:
             return None
@@ -1948,16 +1791,7 @@ def _tools_for_approval(
 def _system_prompt(
     workspace_path: str, tool_names: tuple[str, ...], approval: str = "auto",
 ) -> str:
-    """Build the per-turn system message.
-
-    Embeds the current workspace path so the model is aware of where it is
-    operating; lists the exact tools available this turn (which may be a
-    read-only subset under the confirm permission) so the model doesn't try
-    to call tools that aren't exposed. States the effective permission too,
-    so full-access turns do not inherit a workspace sandbox assumption.
-    Rebuilt on every turn, so permission changes and workspace switches are
-    automatically reflected.
-    """
+    """Build the per-turn system message with workspace path, tools, and permission."""
     if tools.diagnostic_reading_active():
         return "\n".join((
             "Cozter hang diagnosis. Inspect only the local source and logs relevant to the supplied observation.",

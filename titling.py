@@ -1,11 +1,4 @@
-"""Session auto-titling.
-
-After each user turn, ``maybe_auto_title`` checks whether the session
-still has the auto-generated default name and — if so — generates a
-short topical title via a lightweight backend call. Compaction also
-emits a ``[TITLE]`` block as part of the summary prompt; both paths
-share ``clean_title`` for trimming the model's output.
-"""
+"""Auto-title sessions after their first assistant reply."""
 
 import logging
 
@@ -30,11 +23,7 @@ _IN_FLIGHT: set[tuple[str, str]] = set()
 
 
 def clean_title(raw: str) -> str | None:
-    """Trim a model-emitted title to a single short line.
-
-    Longer titles are clipped with a visible marker rather than a bare
-    cut, so a stored title is never mistaken for the model's full text.
-    """
+    """Trim a model title to one short line, marking cuts."""
     if not isinstance(raw, str):
         return None
     stripped = raw.strip()
@@ -53,13 +42,7 @@ async def maybe_auto_title(
     workspace_path: str, session_id: str, summary_model: str | None,
     *, backend_name: str | None,
 ) -> None:
-    """Generate a title once a session has its first assistant reply.
-
-    Skipped when the session already has a custom name (anything other
-    than the auto-generated ``Session YYYY-MM-DD``) so we don't
-    overwrite a meaningful title with a freshly-generated one. The
-    compaction path refreshes the title separately.
-    """
+    """Generate a title after the first reply if the name is still default."""
     key = (
         workspace_module.canonicalize_workspace_path(workspace_path), session_id,
     )
@@ -129,7 +112,7 @@ async def generate(
     recent_reserve = context_budget // 2
 
     parts: list[str] = []
-    parts_length = 0  # joined length of parts (newline between items)
+    parts_length = 0
     summary = data.get("summary")
     if isinstance(summary, str) and summary:
         summary_text = summary

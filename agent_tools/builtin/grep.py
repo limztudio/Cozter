@@ -261,11 +261,7 @@ async def _scan_in_subprocess_async(
     source_files: list[str] | None = None,
     details: str = "",
 ) -> list[str]:
-    """Return up to ``max_results + 1`` matches, including page lookahead.
-
-    ``poll()`` waits in 0.1s slices on a helper thread so /stop cancels
-    promptly and the ``finally`` below still reaps the worker.
-    """
+    """Return up to ``max_results + 1`` matches, polling in 0.1s slices so /stop cancels."""
     process, receive_connection = _start_scan_worker(
         workspace_path, search_root, file_glob, regex, max_results + 1, offset,
         source_files,

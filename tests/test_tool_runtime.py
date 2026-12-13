@@ -1,4 +1,4 @@
-"""Isolated runtime coverage and behavioral regressions for the tools audit."""
+"""Isolated runtime tests for built-in and plugin tools."""
 
 from __future__ import annotations
 

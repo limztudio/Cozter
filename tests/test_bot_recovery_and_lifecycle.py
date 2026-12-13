@@ -1,4 +1,4 @@
-"""Recovery and lifecycle regressions found in the 2026-10-13 bot audit."""
+"""Tests for bot recovery and lifecycle error handling."""
 
 from types import SimpleNamespace
 import asyncio

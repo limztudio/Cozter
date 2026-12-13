@@ -9,12 +9,7 @@ DISCOVERY_RESULT_MAX = 32 * 1024
 def render_discovery_page(
     results: list[str], *, offset: int, max_results: int,
 ) -> str:
-    """Render matches, including at most one lookahead, without losing rows.
-
-    Offsets count collected matches, not display lines: filenames themselves
-    can contain newlines. A page is stable only while the searched files are
-    unchanged; no cached index or snapshot is retained between tool calls.
-    """
+    """Render *results* within the budget; *offset* counts matches, not display lines."""
     count = min(len(results), max_results)
     content_chars = sum(len(row) for row in results[:count]) + max(0, count - 1)
     while count:

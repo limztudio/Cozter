@@ -1,12 +1,4 @@
-"""Plugin: safe arithmetic and math-function evaluation.
-
-Small and mid-size models routinely botch multi-step arithmetic
-(percentages, unit conversion, exponent chains). This tool evaluates a
-pure math expression with Python's ``ast`` module instead of ``eval``:
-only numeric literals, arithmetic operators, parentheses, and an
-explicit function/constant whitelist are accepted, so the expression
-can never touch the host.
-"""
+"""Plugin: evaluate math expressions safely with AST rules."""
 
 from __future__ import annotations
 

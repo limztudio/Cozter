@@ -1,25 +1,4 @@
-"""GitHub Copilot CLI backend.
-
-Copilot's non-interactive mode (`copilot --output-format json` with stdin)
-streams JSONL events to stdout. Cozter's Copilot integration:
-  - reads a redirected stdin prompt when `-p` is omitted. File-backed stdin
-    preserves the full UTF-8 prompt, including newlines, without platform
-    argv limits or Windows cmd.exe/.cmd quoting and forwarding changes.
-  - uses subprocess `cwd` to launch inside the selected workspace
-  - requires an explicit ``--allow-all-tools`` for autonomous headless work;
-    restricted calls use ``--available-tools ""`` to expose no tools at all
-  - can export a session to GitHub web and mobile; Cozter explicitly disables
-    that for its private, workspace-owned runs
-
-The current JSONL assistant reply is ``assistant.message`` with a nested
-``data`` payload. ``parse_event`` and ``extract_agent_text`` require that
-envelope and log unknown event types so the schema can be refined.
-
-For the model picker, the CLI's help text is deliberately *not* used: it
-lists model names understood by the binary, including names disabled for an
-account by an enterprise policy. The ACP session configuration API exposes
-the authenticated account's model selector instead.
-"""
+"""GitHub Copilot CLI backend using JSONL output and ACP model discovery."""
 
 import asyncio
 import codecs
@@ -114,14 +93,7 @@ _MAX_WORKSPACE_MODEL_CACHE_ENTRIES = 64
 _FALLBACK_MODELS = ("auto",)
 
 def _create_isolated_copilot_home() -> str:
-    """Create a short-lived Copilot home with just account metadata.
-
-    Copilot CLI persists every prompt-mode invocation under ``~/.copilot``.
-    Cozter already owns the durable conversation history, and Flexible can
-    make several CLI calls per user turn.  A private home keeps those runs
-    out of Copilot's visible history; the local account/settings metadata is
-    copied so the CLI can still use the user's OS-backed authentication.
-    """
+    """Create a temp COPILOT_HOME with only auth/config so Cozter keeps session history."""
     home = tempfile.mkdtemp(prefix="cozter-copilot-")
     try:
         source_home = _copilot_source_home()
@@ -170,23 +142,14 @@ class CopilotBackend(Backend):
         self._process_homes = ProcessResourceMap()
 
     def effort_levels_for_model(self, model: str | None) -> tuple[str, ...]:
-        """Return the effort vocabulary supported by a selected model.
-
-        Copilot's policy-aware ``auto`` selector rejects ``--effort``.  It
-        is also the implicit selector when no model is supplied.  Explicit,
-        account-approved model IDs retain the normal Copilot effort scale.
-        """
+        """Return allowed effort levels (empty for ``auto`` or unset)."""
         if not model or model.strip().casefold() == "auto":
             return ()
         return self.effort_levels
 
     @property
     def available_models(self) -> tuple[str, ...]:  # type: ignore[override]
-        """Named models enabled for the current-directory project.
-
-        Workspace-aware callers use :meth:`available_models_for_workspace`;
-        this property implements the backend's current-directory interface.
-        """
+        """Models enabled for the current working directory."""
         return self.available_models_for_workspace(os.getcwd())
 
     @staticmethod
@@ -197,15 +160,7 @@ class CopilotBackend(Backend):
     def _prune_workspace_model_caches(
         self, now: float, *, keep_key: str,
     ) -> None:
-        """Discard expired and least-fresh workspace discovery cache entries.
-
-        Model catalogs and failed-probe throttles are both keyed by arbitrary
-        workspace paths.  Without pruning, a daemon that serves many projects
-        retains a path and a cache record for every project until restart.
-        This runs only while the discovery lock is held; eviction can merely
-        cause a later picker to rediscover a catalog and never changes the
-        fail-closed model resolution behavior.
-        """
+        """Drop expired and oldest workspace catalog cache entries under lock."""
         for cache in (
             self._workspace_model_catalogs,
             self._workspace_fallback_expires_at,
@@ -251,15 +206,7 @@ class CopilotBackend(Backend):
     def available_models_for_workspace(
         self, workspace_path: str,
     ) -> tuple[str, ...]:
-        """Named models enabled for the authenticated Copilot account.
-
-        ACP's ``session/new`` response contains the account-aware model
-        selector. The generic CLI help catalog is intentionally never used,
-        because it can advertise models this account cannot select. The ACP
-        session uses the requested workspace as its current directory, so
-        repository policy is included too. If ACP cannot produce a structured
-        selector, return only ``auto``.
-        """
+        """Return models enabled via ACP ``session/new`` for this workspace, else ``auto``."""
         workspace_key = self._workspace_catalog_key(workspace_path)
         now = time.monotonic()
         cached = self._cached_workspace_models(workspace_key, now)
@@ -293,13 +240,7 @@ class CopilotBackend(Backend):
     def resolve_configured_model_for_workspace(
         self, model: str, workspace_path: str,
     ) -> str:
-        """Keep stored Copilot choices inside a fresh ACP catalog.
-
-        This intentionally does not launch ACP from a chat turn. Until a
-        picker has obtained a fresh account catalog (or after its short TTL),
-        ``auto`` is safer than forwarding a possibly policy-disabled stored
-        model ID to the CLI.
-        """
+        """Return *model* if in a fresh workspace ACP catalog, otherwise ``auto``."""
         catalog = self._workspace_model_catalogs.get(
             self._workspace_catalog_key(workspace_path),
         )
@@ -597,14 +538,7 @@ class CopilotBackend(Backend):
 
 
 def _parse_acp_model_options(payload: object) -> tuple[str, ...]:
-    """Extract the ACP session's account-aware model selector.
-
-    Prefer Copilot's account- and workspace-policy-scoped
-    ``models.availableModels`` over ACP's standard ``configOptions`` model
-    selector. The category is
-    optional, so recognize the protocol's usual ``model``/``models`` selector
-    IDs and labels as well.
-    """
+    """Extract account-scoped model options from ACP ``models`` or ``configOptions``."""
     if not isinstance(payload, dict):
         return ()
 
@@ -645,12 +579,7 @@ def _parse_acp_model_options(payload: object) -> tuple[str, ...]:
 
 
 def _catalog_model_ids(values: object, *, key: str) -> tuple[str, ...]:
-    """Normalize a structured ACP model list and always lead with auto.
-
-    ACP permits select options to be grouped (for example, by provider). A
-    grouped catalog is still account-authoritative, so preserve its declared
-    order while flattening its nested ``options`` lists.
-    """
+    """Flatten grouped or plain ACP model options with ``auto`` first."""
     if not isinstance(values, list):
         return ()
 

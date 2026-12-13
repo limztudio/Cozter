@@ -51,13 +51,7 @@ def _parse_debug_models_metadata(
 ) -> tuple[
     tuple[str, ...], dict[str, tuple[str, ...]], dict[str, int],
 ]:
-    """Extract visible models, effort levels, and active context windows.
-
-    ``max_context_window`` can be higher than what the CLI enables for the
-    current account or service tier.  Compaction must follow the live
-    ``context_window`` value instead, so a model with an optional 1M mode
-    does not delay its safety trigger while operating in a 272K session.
-    """
+    """Extract models, efforts, and active context_window (not max_context_window)."""
     try:
         payload = json.loads(output)
     except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
@@ -189,25 +183,12 @@ class CodexBackend(Backend):
 
     @property
     def available_models(self) -> tuple[str, ...]:  # type: ignore[override]
-        """Models accepted by the installed Codex CLI.
-
-        Company-managed Codex installations often expose a catalog that is
-        different from Cozter's public fallback.  ``codex debug models``
-        reports the active CLI/account catalog, so use it when available and
-        retain the fallback when the command cannot run or parse.
-        """
+        """Models from ``codex debug models``, falling back to the built-in list."""
         return self._model_catalog()[0]
 
     @property
     def model_effort_levels(self) -> dict[str, tuple[str, ...]]:
-        """Reasoning efforts advertised by the discovered model catalog.
-
-        Do not start a blocking discovery just to launch a turn.  The picker
-        normally warms this cache; until then, use the conservative fallback
-        vocabulary for direct model settings. An
-        expired catalog is likewise not safe to use: the next picker refresh
-        may reflect a changed account policy or CLI model set.
-        """
+        """Cached live effort levels, or fallback without blocking a launch."""
         if not self._model_catalog_lock.acquire(blocking=False):
             return _FALLBACK_MODEL_EFFORT_LEVELS
         try:
@@ -219,12 +200,7 @@ class CodexBackend(Backend):
             self._model_catalog_lock.release()
 
     def context_window_tokens(self, model: str | None) -> int | None:
-        """Return fresh cached capacity without probing the CLI.
-
-        Keep the conservative fallback after a live catalog expires. This
-        prevents a removed private model from delaying compaction until the
-        next model picker has had a chance to refresh the catalog.
-        """
+        """Cached live window for *model*, or fallback when missing or expired."""
         selected_model = model or self.default_model
         if not self._model_catalog_lock.acquire(blocking=False):
             return _FALLBACK_MODEL_CONTEXT_WINDOWS.get(selected_model)

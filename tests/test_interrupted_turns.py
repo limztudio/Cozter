@@ -1,12 +1,4 @@
-"""Stopped turns must leave durable memory for a later resume.
-
-``/stop``, shutdown, and mid-turn restarts cancel the agent task. Session
-logging previously ran only after a normal completion, so a stopped turn
-vanished from history even though its workspace side effects persisted.
-These tests pin the interrupted-turn record: the prompt and whatever partial
-output the attempt produced are appended to the session before the
-cancellation propagates.
-"""
+"""Tests that stopped turns save partial session history before cancelling."""
 
 import asyncio
 import tempfile
@@ -76,11 +68,7 @@ class InterruptedTurnMemoryTests(unittest.IsolatedAsyncioTestCase):
         session_id: str,
         drive: object,
     ) -> list[asyncio.Task]:
-        """Start a turn, cancel it once the fake backend is driving it.
-
-        Returns the detached background tasks the cancellation scheduled
-        (awaited by the caller so no task outlives the test).
-        """
+        """Start a turn, cancel once active, and await its cleanup log tasks."""
         interrupted_log_tasks: list[asyncio.Task] = []
         original_background_task = agent.create_background_task
 

@@ -1,13 +1,4 @@
-"""Plugin: read-only Git inspection of the workspace repository.
-
-HTTP backends (llama, meta, zai, ...) work through Cozter's typed tools
-and have no shell outside ``full`` permission, so they cannot ask the
-repository for its own state. This plugin exposes the read-only
-questions agents ask most - what changed, what happened recently, what
-does the patch look like, which branches/tags/stashes exist, who changed
-a line, and what a revision contains - with a fixed, read-only argv the
-model cannot extend.
-"""
+"""Plugin: read-only git inspection for the workspace repo."""
 
 from __future__ import annotations
 
@@ -248,14 +239,7 @@ class GitInfoTool(AgentTool):
         argv: list[str], workspace: str,
         *, stdout_window: GitTextWindow | None = None,
     ) -> tuple[str, str]:
-        """Run a fixed read-only git argv and return decoded output.
-
-        The argv is built here from constants plus the caller's workspace,
-        never from model text, so no model-supplied flag can turn the
-        snapshot into a mutation. ``GIT_OPTIONAL_LOCKS=0`` and the ``-c``
-        switches keep the run strictly passive: no index-refresh lock, no
-        fsmonitor daemon spawn, and no locale-dependent path quoting.
-        """
+        """Run a fixed read-only git command and return (stdout, stderr)."""
         is_diff = len(argv) > 3 and argv[3] == "diff"
         environment = {
             **os.environ, "GIT_OPTIONAL_LOCKS": "0",

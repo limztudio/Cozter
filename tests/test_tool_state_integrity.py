@@ -1,4 +1,4 @@
-"""Behavioral regressions found during the second complete tools sweep."""
+"""Tests for tool filesystem state integrity edge cases."""
 
 from __future__ import annotations
 

@@ -27,18 +27,10 @@ async def create_prompt_subprocess(
     cwd: str | None = None,
     env: dict[str, str] | None = None,
 ) -> asyncio.subprocess.Process:
-    """Spawn a JSONL CLI with the exact UTF-8 prompt available on stdin.
+    """Start a JSONL CLI with UTF-8 prompt on file-backed stdin.
 
-    File-backed stdin lets launch return before the child consumes its input.
-    Waiting for a prompt pipe to flush first can deadlock when the child fills
-    stdout or stderr before reading stdin, because our output readers start
-    only after launch returns. The CLI still reads the same bytes and EOF;
-    it must support redirected stdin rather than requiring a terminal.
-
-    TemporaryFile leaves no application-managed prompt path. The child's
-    inherited handle remains valid after we close ours, and the OS removes
-    the backing file when the last handle closes (immediately unlinked on
-    POSIX, delete-on-close on Windows).
+    Using a file avoids pipe deadlocks when the child fills stdout or stderr
+    before reading stdin; the OS deletes the temp file when handles close.
     """
     with tempfile.TemporaryFile(mode="w+b") as prompt_input:
         prompt_input.write(prompt.encode("utf-8"))

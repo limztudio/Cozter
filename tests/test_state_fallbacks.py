@@ -535,9 +535,7 @@ class ConfigFallbackTests(unittest.TestCase):
 
 
 class RuntimeHardeningConfigTests(unittest.TestCase):
-    """Defaults, overrides, and malformed-value fallback for the
-    update-idle/dump-traceback config getters added by the
-    runtime-hardening work."""
+    """Defaults, overrides, and malformed-value fallbacks for runtime-hardening config getters."""
 
     def test_dump_traceback_interval_allows_zero_but_rejects_negative(self) -> None:
         with temporary_config({"dump_traceback_interval": 30}):
@@ -1309,12 +1307,7 @@ class QueueStateFallbackTests(unittest.TestCase):
 
 
 class _GatedDrainBot(OfflineBot):
-    """Bot whose _run_turn blocks on a gate, simulating a mid-reply turn.
-
-    When ``await_on_finish`` is set, a finished turn arms the ``[[await]]``
-    pause via the real ``_send_result`` path, exactly as a collaborative
-    reply ending in the marker would.
-    """
+    """Bot whose _run_turn blocks on a gate to simulate an in-flight turn."""
 
     def __init__(self) -> None:
         super().__init__(["u1"], max_queue_size=5)
@@ -1362,12 +1355,7 @@ async def _finish_queue_test(bot, old_config_dir, *tasks) -> None:
 
 
 class MessageDrainedAfterTurnTests(unittest.TestCase):
-    """Regression: a message queued during a turn must pop afterwards.
-
-    Previously a turn that ended in ``[[await]]`` armed the answer pause
-    even when a message was already queued, stranding it forever: the
-    queue would never pop once the agent finished replying.
-    """
+    """Messages queued mid-turn must still drain even when a reply ends with ``[[await]]``."""
 
     def _run(self, coroutine):
         return asyncio.run(coroutine)

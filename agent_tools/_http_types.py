@@ -1,8 +1,4 @@
-"""Lazy real HTTP types, also usable by runtime annotation introspection.
-
-Importing this facade does not import aiohttp. Attribute access uses ordinary
-Python imports, so concurrent first use shares the library and resolver class.
-"""
+"""Lazy aiohttp type facade that avoids importing aiohttp at startup."""
 
 from typing import TYPE_CHECKING, Any
 

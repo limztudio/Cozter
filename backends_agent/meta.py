@@ -1,18 +1,4 @@
-"""Meta Model API backend: OpenAI-compatible cloud API for the Muse models.
-
-Meta's Model API serves the Muse families (Muse Wonder, Muse Ember, and Muse Spark chat
-models) through an OpenAI-compatible endpoint with Bearer auth. It reuses
-the shared :class:`OpenAIChatBackend` loop; this module supplies only Meta's
-specifics - the Model API endpoint, the Authorization header built from
-the configured API key, the model, and the Muse chat-model fallback list.
-
-Config: ``config.json``'s ``meta_api_key`` (required to use it),
-``meta_base_url`` (default ``https://api.meta.ai/v1``, already includes
-the version so only ``/chat/completions`` is appended),
-and ``meta_max_retries``. Pick the model with
-``/model`` (or set the workspace default); add private or preview model ids
-via ``extra_models`` in config without editing source.
-"""
+"""Meta Model API backend: OpenAI-compatible cloud loop for Muse models."""
 
 from __future__ import annotations
 

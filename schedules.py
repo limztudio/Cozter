@@ -1,14 +1,6 @@
-"""Workspace-level schedule store.
+"""Workspace-level schedules in ``.cozter/schedules.json``.
 
-Schedules are stored in ``.cozter/schedules.json`` so a fired schedule
-can run in its own ephemeral session without being tied to whichever
-session happened to be current when the user created it.
-
-File shape:
-    {"<user_id>": [<schedule_dict>, ...], ...}
-
-Each ``<schedule_dict>``:
-    {id, days, time, command, created, chat_id, user_id, platform_id, last_fired?}
+Shape: ``{"<user_id>": [{id, days, time, command, created, chat_id, user_id, platform_id, last_fired?}]}``.
 """
 
 import logging
@@ -51,12 +43,7 @@ _SCHEDULES_CACHE: dict[str, JsonCacheEntry] = {}
 
 
 def _load_all(workspace: str) -> dict:
-    """Return the schedule map for *workspace* (empty on failure).
-
-    Cached by file stamp and digest like the session/colony caches: the
-    scheduler tick re-reads this file for every active (user, workspace)
-    pair every 30s, and most ticks change nothing.
-    """
+    """Load cached schedules for *workspace* (empty dict on failure)."""
     return load_cached_json_object(
         _path(workspace), "schedules file", logger, _SCHEDULES_CACHE,
         stat_fn=stat_mtime_size, digest_fn=read_bytes_digest, load_fn=load_json_object,
@@ -64,7 +51,6 @@ def _load_all(workspace: str) -> dict:
 
 
 def _save_all(workspace: str, data: dict) -> None:
-    """Persist the schedule map and invalidate the read cache."""
     save_cached_json_object(
         _path(workspace), data, _SCHEDULES_CACHE, save_fn=save_json_object,
     )
@@ -134,14 +120,7 @@ def update_schedule_fired(
     schedule_id: str,
     fired_at: str,
 ) -> dict | None:
-    """Persist a schedule's fired slot and return its current record.
-
-    The scheduler snapshots due entries before it acquires the workspace
-    lock.  A schedule can be removed in that gap, so a missing record is an
-    unsuccessful claim rather than an unconditional fire of stale data.
-    Returning a copy of the record we actually updated also makes callers
-    queue the current command/chat metadata instead of their old snapshot.
-    """
+    """Set ``last_fired`` on *schedule_id* and return a copy, or None if deleted."""
     data = _load_all(workspace)
     key = str(user_id)
     schedules = _schedule_list(data, key)
@@ -195,12 +174,7 @@ def _parse_day(value: object) -> ScheduleDay | None:
 
 
 def normalize_days(value: object) -> list[ScheduleDay]:
-    """Return valid weekly, monthly, and yearly rules, in input order.
-
-    Integers and decimal strings mean dates of every month; month/day
-    strings mean yearly dates. Invalid entries are ignored so a damaged
-    entry does not hide valid occurrences.
-    """
+    """Return valid weekday, month-day, and MM/DD rules in order, skipping bad items."""
     if not isinstance(value, list):
         return []
     days: list[ScheduleDay] = []
@@ -212,13 +186,7 @@ def normalize_days(value: object) -> list[ScheduleDay]:
 
 
 def parse_days(text: object) -> list[ScheduleDay]:
-    """Parse comma-separated weekdays, monthly dates, and yearly dates.
-
-    ``"mon,wed"`` runs weekly, ``"1,15"`` runs on those dates every month,
-    and ``"12/25"`` runs yearly. Rules can be combined. ``"all"`` runs
-    daily. A malformed token rejects the entire input rather than creating
-    a different schedule.
-    """
+    """Parse comma-separated weekdays, month days, yearly MM/DD, or ``"all"``."""
     if not isinstance(text, str):
         return []
     text = text.strip().lower()
@@ -271,15 +239,7 @@ def parse_time(text: object) -> str | None:
 
 
 def parse_iso(value: object) -> datetime | None:
-    """Parse an ISO timestamp in the scheduler's local naive time basis.
-
-    Cozter persists schedule timestamps with :meth:`datetime.isoformat` on
-    naive local datetimes.  Hand-edited or migrated state can contain an
-    offset-aware ISO timestamp, though.  Normalize that form to local naive
-    time before the scheduler compares it with ``datetime.now()``; mixing the
-    two directly raises ``TypeError`` and would abort the whole scheduler
-    tick.
-    """
+    """Parse an ISO timestamp as local naive time to match ``datetime.now()``."""
     if not isinstance(value, str) or not value:
         return None
     try:
@@ -295,11 +255,7 @@ def parse_iso(value: object) -> datetime | None:
 
 
 def most_recent_slot(schedule: dict, now: datetime) -> datetime | None:
-    """Return the latest weekly, monthly, or yearly occurrence <= *now*.
-
-    Dates absent from a month or year are skipped. Looking back across
-    calendar boundaries preserves catch-up after a missed real occurrence.
-    """
+    """Return the latest scheduled occurrence <= *now*, skipping absent dates."""
     parsed = parse_time(schedule.get("time", ""))
     if parsed is None:
         return None

@@ -1,15 +1,4 @@
-"""Chat-platform abstraction and shared command handlers.
-
-Each concrete BotPlatform (telegram, slack, ...) is responsible for:
-  1. Starting/stopping its framework and dispatching platform events.
-  2. Building a BotContext per event and calling into the shared
-     ``dispatch_command`` / ``dispatch_text`` / ``dispatch_file`` hooks.
-  3. Providing the send/edit/delete/file primitives through the abstract
-     methods at the bottom of BotPlatform.
-
-All command logic lives here on BotPlatform itself, so the per-platform
-adapters only deal with framework plumbing.
-"""
+"""Chat platform base class and shared command handlers."""
 
 from __future__ import annotations
 
@@ -124,12 +113,7 @@ async def retry_rate_limited(
 
 
 class PlatformNotReadyError(RuntimeError):
-    """A platform dependency is temporarily unavailable during startup.
-
-    Raise this only after the failed attempt has successfully released its
-    resources. The daemon may then retry ``start`` on the same platform.
-    Configuration, durable-state, and cleanup failures are not retryable.
-    """
+    """Startup dependency is temporarily down (safe to retry after cleanup)."""
 
 
 async def _run_owned_poll_tasks(tasks: list[asyncio.Task[None]]) -> None:
@@ -159,14 +143,7 @@ async def run_durable_file_operation(
     on_complete: Callable[[_FileResult], None] | None = None,
     required_cleanup: bool = False,
 ) -> _FileResult:
-    """Run file I/O off-loop, retaining lock ownership through cancellation.
-
-    A queued operation can be cancelled before it acquires its file lock,
-    except required cleanup of a session which has already been created.
-    Once submitted, its executor future must physically finish before this
-    coroutine unwinds any caller-owned admission or delivery locks. Apply
-    in-memory commit bookkeeping on the event loop before replaying a cancel.
-    """
+    """Run file I/O off-loop while keeping lock ownership through cancellation."""
     cancelled: asyncio.CancelledError | None = None
     while True:
         try:
@@ -267,12 +244,7 @@ def ensure_upload_dir(workspace_path: str) -> str:
 
 @contextmanager
 def reserve_upload_path(upload_dir: str, filename: str) -> Iterator[str]:
-    """Reserve a collision-free upload path until its transfer completes.
-
-    The placeholder is created exclusively so concurrent inbound transfers
-    cannot pick the same destination.  A successful atomic writer replaces
-    it; a failed transfer removes it along with its temporary output.
-    """
+    """Create an exclusive temp placeholder path and delete it if upload fails."""
     safe_name = os.path.basename(filename) or "file"
     stem, suffix = os.path.splitext(safe_name)
     index = 1
@@ -326,12 +298,7 @@ class UploadTooLargeError(ValueError):
 
 
 def upload_size_exceeds_limit(size: object, max_upload_bytes: int) -> bool:
-    """Whether a trustworthy byte count is above the configured cap.
-
-    Transport metadata is optional, so an unknown or malformed value cannot
-    be rejected here. Download/copy code still measures streamed data where
-    a transport does not provide a usable size upfront.
-    """
+    """Return True when a valid byte count exceeds *max_upload_bytes*."""
     if (
         not isinstance(max_upload_bytes, int)
         or isinstance(max_upload_bytes, bool)
@@ -359,13 +326,7 @@ def upload_limit_message(max_upload_bytes: int) -> str:
 
 @contextmanager
 def atomic_output_file(local_path: str) -> Iterator[BinaryIO]:
-    """Yield a temporary binary output file, then atomically replace *local_path*.
-
-    Attachment adapters all need the same guarantee: a failed download or
-    copy must leave neither a partial destination nor a temporary file
-    behind.  Keeping that lifecycle here prevents the platform-specific
-    transports from drifting apart.
-    """
+    """Open a temp file and atomically replace *local_path* (unlink temp on failure)."""
     temp_path = ""
     try:
         with tempfile.NamedTemporaryFile(
@@ -413,12 +374,7 @@ async def download_http_file(
     *,
     headers: dict[str, str] | None = None,
 ) -> None:
-    """Download an HTTP(S) attachment atomically while enforcing its cap.
-
-    Platform adapters supply any provider-specific request headers, while
-    this shared transport path consistently validates the scheme, handles
-    HTTP errors, rejects known oversize files, and cleans up partial streams.
-    """
+    """Download an HTTP/HTTPS file atomically within *max_upload_bytes*."""
     if not is_http_url(url):
         raise ValueError(f"Refusing to fetch non-http url: {url!r}")
 
@@ -466,13 +422,7 @@ async def copy_file_with_limit_async(
     local_path: str,
     max_upload_bytes: int,
 ) -> None:
-    """Copy off-loop, settling the writer before caller-owned path cleanup.
-
-    Cancelling ``to_thread`` would leave its worker running after an upload
-    reservation removed the destination. The atomic writer could then recreate
-    the cancelled file. Delay cancellation until the copy physically finishes
-    so the reservation also removes any completed output.
-    """
+    """Copy file off-loop and settle writer before caller deletes destination on cancel."""
     await run_durable_file_operation(
         asyncio.Lock(),
         functools.partial(
@@ -683,11 +633,7 @@ class AttachmentInfo:
 
 @dataclass
 class BotContext:
-    """Per-event context passed to command handlers.
-
-    All identifiers are stringified so the same dicts/logic work on both
-    Telegram (int ids) and Slack (U... string ids).
-    """
+    """Per-event command context with stringified user and chat ids."""
     user_id: str
     chat_id: str
     text: str
@@ -722,18 +668,7 @@ def _redact_progress_label(value: object, *, limit: int = _TURN_PROGRESS_LABEL_L
 
 @dataclass
 class _TurnProgress:
-    """Non-sensitive attribution for one in-flight agent turn.
-
-    ``backend``/``model`` name the agent driving the turn; ``started``
-    is a monotonic timestamp for the turn start; ``last_kind`` is the
-    last observed event kind (``"tool"`` / ``"file"`` / ...); ``label``
-    is a redacted first-line label built from non-sensitive parts only
-    (tool name, never arguments or command text); ``event_count`` counts
-    observed progress events; ``last_at`` is the monotonic timestamp of
-    the most recent one; ``pid`` is the backend subprocess id when the
-    backend runs as an OS process (``None`` for in-process HTTP agents
-    and for phases that have not launched a process).
-    """
+    """Non-sensitive turn state (backend, model, tool kind/label, timestamps, pid)."""
 
     backend: str = ""
     model: str = ""
@@ -746,13 +681,7 @@ class _TurnProgress:
 
 
 class _InjectQueue(asyncio.Queue[str]):
-    """A turn-owned queue that can atomically stop accepting injections.
-
-    ``/inject`` must never acknowledge text after the agent has produced its
-    final answer.  Both ``put_if_active`` and ``close`` are synchronous, so
-    on the event loop there is no await-point between checking the window and
-    enqueueing (or closing) it.
-    """
+    """Turn-owned injection queue that stops accepting text synchronously on close."""
     def __init__(self, maxsize: int) -> None:
         super().__init__(maxsize=maxsize)
         self._accepting = True
@@ -931,21 +860,11 @@ class BotPlatform(ABC):
                 logger.warning("Failed to notify %s: %s", target, exc)
 
     async def send_status(self, chat_id: str, text: str) -> None:
-        """Emit a transient progress/status message ("» <tool>", etc.).
-
-        Default: delegate to ``send_text``. Platforms that can render
-        these visually distinct from the final reply (e.g. CLI mode
-        with ANSI dim grey) should override.
-        """
+        """Send a transient progress status message (defaults to ``send_text``)."""
         await self.send_text(chat_id, text)
 
     async def _start_daemon_services(self) -> None:
-        """Restore durable state and start services used by daemon bots.
-
-        Telegram, Slack, and Signal all persist queues, schedule recurring
-        prompts, and poll detached provider tasks. CLI mode deliberately
-        skips the first two, so its lifecycle remains separate.
-        """
+        """Restore durable queues and start watchers and scheduler for daemon bots."""
         self._stopping = False
         await self.restore_queues()
         self.start_detached_task_watcher()
@@ -954,13 +873,7 @@ class BotPlatform(ABC):
         self._daemon_services_started = True
 
     async def _stop_daemon_services(self) -> None:
-        """Stop the background services started by _start_daemon_services.
-
-        Owned durable-reply retries keep the staged ledger durable, so a
-        blocked send must be cancelled (not awaited) here: restart
-        delivery resumes from the retained record via
-        ``restore_reply_deliveries``.
-        """
+        """Stop background tasks and cancel active sends without deleting durable ledgers."""
         self._stopping = True
         self._daemon_services_started = False
         async with collect_cleanup_errors("Daemon service cleanup failed") as cleanup:
@@ -987,12 +900,7 @@ class BotPlatform(ABC):
     async def _run_status_operation(
         self, operation: Awaitable[object], *, action: str, timeout: float | None = None,
     ) -> object | None:
-        """Run noncritical status I/O without delaying a chat reply.
-
-        Thinking previews can be posted, edited, or deleted independently of
-        the answer. A transient platform API stall should therefore be bounded
-        and best-effort rather than backpressure the agent event stream.
-        """
+        """Run bounded best-effort status I/O so stalls never block replies."""
         limit = _STATUS_OPERATION_TIMEOUT_SEC if timeout is None else timeout
         try:
             return await asyncio.wait_for(
@@ -1059,12 +967,7 @@ class BotPlatform(ABC):
     async def send_startup_messages(
         self, version: str, commit_date: str,
     ) -> None:
-        """Announce startup to each notify target.
-
-        Default: generic "Cozter started" broadcast. Platforms where the
-        notify target is a specific user (Telegram) may override to
-        include per-user workspace info.
-        """
+        """Broadcast startup message to all configured notify targets."""
         message = (
             f"Cozter started.\nVersion: {version}\nUpdated: {commit_date}"
         )
@@ -1097,17 +1000,7 @@ class BotPlatform(ABC):
                 self._start_queue_drain(user_id)
 
     def has_active_turns(self) -> bool:
-        """Return True while a reply or cancellation cleanup is in progress.
-
-        Standalone durable-reply retries (the watcher/restart path that
-        re-sends an already staged reply without holding the per-user
-        turn lock) own their sends in ``_reply_delivery_tasks``. They
-        count here so an update restart waits for the in-flight send
-        instead of racing ahead of it; the staged ledger stays durable
-        either way. Explicit ``/cancel``/``/stop`` still interrupts
-        them via ``_clear_reply_deliveries``.
-        Cancellation also stays active while its durable cleanup settles.
-        """
+        """Return True while turns, uploads, deliveries, or cancel cleanups are active."""
         if self._cancel_work_depths:
             return True
         if any(not task.done() for task in self._running_tasks.values()):
@@ -1127,23 +1020,7 @@ class BotPlatform(ABC):
         return any(lock.locked() for lock in self._task_locks.values())
 
     def stuck_turn_diagnostics(self) -> str:
-        """Human-readable dump of turn-tracking state, for stuck waits.
-
-        Called when the update loop's idle wait blows past its ceiling
-        (``update_idle_timeout``) so the critical log names the exact
-        uid(s) still holding state, plus whether it's a not-yet-done
-        task, a held lock, or both — the key evidence for diagnosing a
-        wedged ``has_active_turns()`` that would otherwise only surface
-        as repeated ``Delaying update check`` lines.
-
-        Active turns also report their non-sensitive attribution
-        (backend/model, backend PID when the backend runs as an OS
-        process, elapsed seconds since the turn started, seconds since
-        the last progress event, and the redacted last-progress label),
-        so a historical command-output wait can be attributed to the
-        tool/backend/PID it was waiting on without logging prompts,
-        arguments, or credentials.
-        """
+        """Format non-sensitive state of active tasks and locks when idle wait times out."""
         try:
             now = asyncio.get_running_loop().time()
         except RuntimeError:
@@ -1234,12 +1111,7 @@ class BotPlatform(ABC):
         )
 
     def _note_turn_process(self, user_id: str, pid: object) -> None:
-        """Record the backend subprocess id for *user_id* when it is numeric.
-
-        In-process HTTP agents report ``pid=-1`` (``HttpAgentProcess``);
-        that sentinel — and any non-integer value — is stored as ``None``
-        so diagnostics render ``pid=?`` instead of a bogus id.
-        """
+        """Record subprocess PID for *user_id* (ignores non-positive/HTTP -1 values)."""
         progress = self._turn_progress.get(user_id)
         if progress is None:
             return
@@ -1251,14 +1123,7 @@ class BotPlatform(ABC):
             progress.pid = None
 
     def record_turn_progress(self, user_id: str, *, kind: str, label: str) -> None:
-        """Record one non-sensitive progress event for *user_id*'s turn.
-
-        *kind* is the event kind (``"tool"`` / ``"file"`` / ...);
-        *label* must already be redacted by the caller — a tool/file
-        *name*, never prompts, arguments, command text, file contents,
-        or credentials. Unknown/empty kinds are ignored so a malformed
-        event can never poison the attribution record.
-        """
+        """Update *user_id*'s progress with event *kind* and redacted *label*."""
         progress = self._turn_progress.get(user_id)
         if progress is None:
             return
@@ -1274,20 +1139,11 @@ class BotPlatform(ABC):
         progress.last_at = now
 
     def _clear_turn_progress(self, user_id: str) -> None:
-        """Drop the attribution record for *uid* (turn finished/cancelled)."""
+        """Drop the attribution record for *user_id* (turn finished/cancelled)."""
         self._turn_progress.pop(user_id, None)
 
     def _record_turn_event_progress(self, user_id: str, event: object) -> None:
-        """Fold one streamed event into *user_id*'s attribution record.
-
-        Only the event *kind* plus a redacted label are kept. The label
-        is the leading tool-name token of the event's first line
-        (``"read_file: ..."`` → ``"tool: read_file"``;
-        ``"$ ..."`` shell lines → ``"tool: shell"``), so arguments,
-        command text, paths, prompts, file contents, and credentials
-        are never stored. ``file`` events record ``"file: change"``
-        without any path; every other kind records just its kind.
-        """
+        """Update progress from *event* keeping only kind and tool name (no args or paths)."""
         kind = getattr(event, "kind", "")
         content = getattr(event, "content", "")
         if not isinstance(kind, str) or not kind.strip():
@@ -1321,11 +1177,7 @@ class BotPlatform(ABC):
             ) from None
 
     def authorized(self, user_id: str, _chat_id: str) -> bool:
-        """Return True if an event from *(user_id, chat_id)* is allowed.
-
-        Default scopes by user_id (Telegram semantics). Platforms that
-        scope by channel instead (Slack) override to check *chat_id*.
-        """
+        """Return True if *(user_id, _chat_id)* is allowed (default checks user_id)."""
         return str(user_id) in self.notify_targets
 
     async def dispatch_command(self, context: BotContext) -> None:
@@ -1422,11 +1274,7 @@ class BotPlatform(ABC):
         return ensure_lock(self._dispatch_admission_locks, user_id)
 
     def _ensure_message_queue(self, user_id: str) -> asyncio.Queue:
-        """Return the runnable cache; capacity is enforced at admission.
-
-        Restored, already accepted work must fit even when configuration has
-        lowered the admission limit. Publication never waits for a consumer.
-        """
+        """Return or create *user_id*'s runnable queue cache."""
         message_queue = self._message_queues.get(user_id)
         if message_queue is None:
             message_queue = asyncio.Queue()
@@ -1435,13 +1283,7 @@ class BotPlatform(ABC):
 
     @staticmethod
     def _has_pending_normal_entries(message_queue: asyncio.Queue) -> bool:
-        """True if *msg_queue* holds at least one non-ephemeral queued entry.
-
-        ``QueueEntry`` is ``(text, chat_id, entry_id, ephemeral)``.
-        Used by :meth:`_send_result` to avoid arming a ``[[await]]``
-        pause when the user already sent follow-up messages during the
-        turn, which would strand that backlog forever.
-        """
+        """True if *message_queue* has a non-ephemeral entry (avoids stranding backlog on ``[[await]]``)."""
         for entry in message_queue._queue:  # type: ignore[attr-defined]
             if (
                 isinstance(entry, tuple)
@@ -1458,12 +1300,7 @@ class BotPlatform(ABC):
         *,
         requeue_selected: bool = False,
     ) -> QueueEntry | None:
-        """Select the first matching entry while preserving FIFO order.
-
-        When *requeue_selected* is true, restore the match ahead of every
-        remaining entry. This makes the same stable queue partition usable
-        for both selecting a runnable entry and promoting a user's answer.
-        """
+        """Pop first entry matching *predicate* in FIFO order (or move it to front)."""
         selected: QueueEntry | None = None
         buffered: list[QueueEntry] = []
         while not message_queue.empty():
@@ -1483,12 +1320,7 @@ class BotPlatform(ABC):
     def _pop_next_queue_entry(
         message_queue: asyncio.Queue, *, ephemeral_only: bool = False,
     ) -> QueueEntry | None:
-        """Pop the next runnable queue entry.
-
-        When a collaborative turn is awaiting an answer, normal chat
-        entries must remain paused, but scheduled ``/reserve`` entries
-        are independent ephemeral runs and may continue.
-        """
+        """Pop next entry (if *ephemeral_only*, skip paused normal chat items)."""
         if not ephemeral_only:
             return message_queue.get_nowait()
         return BotPlatform._select_queue_entry(
@@ -1597,12 +1429,7 @@ class BotPlatform(ABC):
         await context.reply_text("Nothing to cancel.")
 
     async def _cancel_user_work(self, user_id: str) -> tuple[bool, bool]:
-        """Cancel a user's foreground turn and discard its queued work.
-
-        Return whether a foreground task was running and whether any paused,
-        queued, delayed, or detached work was removed. Both ``/cancel`` and
-        ``/stop`` use the same cleanup; only their no-work reply differs.
-        """
+        """Cancel *user_id*'s running turn and clear queued, delayed, and detached work."""
         # Bump before await so paused dispatches see /stop.
         self._cancel_generations[user_id] = (
             self._cancel_generations.get(user_id, 0) + 1
@@ -1911,13 +1738,7 @@ class BotPlatform(ABC):
         fetch_options: Callable[[str], list[str]],
         retry_handler: Callable[[BotContext], Awaitable[None]],
     ) -> tuple[str, str] | None:
-        """Shared picker-input handler for /model and /summarymodel.
-
-        Resolves the workspace off-thread via *fetch_options*, matches the
-        user's text against the available models, and re-prompts through
-        *retry_handler* on an unknown name. Returns ``(ws, model)`` or
-        ``None`` when the workspace is gone or the input did not match.
-        """
+        """Match user input against workspace model options, returning ``(ws, model)`` or None."""
         workspace_path = await self._require_workspace(context)
         if workspace_path is None:
             return None
@@ -2519,15 +2340,7 @@ class BotPlatform(ABC):
 
 
     async def cmd_new_session(self, context: BotContext) -> None:
-        """Start a fresh session in the current workspace.
-
-        Normally every turn continues the user's last-active session
-        (persisted in ``.cozter/last_session.json``, so a bot restart
-        resumes where the user left off). This command creates a new
-        session and pins it as the new last_session, so the next
-        message starts a clean conversation without affecting any
-        existing session's history.
-        """
+        """Start and pin a clean session in the current workspace."""
         workspace_path = await self._require_workspace(context)
         if workspace_path is None:
             return
@@ -2676,14 +2489,7 @@ class BotPlatform(ABC):
         return user_id in self._paused_jobs or user_id in self._manually_paused
 
     def _requeue_active_entry_for_pause(self, user_id: str, entry_id: str) -> None:
-        """Re-queue a frozen active entry in memory from its durable row.
-
-        Synchronous so ``/pause`` can run inside the dispatch while the
-        frozen turn still owns the per-user task lock. Falls back to a
-        prompt-less marker only when the durable row is already gone; the
-        drain loop drops malformed shapes, and resume still clears the
-        hold and restarts the queue.
-        """
+        """Restore the paused entry to the front of *user_id*'s in-memory queue synchronously."""
         try:
             data = self._read_queue_file()
         except Exception:
@@ -2711,14 +2517,7 @@ class BotPlatform(ABC):
         self._promote_queue_entry(queue, entry_id)
 
     def _freeze_active_turn_for_pause(self, user_id: str) -> None:
-        """Cancel only the in-flight drain/turn tasks, retaining queued work.
-
-        Synchronous: cancelling here avoids awaiting the turn's own settling
-        inside the ``/pause`` command while it still owns the per-user task
-        lock. ``CancelledError`` keeps the active queue entry durable, and
-        ``/pause`` re-queues it in memory so resume restarts it. Returns
-        nothing; a cancelled background deliverer counts as frozen too.
-        """
+        """Synchronously cancel active turn tasks for ``/pause`` while keeping queue entries."""
         inject_queue = self._inject_queues.get(user_id)
         if inject_queue is not None:
             inject_queue.close()
@@ -3285,14 +3084,7 @@ class BotPlatform(ABC):
         ephemeral: bool = False, workspace_path: str | None = None,
         occurrence: ScheduledOccurrence | None = None,
     ) -> AdmissionResult | None:
-        """Commit durable ownership and publish once at a single boundary.
-
-        Every producer uses the same per-owner admission barrier. /stop bumps
-        its generation before acquiring that barrier, then clears the store.
-        Once I/O starts, cancellation waits for the transaction and publishes
-        accepted work before unwinding; no accepted job depends on its caller
-        surviving to a separate queue.put().
-        """
+        """Persist and queue an entry atomically under the user's admission barrier."""
         if ephemeral and workspace_path is None:
             workspace_path = await self._current_workspace_for_turn(user_id, chat_id)
         if ephemeral and (not isinstance(workspace_path, str) or not workspace_path.strip()):
@@ -3449,12 +3241,7 @@ class BotPlatform(ABC):
                 await self._delete_ephemeral_sessions(sessions)
 
     async def restore_queues(self) -> None:
-        """Rehydrate in-memory queues from disk and resume processing.
-
-        Called once after the platform has started. For each user with
-        persisted entries, refill the in-memory queue and spawn a drain
-        task so the oldest entry runs first.
-        """
+        """Reload durable queues and reply deliveries on startup and start drains."""
         await self.restore_reply_deliveries()
         data = await run_durable_file_operation(
             self._queue_file_lock, self._read_queue_file,
@@ -3587,14 +3374,7 @@ class BotPlatform(ABC):
     def _reply_delivery_payload(
         self, workspace_path: str, result: agent.AgentResult,
     ) -> tuple[list[str], bool]:
-        """Extract the retry-safe text part of an agent result.
-
-        Attachments deliberately remain on the normal best-effort path. A
-        platform upload has no stable idempotency key, so retrying it after a
-        lost acknowledgement could duplicate the file. Text has the same
-        unavoidable at-least-once delivery boundary, but retaining it avoids
-        rerunning the completed agent and its tools.
-        """
+        """Collect text messages and ``[[await]]`` flag from *result* for delivery retry."""
         messages: list[str] = []
         awaiting = False
         for event in result.events:
@@ -3653,13 +3433,7 @@ class BotPlatform(ABC):
         return record
 
     async def _complete_reply_input(self, record: dict) -> bool:
-        """Consume a staged reply's original prompt without running it.
-
-        The two ledgers are separate files, so a crash can leave both an
-        inbound prompt and its completed reply on disk. Complete the prompt
-        before delivery, and remove a restored in-memory copy too, so the
-        reply ledger remains the sole recovery source.
-        """
+        """Mark the staged reply's original prompt done so only the reply ledger stays."""
         try:
             await self._persist_complete(record["user_id"], record["id"])
         except Exception:
@@ -3710,12 +3484,7 @@ class BotPlatform(ABC):
         )
 
     async def _clear_reply_deliveries(self, user_id: str) -> int:
-        """Discard delayed replies the user explicitly cancelled.
-
-        A delivery which was already accepted by the platform cannot be
-        recalled, but this lock guarantees a reply which has not begun its
-        outbound send cannot race past this explicit cancellation.
-        """
+        """Cancel pending reply sends and discard staged replies for *user_id*."""
         await self._cancel_owned_deliveries(user_id, self._reply_delivery_tasks)
         def clear() -> int:
             data = self._read_reply_deliveries_file()
@@ -3784,12 +3553,7 @@ class BotPlatform(ABC):
         result: agent.AgentResult | None = None,
         awaiting_user_id: str | None = None,
     ) -> bool:
-        """Deliver a staged reply once, retaining it after a send failure.
-
-        The foreground path supplies ``result`` so attachments retain their
-        existing best-effort behavior. Restart retries send only the already
-        staged text payload and never invoke an agent again.
-        """
+        """Send a staged reply once, keeping its ledger row if delivery fails."""
         record_id = record["id"]
         user_id = record["user_id"]
         if user_id in self._manually_paused:
@@ -3856,17 +3620,7 @@ class BotPlatform(ABC):
         self, records: list[dict], operation: Callable[[dict], Awaitable[object]],
         *, label: str,
     ) -> None:
-        """Poll independent owners concurrently, preserving each owner's order.
-
-        Fixed workers bound both live operations and task creation. A failed
-        staged reply returns False, holding later replies for that same owner
-        until recovery, while other owners can continue immediately. Manually
-        paused owners keep their records durable until resume input arrives.
-
-        This is one bounded parallel pass. Its next pass waits for the slowest
-        owner; existing provider/platform operation deadlines bound that wait.
-        The three recovery classes have independent polling cycles.
-        """
+        """Poll owners concurrently in bounded workers while keeping per-owner order."""
         grouped: dict[str, list[dict]] = {}
         for record in records:
             if record["user_id"] in self._manually_paused:
@@ -3960,12 +3714,7 @@ class BotPlatform(ABC):
         validate: bool,
         generation: int | None = None,
     ) -> bool:
-        """Persist a task before any completion callback can be sent.
-
-        Parser-discovered task ids are validated against the provider's task
-        list first. That prevents a model/tool transcript from forging a
-        ``backgrounded`` line that attaches Cozter to an unrelated session.
-        """
+        """Validate and save a detached task before any completion callback can run."""
         if generation is None:
             generation = self._cancel_generations.get(user_id, 0)
         if self._cancel_generations.get(user_id, 0) != generation:
@@ -4108,12 +3857,7 @@ class BotPlatform(ABC):
         await _run_owned_poll_tasks(tasks)
 
     async def _check_job_retries(self) -> None:
-        """Wake due prerequisite recovery without occupying a foreground turn.
-
-        Only the durable head can be claimed. Admission and queue locks keep
-        a concurrent /stop or user update from resurrecting cancelled work.
-        Waiting is persisted, so a daemon restart preserves the retry time.
-        """
+        """Wake due job heads stored in the queue without blocking foreground turns."""
         if self._update_restart_pending:
             return
         data = await run_durable_file_operation(
@@ -4533,12 +4277,7 @@ class BotPlatform(ABC):
             await asyncio.sleep(30)
 
     async def _scheduler_tick(self) -> None:
-        """Admit due occurrences using the transactional schedule watermark.
-
-        schedules.json remains the editable definition and status projection.
-        Its last_fired write is retried independently and cannot block queued
-        work or make a consumed occurrence due again.
-        """
+        """Enqueue due schedule items using the durable schedule watermark."""
         now = datetime.now()
         watermarks = await run_durable_file_operation(
             self._queue_file_lock, lambda: self._queue_store().schedule_watermarks(),
@@ -4816,13 +4555,7 @@ class BotPlatform(ABC):
         status_lines: list[str] | deque[str], latest_text: str,
         *, total_status_lines: int | None = None,
     ) -> str:
-        """Build the live 'Thinking...' preview.
-
-        Recent tool/file activity plus the latest streamed answer text
-        (tail-truncated so the newest content is kept). Rendered into the
-        editable status message during a turn. The final reply is sent
-        independently, so a slow status cleanup cannot delay it.
-        """
+        """Build the live ``Thinking...`` preview from recent events and streamed text."""
         parts = ["Thinking..."]
         if status_lines:
             total = len(status_lines) if total_status_lines is None else total_status_lines
@@ -4846,12 +4579,7 @@ class BotPlatform(ABC):
         queue_entry_id: str | None = None,
         is_scheduled: bool = False,
     ) -> bool:
-        """Keep one job current until its full scope is complete.
-
-        Each execution allowance is a checkpoint boundary, not a queue
-        completion. The original request, progress and pinned session remain
-        durable before a restart can yield to anything else.
-        """
+        """Run a queued turn across checkpoints until complete."""
         job = await self._load_job_checkpoint(user_id, queue_entry_id) if queue_entry_id else {}
         workspace_path = job.get("workspace_path")
         if not isinstance(workspace_path, str) or not workspace_path:
@@ -5171,18 +4899,7 @@ class BotPlatform(ABC):
         original_request: str | None = None,
         is_scheduled: bool = False,
     ) -> agent.AgentResult | None:
-        """Send a "Thinking..." status, run the agent, then post the reply.
-
-        ``session_id`` pins the run to a specific session, including resumed
-        interactive jobs. ``is_scheduled`` independently identifies unattended
-        work routed by ``_run_ephemeral_turn``. When None, ``agent.run`` routes the prompt
-        to the best-matching session via ``router.select_or_create_session``.
-
-        ``_running_tasks`` is already populated by the caller
-        (``_dispatch_ai`` or ``_drain_message_queue``) right after
-        lock.acquire(), so /stop can cancel this turn during any of
-        its await points.
-        """
+        """Run the agent with live status preview, then send reply and attachments."""
         resolved_workspace = workspace_path or await self._current_workspace_for_turn(user_id, chat_id)
         if resolved_workspace is None:
             return
@@ -5493,11 +5210,7 @@ class BotPlatform(ABC):
         return workspace_path
 
     async def _await_attachment_tail(self, chat_id: str) -> None:
-        """Give earlier pictures a short head start without stranding text.
-
-        The upload chain retains its own ordering and cancellation owner.
-        Timing out or cancelling this wait must never cancel that chain.
-        """
+        """Wait briefly for earlier chat uploads without cancelling them on timeout."""
         tail = self._attachment_tails.get(chat_id)
         if tail is None or tail.done():
             return
@@ -5599,13 +5312,7 @@ class BotPlatform(ABC):
     async def _send_detached_result(
         self, chat_id: str, workspace_path: str, result: agent.AgentResult, user_id: str,
     ) -> None:
-        """Send a detached callback without arming the [[await]] pause.
-
-        Uploads stay owned by *user_id* so /cancel still finds them; only
-        the queue-pause side effect is suppressed, since a provider's
-        textual ``[[await]]`` marker must not park the normal queue.
-        A prior interactive question keeps its existing pause.
-        """
+        """Send a detached task result with *user_id* owning uploads (``allow_await=False``)."""
         await self._send_result(chat_id, workspace_path, result, user_id=user_id, allow_await=False)
 
     async def _send_result(
@@ -5613,25 +5320,7 @@ class BotPlatform(ABC):
         *, user_id: str | None = None,
         allow_await: bool = True,
     ) -> None:
-        """Send the agent's reply (text + attachments) and honor [[await]].
-
-        ``user_id`` has two jobs: it opts the user's queue into the await
-        pause, and it owns the background picture uploads so /cancel can
-        find them. Detached callbacks pass the user id with awaiting
-        disabled with ``allow_await=False`` (their textual ``[[await]]``
-        marker must not pause the normal queue); ephemeral schedule turns
-        omit ``user_id`` because their session is deleted right after, so
-        ownership falls back to the chat.
-
-        Latency shape: texts (and the usage footer) send synchronously
-        first, then pictures upload in a per-chat background chain. The
-        turn returns as soon as texts are out, so the per-user lock
-        releases and the next queued turn's agent work overlaps the
-        uploads. The next reply's texts give the earlier tail at most five
-        seconds to finish; attachment batches retain their own order.
-        Attachments stay best-effort: a crash mid-upload loses only the
-        pictures, never the staged text payload.
-        """
+        """Send reply texts synchronously, start background image uploads, and honor ``[[await]]``."""
         await self._await_attachment_tail(chat_id)
         awaiting = False
         sent_sources: set[str] = set()
@@ -5834,10 +5523,7 @@ class BotPlatform(ABC):
 
 
 def _flexible_tier_commands() -> dict[str, Handler]:
-    """Register each tier's agent, model, and effort settings.
-
-    Tier additions only change :mod:`Cozter.flexible`.
-    """
+    """Register per-tier flexible agent, model, and effort commands."""
     commands: dict[str, Handler] = {}
     for tier in workspace.FLEXIBLE_TIERS:
         commands[f"agent_flexible_{tier}"] = _flexible_command(

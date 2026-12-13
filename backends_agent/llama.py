@@ -1,15 +1,4 @@
-"""llama-server backend: OpenAI-compatible in-process agent loop.
-
-llama-server is a local chat-completions endpoint with no auth. The whole
-tool-calling loop lives in :class:`OpenAIChatBackend`; this module only
-supplies llama's specifics - the local endpoint URL, dynamic model
-discovery from ``/v1/models``, and the per-loop limits from the
-``llama_*`` config knobs.
-
-Config: ``config.json``'s ``llama_server_url`` (default
-``http://127.0.0.1:8080``). The server must speak OpenAI-compatible
-``/v1/chat/completions`` with streaming and tool calls.
-"""
+"""llama-server backend: local OpenAI-compatible chat loop (no auth)."""
 
 from __future__ import annotations
 

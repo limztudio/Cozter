@@ -28,11 +28,7 @@ class _OffsetScanLimitExceededError(Exception):
 def _validated_read_bound(
     value: Any, name: str, *, default: int | None,
 ) -> int | None:
-    """Validate an offset/limit tool arg as a real integer bound.
-
-    Tool args are loosely-typed JSON: reject bools, non-integral floats,
-    and non-numeric types instead of silently coercing them.
-    """
+    """Validate *value* as an integer bound (rejects bools and non-whole floats)."""
     if value is None:
         return default
     if isinstance(value, bool):
@@ -180,12 +176,7 @@ def _read_text_range(
     path: str, start: int, count: int | None, char_offset: int = 0,
     max_chars: int | None = None,
 ) -> tuple[str, bool]:
-    """Read one bounded text range without blocking the event loop.
-
-    The helper runs in a worker thread. Its character cap is enforced while
-    reading rather than after assembling the result, including when a single
-    unbroken line is much larger than the cap.
-    """
+    """Read a bounded text range on a worker thread, capping chars while reading."""
     if count == 0:
         return "", False
     if max_chars is None:
@@ -232,12 +223,7 @@ def _read_text_range(
 
 
 def _skip_lines(stream, count: int) -> bool:
-    """Discard *count* lines without materializing or scanning too much.
-
-    Returns False at EOF before the requested offset. Raises
-    :class:`_OffsetScanLimitExceededError` when reaching the offset would require
-    reading more than the bounded skip budget.
-    """
+    """Skip *count* lines up to the scan cap; return False on early EOF."""
     if count > 128:
         seekable = getattr(stream, "seekable", None)
         if callable(seekable) and seekable():
@@ -260,12 +246,7 @@ def _skip_lines(stream, count: int) -> bool:
 
 
 def _skip_lines_in_chunks(stream, count: int) -> bool:
-    """Count large offsets in bounded decoded chunks instead of Python lines.
-
-    TextIO cookies preserve UTF-8 decoder and universal-newline state. Rewind
-    only the final chunk and consume its exact prefix, leaving the requested
-    range in the same position as readline, including replacement characters.
-    """
+    """Skip *count* lines in decoded chunks using ``tell()``/``seek()`` cookies."""
     remaining = _READ_FILE_MAX_SKIP_CHARS
     while count:
         if remaining <= 0:

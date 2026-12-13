@@ -1,17 +1,4 @@
-"""Plugin: local Git writes for the workspace repository.
-
-HTTP backends (llama, meta, zai, ...) have no shell outside ``full``
-permission, so without this tool they can read repo state (``git_info``)
-but cannot stage, commit, branch, stash, reset, merge, or tag. This
-plugin exposes those local-only operations with a fixed argv the model
-cannot extend: every flag is chosen here from constants, model text only
-supplies validated branch/tag/ref names, commit messages, and
-workspace-bounded pathspecs.
-
-Local-only: no ``fetch``/``pull``/``push``/``remote`` here. Network sync
-lives in ``git_sync`` so workspaces can reason about network and
-credential use separately.
-"""
+"""Plugin: local-only git write actions for the workspace repo."""
 
 from __future__ import annotations
 

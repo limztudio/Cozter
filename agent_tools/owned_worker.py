@@ -18,14 +18,7 @@ async def run_owned_worker(
     *args: _WorkerParams.args,
     **kwargs: _WorkerParams.kwargs,
 ) -> _WorkerResult:
-    """Finish an owned thread operation before returning or propagating cancel.
-
-    Copying the caller's ContextVars preserves the permission scope. Unlike a
-    plain await of the executor future, waiting on it does not forward
-    cancellation. A cancelled or timed-out caller cannot permit its next
-    mutation while this worker is still writing. Repeated cancellation cannot
-    interrupt settlement; a worker failure is consumed when cancellation wins.
-    """
+    """Run *operation* in a worker thread and wait for it to finish even on cancel."""
     caller = asyncio.current_task()
     if caller is not None and caller.cancelling():
         raise asyncio.CancelledError

@@ -1,15 +1,8 @@
 """Per-session compaction.
 
-Rolls a session's message history into a SCRATCH summary plus a
-LONG-TERM list, replacing the raw messages so the conversation can
-continue without exhausting the context window. When every model that will
-receive a conversation has a known input capacity, compaction is triggered
-from a conservative estimate of the stored context; otherwise it falls back
-to ``len(messages) >= compact_interval`` after a turn. The interval is set
-via ``/compact <number>``; there is no one-shot manual compaction.
-
-A successful compaction also bumps the workspace-wide colony counter
-and may fire a colony consolidation pass via ``colony.maybe_trigger``.
+Rolls older messages into a summary and long-term list, triggered by estimated
+model context size or the fallback ``/compact`` message count, then checks
+whether to run colony consolidation.
 """
 
 import logging
@@ -124,11 +117,7 @@ def _previous_summary_budget() -> int:
 
 
 def _bounded_previous_summary(summary: str) -> str:
-    """Clip pathological stored summaries while preserving both ends.
-
-    Keeping the beginning retains the original task framing; keeping the end
-    retains the most recently recorded state and open work.
-    """
+    """Keep both ends of an oversized summary so task goal and latest state stay."""
     return _previous_summary_with_omission(summary)[0]
 
 
@@ -207,14 +196,7 @@ def _compaction_message_budget(parts: list[str]) -> int:
 def _oversized_first_message_prefix(
     data: dict,
 ) -> tuple[str, int] | None:
-    """Return the raw prefix length for a safely-progressible first message.
-
-    ``_take_oldest_message_lines`` represents an oversized first line with a
-    bounded prefix plus an ellipsis.  Its unseen suffix must remain durable,
-    so this returns the exact number of original content characters exposed
-    before that marker.  The caller can replace the first message with the
-    suffix only after a successful summary is safely stored.
-    """
+    """Return ``(content, shown_chars)`` when the first message must be split across passes."""
     messages = data.get("messages")
     if not isinstance(messages, list) or not messages:
         return None
@@ -247,35 +229,19 @@ def _oversized_first_message_prefix(
 
 
 def _session_context_text(data: dict, colony_items: list[str]) -> str:
-    """Render the persisted context blocks that precede a normal turn.
-
-    The current user message and backend preamble are not included; the
-    model-window trigger reserves substantial headroom for both.
-    """
+    """Render saved context blocks (without current user message or preamble)."""
     return "\n".join(session.format_context_blocks(data, colony_items))
 
 
 def _estimate_context_tokens(text: str) -> int:
-    """Return a provider-neutral upper-bound estimate for arbitrary text.
-
-    Cozter supports several unrelated tokenizers. Every tokenizer ultimately
-    consumes UTF-8 bytes, so counting bytes is deliberately conservative: a
-    byte cannot span more than one token, while ordinary text usually packs
-    several bytes per token. This biases compaction early rather than risking
-    an input-window overflow for non-ASCII text, code, or unknown models.
-    """
+    """Count UTF-8 bytes as a safe upper bound on tokens across all tokenizers."""
     return len(text.encode("utf-8")) if not text.isascii() else len(text)
 
 
 def _context_window_tokens(
     context_targets: tuple[tuple[str, str | None], ...] | None,
 ) -> int | None:
-    """Return the smallest known capacity among conversation recipients.
-
-    Flexible turns can send the same saved context to its planner, merger,
-    and any tier worker. One unknown recipient means there is no safe numeric
-    threshold, so the caller must keep using the configured message interval.
-    """
+    """Return the smallest known context window across targets, or None if any is unknown."""
     if not context_targets:
         return None
     limits: list[int] = []
@@ -333,14 +299,7 @@ async def maybe_compact(
     backend_name: str | None = None,
     context_targets: tuple[tuple[str, str | None], ...] | None = None,
 ) -> None:
-    """Compact a session when its token or fallback trigger is reached.
-
-    ``context_targets`` identifies every backend/model that can receive the
-    conversation. When their capacities are all known, token use drives the
-    trigger; an unknown target retains the configured message interval.
-    Compaction runs outside the workspace lock so other requests aren't
-    stalled.
-    """
+    """Compact a session when its token or message trigger hits (outside workspace lock)."""
     key = (
         workspace_module.canonicalize_workspace_path(workspace_path), session_id,
     )
@@ -547,15 +506,10 @@ def _apply_compaction(
 
 
 def _take_oldest_message_lines(messages: list[dict], budget: int) -> list[str]:
-    """Return the largest budget-fitting contiguous prefix of *messages*.
+    """Return the largest contiguous prefix of *messages* fitting *budget*.
 
-    ``session.set_summary`` can only safely discard a prefix of the raw
-    history. Selecting a newest suffix made it possible to mark older,
-    omitted messages as summarized and then delete them. Keep the prefix
-    contiguous and let a later pass compact the remaining suffix once the
-    raw overlap has advanced. If the very first message alone exceeds the
-    budget, return a marked prefix of it so compaction can still make forward
-    progress instead of retrying the same uncompactable history forever.
+    Must stay contiguous so ``set_summary`` only drops messages that were shown.
+    If the first message exceeds *budget*, returns a marked prefix of it.
     """
     lines: list[str] = []
     used = 0
@@ -586,18 +540,11 @@ async def compact_session(
     backend_name: str | None = None,
     preloaded_data: dict | None = None,
 ) -> tuple[str, list[str] | None, str | None, int]:
-    """Run the selected backend to compact a session.
+    """Run summary backend to compact a session without writing to disk.
 
-    Returns ``(summary, long_term, title, covered_count)``. ``covered_count``
-    is the number of consecutive oldest raw messages included in the prompt;
-    callers must only trim against that count. ``long_term`` is the new
-    complete list, or None if the model did not emit a [LONG_TERM] block
-    (existing list kept). ``title`` is None if the model did not emit a
-    [TITLE] block. On failure returns ``("", None, None, 0)``. Does NOT write
-    to disk - caller takes the workspace lock and calls ``set_summary``.
-
-    preloaded_data: pass already-loaded session dict to skip a disk read
-    (used by maybe_compact which loads the data to check the interval).
+    Returns ``(summary, long_term, title, covered_count)``, or
+    ``("", None, None, 0)`` on failure. ``long_term`` or ``title`` is None when
+    its block is missing.
     """
     backend = backends_agent.get_backend(backend_name)
     data = preloaded_data if preloaded_data is not None else await run_owned_worker(

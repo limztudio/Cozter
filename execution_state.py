@@ -329,11 +329,7 @@ class Execution:
         self.conversation.ensure_live()
 
     def remember_native_request(self, record: ExecutionRecord, request: str) -> bool:
-        """Remember an already acknowledged request only for this job's UUID.
-
-        Callers invoke this after the native prompt's durable acknowledgment.
-        Request bodies stay in memory; they are never execution-state values.
-        """
+        """Save an accepted request in memory for this job's native UUID."""
         if not isinstance(request, str):
             raise ValueError("native request body must be a string")
         if (not isinstance(record, ExecutionRecord)
@@ -647,13 +643,7 @@ async def backend_scope(
     backend: str, model: str | None, approval: str, effort: int, *, native: bool = False,
     native_worker: str | None = None,
 ):
-    """Bind a job record and optionally reuse a separately named native lane.
-
-    The detailed worker identity still owns job evidence and its exact pin.
-    Only a new native pin may choose the requested reusable conversation lane.
-    Leases cover selection, execution and durable publication so parallel
-    workers can never drive the same native session at the same time.
-    """
+    """Bind a job record and optional native lane, holding per-lane leases."""
     if native_worker is not None:
         _worker_lane(native_worker)
     execution = current_execution()

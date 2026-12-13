@@ -1,14 +1,7 @@
-"""Flexible agent — choose an owner, consult, complete.
+"""Flexible meta-agent prompts and output parsers.
 
-The ``flexible`` agent is not a CLI of its own: it is a meta-agent that
-spends a cheap summary-model call to choose one whole-job owner and any
-useful initial read-only specialists. The owner uses the configured
-low/mid/high backend and retains implementation, verification, and completion.
-Older saved multi-worker plans retain their ordered execution and merge.
-
-This module holds the side-effect-free half — prompt construction and
-output parsing. The orchestration loop lives in :mod:`agent`, which owns
-the backend subprocess driver the workers run on.
+Chooses one persistent owner (plus optional read-only specialists) via the
+summary model. The execution loop lives in :mod:`agent`.
 """
 
 import json
@@ -423,11 +416,7 @@ class Lease:
 
 @dataclass(frozen=True)
 class Plan:
-    """A parsed planner reply.
-
-    Exactly one of *question* and *subtasks* drives the turn: a question
-    short-circuits into a user-facing ask, otherwise the sub-tasks run.
-    """
+    """Parsed planner reply: either a user *question* or *subtasks*."""
     understanding: str
     subtasks: tuple[Subtask, ...]
     question: str | None = None
@@ -673,13 +662,7 @@ _PLEASE_PREFIX_RE = re.compile(r"^Please\s+")
 
 
 def instruction_identity(instruction: str) -> str:
-    """Normalize formatting, preserving case and whitespace in quoted targets.
-
-    Search for the same first complete quoted spans as the previous split
-    regex. An unmatched escaped-quote run used to restart that regex at every
-    quote. Remember each failed run's boundary instead, so each quote style
-    scans any input character at most once even for malformed instructions.
-    """
+    """Normalize spacing in *instruction* while keeping quoted targets intact."""
     pieces = []
     plain_start = search_from = 0
     failed_until = {"'": 0, '"': 0}
@@ -742,12 +725,7 @@ def restore_tasks(value: object, *, limit: int | None = MAX_SUBTASKS * 2) -> lis
 
 
 def coalesce_followups(report: str, known: set[str]) -> tuple[list[Subtask], list[Subtask], dict[str, list[str]]]:
-    """Bound new workers, grouping consecutive obligations of the same tier.
-
-    Only identical instructions (apart from harmless formatting/politeness)
-    are deduplicated. Grouped obligations remain verbatim and retain their
-    requested tier, so consolidation neither changes providers nor loses scope.
-    """
+    """Group consecutive same-tier followups, dropping exact duplicates."""
     grouped: list[list[Subtask]] = []
     added: set[str] = set()
     for task in parse_followups(report):
@@ -793,11 +771,7 @@ def fallback_plan(request: str) -> Plan:
 
 
 def parse_plan(raw: str, request: str) -> Plan:
-    """Parse a whole-job owner or a legacy plan, falling back to a low owner.
-
-    A missing ``[PLAN]`` wrapper or stray prose can still yield tasks.
-    Unrecognized tiers do not make malformed plans more expensive.
-    """
+    """Parse an owner, question, or legacy plan, falling back to low."""
     if not isinstance(raw, str):
         return fallback_plan(request)
     if not raw or not raw.strip():
@@ -938,23 +912,13 @@ def build_subtask_sections(
     context: str, plan: Plan, index: int, results: list[str],
     *, previous_draft: str | None = None,
 ) -> dict[str, str]:
-    """Prompt for the worker running sub-task *index* of *plan*.
+    """Build prompt sections for sub-task *index* of *plan*.
 
-    *context* is the bare user request, not the full history — the
-    planner saw the history and wrote self-contained instructions.
-    When the request carries "[... attachment saved to: ...]" markers
-    they ride along verbatim so a vision-capable tier backend still
-    resolves the image bytes natively. A continuation also carries a bounded
-    *previous_draft* excerpt so workers retain already-completed work and its
-    final evidence.
-
-    Sections retain their presentation separators and insertion order, so
-    joining their values with a newline produces the complete prompt. Native
-    callers may omit ``request`` and send the request separately, comparing
-    the other named sections without parsing human-readable prompt markers.
+    Keeps *context* (plus any attachment markers) and optional *previous_draft*.
+    Native callers can omit ``request`` and send it separately.
     """
     task = plan.subtasks[index]
-    # Fallback holds the whole plea once; reuse needs exact text.
+    # Fallback holds the whole request once; reuse needs exact text.
     task_instruction = task.instruction
     if len(task_instruction) >= 128 and task_instruction == context.strip():
         task_instruction = "the complete user request above, including every saved obligation and constraint"
@@ -1079,11 +1043,7 @@ def build_merge_prompt(
     context: str, plan: Plan, results: list[str], *, collaborative: bool,
     blocked: Collection[int] = (),
 ) -> str:
-    """Prompt the summary agent to write the user-facing reply.
-
-    *blocked* holds the indices of sub-tasks whose worker stopped to ask
-    the user something.
-    """
+    """Build the merge prompt for worker *results*, marking *blocked* indices."""
     rules = _MERGE_RULES
     if collaborative:
         rules += _MERGE_QUESTION_RULE
@@ -1116,12 +1076,7 @@ def build_merge_prompt(
 
 
 def merge_fallback(plan: Plan, results: list[str]) -> str:
-    """Concatenate worker reports when the merge model is unavailable.
-
-    Returns an empty string when no worker had anything to say; the
-    caller turns that into a user-facing failure. Minting a placeholder
-    here would let "nobody answered" reach the user dressed as an answer.
-    """
+    """Join worker reports when merge is unavailable, or return "" if all empty."""
     if not any(results):
         return ""
     if len(results) == 1 and len(plan.subtasks) <= 1:
@@ -1162,12 +1117,7 @@ class JudgeVerdict:
 
 
 def build_judge_prompt(request: str, draft: str) -> str:
-    """Prompt the summary agent to judge one draft answer.
-
-    *request* is the bare user request; *draft* is the candidate reply.
-    The judge never does the work itself: it returns DONE, a CONTINUE
-    step, or BLOCKED with the prerequisite for automatic recovery/rechecking.
-    """
+    """Build the continue-judge prompt to check *draft* against *request*."""
     parts = [
         _JUDGE_RULES,
         "--- request ---",

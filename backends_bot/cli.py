@@ -1,16 +1,4 @@
-"""CLI adapter: turns the launching terminal into a chat surface.
-
-Activated by running ``python -m Cozter --cli``. No tokens,
-no networking - the bot reads commands and messages from stdin and prints
-replies to stdout. Used for local development and for users who don't
-want to set up Telegram or Slack.
-
-Commands work the same as the other adapters: lines starting with ``/``
-are slash commands, and registered commands may also use ``\\`` as a
-message-friendly prefix. Everything else is treated as a chat message
-routed to the AI agent. Status events emitted during an AI turn print
-directly (since the terminal can't edit prior lines).
-"""
+"""CLI adapter: turns stdin/stdout into a local chat surface (``--cli``)."""
 
 from __future__ import annotations
 
@@ -79,11 +67,7 @@ class CliBot(BotPlatform):
         print(f"[Attached file: {os.path.abspath(path)}]")
 
     async def send_status(self, chat_id: str, text: str) -> None:
-        """Print transient progress lines in dim gray so they're visually
-        distinct from the agent's final reply.
-
-        Falls back to plain text if the terminal can't render ANSI.
-        """
+        """Print progress in dim gray, falling back to plain text if ANSI is off."""
         if not text:
             return
         if _ansi_enabled:
@@ -232,13 +216,7 @@ _ansi_enabled = False
 
 
 def _enable_ansi() -> None:
-    """Best-effort enable ANSI escape processing in the current console.
-
-    Sets the module-level ``_ansi_enabled`` flag based on whether stdout
-    is a TTY and (on Windows) whether we can switch the console into
-    Virtual Terminal Processing mode. Modern Windows Terminal and
-    cmd.exe on Windows 10 1903+ support VT processing once enabled.
-    """
+    """Enable ANSI colors when stdout is a VT-capable console."""
     global _ansi_enabled
     if not sys.stdout.isatty():
         _ansi_enabled = False
@@ -266,12 +244,7 @@ _force_exit_installed = False
 
 
 def _install_force_exit_on_sigint() -> None:
-    """Make Ctrl-C terminate the process immediately.
-
-    With the daemon-thread reader the asyncio side cleans up fast, but
-    we still skip the cancellation handshake on Ctrl-C so the user gets
-    instant exit rather than a brief shutdown-message flicker.
-    """
+    """Exit immediately on Ctrl-C so shutdown does not stall on input threads."""
     global _force_exit_installed
     if _force_exit_installed:
         return

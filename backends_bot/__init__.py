@@ -1,13 +1,4 @@
-"""Chat-platform backends - Telegram, Slack, Signal, and CLI adapters.
-
-Use ``create_platforms(config)`` to build the right BotPlatform
-instance(s) based on which token fields are present in the user's
-config.json. Multiple daemon chat surfaces may be set at once; every
-configured platform starts side by side and shares the same workspaces
-(workspace files, sessions, and locks are per-workspace, while each
-platform keeps its own current-workspace pointer, queues, and delivery
-ledger keyed by its platform id).
-"""
+"""Chat-platform adapters (Telegram, Slack, Signal, CLI)."""
 
 from .base import BotPlatform
 from ..utils import normalize_string_list
@@ -19,15 +10,7 @@ from ..config import (
 
 
 def create_platforms(config: dict) -> list[BotPlatform]:
-    """Build the BotPlatform list dictated by *config*.
-
-    Telegram supports multiple tokens (one bot instance per token);
-    Slack is single-instance. Every configured surface is started: set
-    any combination of Telegram, Slack, and Signal to share all
-    workspaces across every platform at once. ``config`` is expected to
-    have been validated by ``config.load_config`` — this function is a
-    pure dispatcher, not a validator.
-    """
+    """Build configured BotPlatform instances from validated config."""
     telegram_bot_tokens = normalize_string_list(
         config.get("telegram_bot_tokens"), allow_scalar=True, strip=False, skip_blank=True,
     )

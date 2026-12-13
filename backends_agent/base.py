@@ -29,12 +29,7 @@ MAX_COMPLETED_WORK = 4096
 
 
 class NativeSessionUnavailableError(Exception):
-    """An exact native session was missing before any process or work began.
-
-    The shared driver may recover once using its complete bootstrap prompt.
-    Keeping this separate from ordinary launch errors prevents a backend from
-    silently starting a fresh conversation with an incremental resume prompt.
-    """
+    """Raised when an exact native session is missing before a run starts."""
 
     def __init__(self, backend_name: str, native_session_id: str) -> None:
         self.backend_name = backend_name
@@ -93,13 +88,7 @@ _NPM_NODE_SHIM_HEADER = (
 
 
 def _npm_node_shim_prefix(path: str) -> list[str] | None:
-    """Resolve only npm's standard Node shim to its direct exec prefix.
-
-    Custom batch launchers retain their original behavior. The bundled Node
-    executable takes precedence, exactly as in npm's shim; otherwise use
-    PATH. A missing interpreter, script, or recognizable forwarding command
-    keeps the existing cmd.exe fallback.
-    """
+    """Resolve an npm Node ``.cmd`` shim to its direct node + script argv prefix."""
     try:
         with open(path, "rb") as shim_file:
             raw = shim_file.read(_MAX_NPM_SHIM_BYTES + 1)
@@ -132,20 +121,7 @@ def _npm_node_shim_prefix(path: str) -> list[str] | None:
 
 
 def resolve_executable_prefix(name: str) -> list[str] | None:
-    """Resolve *name* to a launchable subprocess argv prefix.
-
-    Windows ships many CLIs (notably npm-installed ones like ``codex.cmd``
-    and ``copilot.cmd``) as ``.cmd`` shims. ``CreateProcessW`` - used by
-    ``asyncio.create_subprocess_exec`` - auto-appends ``.exe`` but does
-    *not* search PATHEXT, so the shim is invisible to subprocess even
-    though ``cmd.exe`` finds it via ``where``. Detect that case and
-    resolve a recognized npm Node shim directly to its interpreter/script.
-    Other batch launchers use ``cmd.exe /c`` so the shim runs.
-
-    Returns None if the binary cannot be found anywhere on PATH; callers
-    typically fall back to ``[name]`` and let subprocess raise its own
-    FileNotFoundError so the existing error path stays consistent.
-    """
+    """Resolve *name* to a launch argv prefix (unwrap npm shims / ``cmd.exe`` on Windows)."""
     found = shutil.which(name)
     if found is None:
         return None
@@ -160,12 +136,7 @@ def executable_command(name: str) -> list[str]:
 
 
 def effort_band(percent: int, levels: tuple[str, ...]) -> str | None:
-    """Map effort to native levels, reserving the highest for 100.
-
-    Zero sends no override. Below 100, keep the existing lower cutoffs and
-    cap the result at the penultimate level. A single-level vocabulary has
-    no lower setting, so only 100 sends its sole explicit value.
-    """
+    """Map 0-100 effort to a level name, reserving the top level for 100."""
     if percent <= 0 or not levels:
         return None
     if percent >= 100:
@@ -182,13 +153,7 @@ def fresh_model_catalog(
     *,
     now: float | None = None,
 ) -> tuple[str, ...] | None:
-    """Return a live model catalog, or ``None`` after its TTL expires.
-
-    Backend adapters keep their own refresh and fallback policies, but both
-    HTTP and CLI catalog probes need the same fail-closed fast-path: an
-    expired catalog must not be treated as current just because it still
-    happens to be held in memory.
-    """
+    """Return *models* if cached and unexpired, else None."""
     current = time.monotonic() if now is None else now
     if models is not None and current < expires_at:
         return models
@@ -212,13 +177,7 @@ def fallback_model_tables(
 
 
 class CachedModelCatalog:
-    """Thread-safe TTL cache for a backend's live, account-aware model list.
-
-    HTTP OpenAI-compatible backends and the Grok CLI share the same fail-closed
-    refresh: serve a warm catalog, otherwise probe once under a lock. Codex and
-    Copilot keep their own caches because they store extra per-model metadata
-    or workspace-scoped policy catalogs.
-    """
+    """Thread-safe TTL cache for a backend's live model catalog."""
 
     _model_catalog_ttl_sec = MODEL_CATALOG_TTL_SEC
 
@@ -267,11 +226,7 @@ class CachedModelCatalog:
 
 
 class ProcessResourceMap:
-    """Map a live subprocess object to one per-launch resource path.
-
-    Key by ``id(proc)``, not PID: concurrent turns on a singleton backend
-    can otherwise clobber each other after PID reuse.
-    """
+    """Map a live process object to its temp path (keyed by ``id()`` to avoid PID reuse)."""
 
     def __init__(self) -> None:
         self._items: dict[int, str] = {}
@@ -300,15 +255,7 @@ _ATTACHMENT_SAVED_WORD_RE = re.compile("attachment saved to:", re.IGNORECASE)
 
 
 def _attachment_saved_relative_paths(prompt: str) -> Iterator[str]:
-    """Yield inbound attachment marker paths without regex rescans.
-
-    A marker cannot cross its first closing bracket. Within that window,
-    the greedy prefix chooses the last usable keyword after the
-    first opening bracket on a line. Whitespace may surround the path,
-    including newlines, but a newline inside the stripped path rejects it.
-    Each scan below advances through disjoint ranges, including malformed
-    nested openers and long whitespace runs.
-    """
+    """Yield relative paths from ``[... attachment saved to: <path>]`` markers."""
     start = 0
     while (end := prompt.find("]", start)) >= 0:
         last_nonspace = end - 1
@@ -351,14 +298,7 @@ def _attachment_saved_relative_paths(prompt: str) -> Iterator[str]:
 def attachment_image_paths(
     prompt: str, workspace_path: str,
 ) -> list[str]:
-    """Return in-workspace image paths referenced by *prompt*, else [].
-
-    Scans for "[... attachment saved to: <rel>]" markers (emitted by
-    ``BotPlatform._ai_file`` for inbound uploads) and keeps only paths
-    that resolve inside *workspace_path*, exist, look like images by
-    extension, and fit the per-turn byte cap. Never raises: unreadable
-    or escaping paths are skipped so a text-only turn proceeds.
-    """
+    """Return valid in-workspace image paths referenced in *prompt*."""
     if not isinstance(prompt, str) or "attachment saved to:" not in prompt.casefold():
         return []
     seen: set[str] = set()
@@ -489,11 +429,7 @@ class ContinuationCheckpoint(TypedDict):
 
 @dataclass
 class AgentResult:
-    """Collected result from a single agent run.
-
-    *error* comes from mid-stream error events; backends should set it
-    consistently rather than only writing to ``text``.
-    """
+    """Collected output, events, errors, and state from one agent run."""
     events: list[ChatEvent] = field(default_factory=list)
     text: str = ""
     error: str | None = None
@@ -558,13 +494,7 @@ def append_detached_task_request(result: AgentResult, prompt: str) -> None:
 
 
 def normalize_error_message(message: object) -> str:
-    """Return a non-blank error message safe to store on ``AgentResult``.
-
-    JSONL backends consume provider-controlled payloads, whose ``message``
-    fields are not guaranteed to remain strings.  Keeping this conversion in
-    one place preserves the ``AgentResult.error`` contract even when a
-    provider changes an error envelope.
-    """
+    """Return a non-blank string error message (fallback: ``"Unknown error"``)."""
     if isinstance(message, str) and message.strip():
         return message
     return "Unknown error"
@@ -583,12 +513,7 @@ def set_error_result(
 
 
 def record_backend_error(result: AgentResult, message: object) -> None:
-    """Record a backend error without replacing a streamed reply.
-
-    Stream adapters can emit a failure after the model has already answered.
-    The error still needs to be stored (flexible merge, detached-task gating),
-    but the user is owed the text that already arrived.
-    """
+    """Store *message* on ``result.error`` without overwriting already streamed reply text."""
     if result.text:
         result.error = normalize_error_message(message)
     else:
@@ -596,13 +521,7 @@ def record_backend_error(result: AgentResult, message: object) -> None:
 
 
 def record_error_event(event: dict, result: AgentResult) -> bool:
-    """Record a simple ``{\"type\": \"error\"}`` event if present.
-
-    Several streaming adapters emit this common event shape. Keeping its
-    normalization here ensures a malformed or blank message still produces a
-    useful user-facing failure instead of leaking a non-string value into the
-    result state. Returns whether *event* was handled.
-    """
+    """Handle a ``{\"type\": \"error\"}`` event if present; return True if handled."""
     if not isinstance(event, dict):
         return False
     if event.get("type") != "error":
@@ -622,13 +541,7 @@ def terminal_result_text(event: dict) -> str | None:
 
 
 def messages_content_texts(content: object) -> list[str] | None:
-    """Flatten Messages-style assistant ``content`` into text blocks.
-
-    Claude Code and Grok both emit either a bare string or a list of typed
-    blocks. Returns ``None`` when *content* is not one of those shapes so
-    callers can distinguish an unusable envelope from a usable one with no
-    text. Empty strings and non-text blocks are dropped.
-    """
+    """Return text blocks from string or list *content*, or None if invalid."""
     if isinstance(content, str):
         return [content] if content else []
     if not isinstance(content, list):
@@ -644,12 +557,7 @@ def messages_content_texts(content: object) -> list[str] | None:
 
 
 def extract_messages_style_agent_text(event: dict) -> str | None:
-    """Return Messages-style terminal or assistant text from *event*.
-
-    Claude Code and Grok share this envelope: a terminal ``result`` string
-    is preferred for internal summary calls, with streamed assistant
-    ``content`` as the fallback when the turn has not finished.
-    """
+    """Return agent text from a Messages-style terminal ``result`` or assistant event."""
     if not isinstance(event, dict):
         return None
     if event.get("type") == "result":
@@ -684,13 +592,7 @@ def apply_messages_assistant_content(
     *,
     on_tool_use: Callable[[dict], None] | None = None,
 ) -> None:
-    """Record Messages-style assistant text and dispatch ``tool_use`` blocks.
-
-    Anthropic and Grok allow ``content`` to be a bare string or a list of
-    typed blocks. Non-dict list entries are skipped so a malformed envelope
-    cannot crash the turn. Provider-specific tool handling stays with the
-    caller.
-    """
+    """Record assistant text blocks and forward ``tool_use`` blocks to *on_tool_use*."""
     if isinstance(content, str):
         if content:
             append_text_result(result, content)
@@ -719,13 +621,7 @@ def apply_terminal_result_event(
     *,
     error_message: object | None = None,
 ) -> None:
-    """Apply a Messages-style terminal ``result`` event to *result*.
-
-    Claude Code and Grok both emit this envelope: usage and optional cost,
-    an ``is_error`` flag, and a fallback ``result`` string used only when no
-    assistant text was streamed. Error text can be provider-specific; pass
-    *error_message* to override the default ``error`` / ``result`` fields.
-    """
+    """Apply usage, cost, error, and fallback text from a terminal ``result`` event."""
     if not isinstance(event, dict):
         return
     usage = event.get("usage")
@@ -804,15 +700,7 @@ def summarize_cli_tool(name: object, tool_input: object) -> str:
 
 
 class Backend(ABC):
-    """Adapter for a specific agent CLI (codex, copilot, ...).
-
-    Each concrete backend knows:
-      - how to build the argv + spawn the subprocess (including how the
-        prompt is delivered: stdin, argv, temp file, etc.)
-      - how to translate the CLI's JSONL event schema into ChatEvents
-      - how to pull the agent's final text reply out of the stream
-        (used only by the compaction code path)
-    """
+    """Base adapter for launching an agent CLI/HTTP backend and reading its events."""
 
     name: str = ""
     executable: str = ""  # binary name used in "CLI not found" messages
@@ -842,13 +730,7 @@ class Backend(ABC):
     permission_arg_sets: dict[str, tuple[str, ...]] | None = None
 
     def health_check(self) -> tuple[bool, str]:
-        """Report whether this backend is ready to run a turn.
-
-        Default (CLI backends): the executable must resolve on PATH. HTTP
-        backends override this to probe their endpoint instead. Returns
-        ``(ok, detail)`` where *detail* is a short human-readable status.
-        Blocking (PATH / network lookups) - call it off the event loop.
-        """
+        """Return ``(ok, detail)``; runs blocking PATH or network check off the event loop."""
         prefix = resolve_executable_prefix(self.executable)
         if prefix is None:
             return False, f"{self.executable!r} not found on PATH"
@@ -865,26 +747,12 @@ class Backend(ABC):
         compaction: bool = False,
         effort: int = 0,
     ) -> asyncio.subprocess.Process:
-        """Spawn the CLI subprocess with *prompt* delivered appropriately.
-
-        Returns the running subprocess with stdout/stderr piped. The caller
-        reads stdout lines and feeds them through ``parse_event``.
-
-        compaction=True is an internal text-only call: must not broaden
-        ``approval`` (internal callers use least-privileged ``deny``).
-
-        effort is 0-100 ("how hard to think"); 0 sends no signal (server
-        defaults), 1-100 translate via convert_effort.
-        """
+        """Start the backend process with *prompt* (must not broaden approval when *compaction* is True)."""
 
     async def cleanup_process(
         self, _process: asyncio.subprocess.Process,
     ) -> None:
-        """Release backend-specific resources after *_process* stopped.
-
-        Default: nothing beyond the subprocess. Overrides handle per-launch
-        temp state; both drain paths call this after reaping.
-        """
+        """Clean up backend-owned temp resources after *_process* exits."""
 
     def _detached_unsupported_error(self) -> NotImplementedError:
         return NotImplementedError(
@@ -934,58 +802,28 @@ class Backend(ABC):
     def available_models_for_workspace(
         self, _workspace_path: str,
     ) -> tuple[str, ...]:
-        """Return models selectable in one workspace.
-
-        Default ignores workspace (catalog is account-wide/static);
-        project-policy backends override.
-        """
+        """Return models available for *workspace_path* (default: global list)."""
         return self.available_models
 
     def invalidate_model_catalog(self, workspace_path: str | None = None) -> None:
         """Discard cached model metadata; static catalogs need no cleanup."""
 
     def resolve_configured_model(self, model: str) -> str:
-        """Return a stored model ID that is safe to launch.
-
-        Default preserves unknown IDs (may be private endpoint models).
-        Never blocks on discovery (runs on the event loop pre-turn).
-        """
+        """Return a safe *model* ID without blocking on network/CLI probes."""
         return model
 
     def resolve_configured_model_for_workspace(
         self, model: str, _workspace_path: str,
     ) -> str:
-        """Resolve a stored model using any workspace-scoped catalog.
-
-        The default preserves the existing account-wide/static behavior.
-        Implementations with project-level policy should only accept a
-        configured model when the matching workspace catalog is still fresh.
-        This must not perform blocking discovery during a foreground turn.
-        """
+        """Resolve a stored *model* for *workspace_path* without blocking."""
         return self.resolve_configured_model(model)
 
     def context_window_tokens(self, _model: str | None) -> int | None:
-        """Return the active context-window capacity for *model*, if known.
-
-        This is deliberately metadata only: it must never launch a blocking
-        catalog probe on a foreground turn.  A backend with a live catalog
-        may consult values already cached by its picker; otherwise it should
-        return a conservative built-in value for a specifically known model,
-        or ``None``.  Callers use ``None`` to retain their safe fallback
-        policy rather than guessing a capacity for private or auto-routed
-        models.
-
-        The returned value is the whole active context window, not an output
-        allowance.  Compaction reserves its own headroom for system prompts,
-        tools, the next user request, and the model's response.
-        """
+        """Return total context window tokens for *model* from known/cached metadata, else None."""
         return None
 
     def convert_effort(self, percent: int) -> str | None:
-        """Translate a 0-100 percentage to the backend's native effort form.
-
-        None = send no signal (0, no vocabulary, or no lower choice).
-        """
+        """Map 0-100 effort percentage to the backend's native effort value, or None."""
         return effort_band(percent, self.effort_levels)
 
     def effort_levels_for_model(
@@ -1052,11 +890,7 @@ class Backend(ABC):
         effort_flag: str | None = None,
         effort_template: str = "{effort}",
     ) -> None:
-        """Append model, reasoning, and backend permission CLI options.
-
-        Options always precede the prompt arg (shared ordering keeps the
-        permission flag from drifting).
-        """
+        """Append model, effort, and permission CLI flags before the prompt argument."""
         if effort_flag is None:
             effort_flag = getattr(self, "effort_flag", "--effort")
         self.append_model_effort_args(
@@ -1079,8 +913,4 @@ class Backend(ABC):
 
     @abstractmethod
     def extract_agent_text(self, event: dict) -> str | None:
-        """Return agent text from *event*, if it carries any.
-
-        Internal calls keep the last complete message.
-        Return None for tool/file/unknown events.
-        """
+        """Return agent reply text from *event*, or None for non-text events."""

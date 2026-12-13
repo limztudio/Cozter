@@ -47,12 +47,7 @@ class _WebSearchResponse:
 
 
 class _FakeNet:
-    """Queue of per-request outcomes: exceptions or (status, body).
-
-    Outcomes pop in call order; under the concurrent endpoint race the
-    two endpoints' requests interleave, so tests assert on the URL set
-    rather than a strict sequential order.
-    """
+    """FIFO queue of stub HTTP outcomes (exceptions or (status, body))."""
 
     def __init__(self, *outcomes: object) -> None:
         self.outcomes = list(outcomes)

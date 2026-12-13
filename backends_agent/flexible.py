@@ -1,12 +1,4 @@
-"""The ``flexible`` meta-agent's backend entry.
-
-Flexible has no CLI of its own: it plans a request, routes each sub-task
-to the agent+model bound to that sub-task's difficulty tier, and merges
-the results. :mod:`Cozter.agent` intercepts it before any launch, so this
-class exists only to give the meta-agent a seat in the backend registry —
-which is what lets it be picked by /agent, validated by the workspace
-settings layer, and resolved by ``get_backend`` like any other agent.
-"""
+"""Backend registry entry for the flexible meta-agent (intercepted in agent.py)."""
 
 import asyncio
 

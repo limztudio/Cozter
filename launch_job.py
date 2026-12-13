@@ -1,8 +1,6 @@
-"""Keep a Windows launcher's descendants tied to its process lifetime.
+"""Tie a Windows launcher's child processes to its lifetime.
 
-Call ``ensure_launch_job`` before the launcher spawns a module or venv
-replacement. Assigning the current process first makes child membership
-automatic, without the race in assigning an already-running child.
+Call ``ensure_launch_job`` before spawning so child membership is automatic.
 """
 
 from __future__ import annotations
@@ -120,13 +118,10 @@ def _belongs_to_launch_job(kernel32, name: str) -> bool:
 
 
 def ensure_launch_job() -> bool:
-    """Protect this Windows launch before any children are created.
+    """Bind this Windows process to a kill-on-close job before spawning children.
 
-    The owning process retains one noninheritable job handle. Reexecuted
-    descendants verify their inherited job membership, then close the query
-    handle immediately; retaining it would keep descendants alive after the
-    launcher dies. Returns False on other operating systems. Windows API
-    failure raises clearly instead of starting an unprotected process chain.
+    Descendants check membership and close the query handle right away so they
+    do not keep the job alive. Returns False outside Windows.
     """
     global _job_handle, _protected
     if os.name != "nt":

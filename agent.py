@@ -82,13 +82,7 @@ _OWNER_CAPACITY_ERROR = "Flexible owner obligation capacity reached; unfinished 
 
 
 def _checkpoint_scope(instruction: str, request: str) -> str:
-    """Keep a complete transport request out of scope metadata.
-
-    The canonical request is saved separately. A fallback worker can receive
-    that entire request, including a previous checkpoint, as its instruction;
-    copying it into pending scope or report labels would nest resume payloads.
-    Exact equality preserves independently authored instructions verbatim.
-    """
+    """Keep the full transport request out of resume scope metadata."""
     return _DEFAULT_PENDING_SCOPE if instruction == request else instruction
 
 
@@ -361,12 +355,7 @@ def _terminal_provider_error(error: str) -> bool:
 
 
 def _account_provider_unavailable(error: str) -> bool:
-    """Recognize definite account limits, separately from task refusals.
-
-    A bare HTTP 429 may be temporary throttling, and a tool refusal or HTTP
-    403 can depend on the task. Only explicit exhausted limits or failed
-    authentication justify suppressing another launch on the same model.
-    """
+    """Match definite auth/quota limits (unlike temporary 429 or task 403)."""
     if _HTTP_401_RE.search(error):
         return True
     normalized = error.casefold().replace("_", " ").replace("-", " ")
@@ -686,13 +675,7 @@ def _explicit_attachment_sources(
 
 
 def extract_await(text: str) -> tuple[str, bool]:
-    """Detect and strip ``[[await]]`` markers from agent-emitted text.
-
-    Pairs with :func:`_capability_hint` (whose interactive variant
-    instructs the model to ask and end with the marker when it needs a
-    decision before continuing).
-    Returns ``(cleaned_text, awaiting)``.
-    """
+    """Strip ``[[await]]`` markers and return ``(cleaned_text, awaiting)``."""
     if not isinstance(text, str):
         return "", False
     if not _AWAIT_RE.search(text):
@@ -702,13 +685,7 @@ def extract_await(text: str) -> tuple[str, bool]:
 
 
 def extract_detached_task_requests(text: str) -> tuple[str, list[str]]:
-    """Strip agent ``[[background: ...]]`` markers and return their prompts.
-
-    The marker is intentionally a final-response protocol rather than a CLI
-    command the foreground agent launches itself. Cozter can therefore
-    persist the provider task id before it acknowledges the request, and can
-    still deliver completion after a restart.
-    """
+    """Strip ``[[background: ...]]`` markers and return prompts (persisted post-turn)."""
     if not isinstance(text, str):
         return "", []
     prompts: list[str] = []
@@ -765,12 +742,7 @@ def _compact_tokens(count: int) -> str:
 
 
 def format_usage(usage: dict | None) -> str | None:
-    """Compact one-line token/cost footer from a backend's usage dict.
-
-    Returns None when there's nothing worth showing. Understands the
-    fields Codex (``turn.completed``), Claude Code and Grok (``result``) expose
-    (``input_tokens`` / ``output_tokens`` / ``total_cost_usd``).
-    """
+    """Format a one-line token/cost footer from usage, or None if empty."""
     if not isinstance(usage, dict):
         return None
     parts: list[str] = []
@@ -841,13 +813,7 @@ def _safe_generated_image_name(source_path: str, extension: str) -> str:
 
 
 def _copy_to_unique_path(source: str, directory: str, filename: str) -> str | None:
-    """Publish *source* under an available filename without clobbering one.
-
-    The generated-image directory may receive concurrent agent turns. Pick a
-    readable basename first, but let the atomic no-clobber copy decide whether
-    a candidate is actually available: an ``exists()`` check followed by a
-    normal copy could overwrite a file that appeared in between.
-    """
+    """Copy *source* to a free name in *directory* using atomic no-clobber."""
     stem, extension = os.path.splitext(filename)
     for index in range(1, 1_001):
         candidate = os.path.join(
@@ -929,13 +895,7 @@ def _resolve_attachment_source(
 
 
 def prepare_attachment_path(path: str, workspace_path: str) -> str | None:
-    """Resolve an agent attachment path into a sendable workspace file.
-
-    Explicit workspace files are returned directly. Generated image files
-    from trusted external artifact roots are copied into
-    ``.cozter/generated_images`` first so chat platforms can upload them
-    without gaining access to arbitrary files outside the workspace.
-    """
+    """Return a sendable workspace path, copying trusted external images first."""
     source = _resolve_attachment_source(path, workspace_path)
     if source is None:
         return None
@@ -970,13 +930,7 @@ def _skip_automatic_image_directory(name: str) -> bool:
 def _iter_image_file_metadata(
     root: str, *, resolved_root: str | None = None,
 ) -> Iterator[tuple[str, os.stat_result]]:
-    """Yield contained regular images and reuse each file's metadata.
-
-    Canonicalize each candidate once before comparing its boundary. The
-    workspace snapshot already supplies its canonical root; resolving both
-    canonical values again for every image adds Windows path-handle calls
-    without strengthening the boundary. Send/copy resolution remains separate.
-    """
+    """Yield ``(path, stat)`` for regular workspace images, resolving *root* once."""
     try:
         root_real = resolved_root if resolved_root is not None else os.path.realpath(root)
         for dirpath, dirnames, filenames in os.walk(root):
@@ -1009,14 +963,7 @@ def _iter_image_file_metadata(
 def _snapshot_attachment_images(
     workspace_path: str,
 ) -> dict[str, tuple[int, int]]:
-    """Return image artifact state for the current workspace only.
-
-    Trusted external roots remain available through explicit ``[[attach:]]``
-    markers, but must not be auto-scanned: their common default is a global
-    Codex output directory shared by concurrent workspaces and sessions.
-    Automatically attaching every changed image there can leak one turn's
-    artifact into another chat.
-    """
+    """Snapshot workspace images only (never auto-scan shared external roots)."""
     snapshot: dict[str, tuple[int, int]] = {}
     resolved_workspace = os.path.realpath(workspace_path)
     if not os.path.isdir(resolved_workspace):
@@ -1257,12 +1204,7 @@ def _relevance_last(items: list, keywords: set[str]) -> list:
 
 
 def _planner_context(contextual_prompt: str, request: str) -> str:
-    """Bound historical context while retaining the current request in full.
-
-    Durable resumes can carry a checkpoint larger than the history allowance.
-    That current request is exempt from clipping; prepending another excerpt
-    of the same checkpoint only duplicates input without adding evidence.
-    """
+    """Clip old history to budget while keeping *request* in full."""
     if len(request) >= _PLANNER_CONTEXT_CAP:
         return request
     if len(contextual_prompt) <= _PLANNER_CONTEXT_CAP and (
@@ -1289,13 +1231,7 @@ def _planner_context(contextual_prompt: str, request: str) -> str:
 def _build_continuation_prompt(
     contextual_prompt: str, request: str, draft: str, followup: str, *, draft_limit: int,
 ) -> str:
-    """Retain history and evidence once, with the exact current request last.
-
-    The flexible planner recognizes the request as a suffix when budgeting
-    historical context. Inserting the previous draft between the original
-    request and its follow-up defeats that recognition and appends the whole
-    request a second time. Keep its evidence before the combined request.
-    """
+    """Keep history, bounded draft evidence, and the combined request last."""
     history = (contextual_prompt[:-len(request)]
                if request and contextual_prompt.endswith(request)
                else contextual_prompt + ("\n\n" if contextual_prompt else ""))
@@ -1429,14 +1365,7 @@ def _take_pending_injections(
     inject_queue: asyncio.Queue[str] | None,
     injected: list[str] | None,
 ) -> bool:
-    """Collect injections that landed while a phase was winding down.
-
-    A backend watcher is cancelled during normal teardown.  A user message
-    can arrive in that small handoff window, after the watcher stopped but
-    before the next phase (or final return) takes over.  Treat it as an
-    interrupt rather than silently dropping an already acknowledged
-    ``/inject``.
-    """
+    """Drain late ``/inject`` messages that arrived while a phase was ending."""
     pending: list[str] = []
     _drain_queue(inject_queue, collect=pending)
     if not pending:
@@ -1447,13 +1376,7 @@ def _take_pending_injections(
 
 
 def _close_inject_queue(inject_queue: asyncio.Queue[str] | None) -> None:
-    """Stop a bot-owned injection channel from accepting late messages.
-
-    The runtime also accepts ordinary :class:`asyncio.Queue` instances in
-    tests and programmatic callers.  Its private queue subclass exposes an
-    idempotent synchronous ``close`` method; duck-typing keeps that optional
-    lifecycle hook out of the public agent API.
-    """
+    """Close a bot-owned inject queue if it defines ``close()``."""
     if inject_queue is None:
         return
     close = getattr(inject_queue, "close", None)
@@ -1502,16 +1425,7 @@ def _build_backend_prompt(
     allow_detached_requests: bool = True,
     skills_catalog: str = "",
 ) -> str:
-    """Wrap a prompt in the preamble and plugin list *backend* needs.
-
-    For backends that can't be handed typed tool definitions (CLI
-    subprocess agents whose toolset is fixed by the CLI), user plugins are
-    enumerated in the prompt so the model can invoke them via its own
-    bash/shell tool. HTTP backends with typed tools see plugins via
-    TOOL_SCHEMA. Chat-only HTTP backends opt out via
-    supports_plugin_prelude=False, since they have no shell to invoke the
-    prelude'd commands either.
-    """
+    """Prepend turn hints, CLI plugin prelude, and skills to *contextual_prompt*."""
     parts = [_capability_hint(
         collaborative=collaborative,
         allow_detached_requests=(
@@ -2119,20 +2033,10 @@ async def _drive_backend_process(
     on_native_activity: Callable[[], Awaitable[None]] | None,
     partial: AgentResult,
 ) -> tuple[AgentResult, bool]:
-    """Launch *backend*, stream its events, and collect the result.
+    """Launch *backend*, stream events, and return ``(result, restarting)``.
 
-    Returns ``(result, restarting)``. *restarting* is True when a message
-    arrived on *inject_queue* mid-run: the subprocess was killed, the
-    message appended to *injected*, and the caller should rebuild the
-    prompt and drive the backend again.
-
-    *on_process* is an optional non-sensitive progress hook: it is
-    called synchronously with the launched process object right after
-    launch (and, for flexible workers, once per worker launch) so the
-    caller can record the backend PID for stuck-wait attribution. The
-    hook receives only the process object — never prompts or arguments.
-
-    Raises :exc:`BackendUnavailableError` when the CLI isn't installed.
+    Kills and restarts on *inject_queue*; *on_process* gets the process object.
+    Raises :exc:`BackendUnavailableError` when the CLI is missing.
     """
     from . import supervision
 
@@ -2297,20 +2201,7 @@ async def _run_with_inject_watch(
     *,
     close_inject_on_completion: bool = False,
 ) -> tuple[str | None, bool]:
-    """Run *coroutine* (an internal-backend call) but abandon it if a message
-    arrives on *inject_queue* first.
-
-    The flexible planner and merge steps call the summary backend directly
-    rather than through :func:`_drive_backend`, so they don't watch the inject
-    queue. Without this, an ``/inject`` sent during those windows (the merge in
-    particular can run for minutes) would sit in the queue unread and then be
-    discarded when the turn completes - even though ``cmd_inject`` already told
-    the user "Injected." Racing the call against the queue lets the inject
-    abandon the pipeline and replan, matching how the worker steps behave.
-
-    Returns ``(text, restarting)``; *text* is None when *restarting* is True.
-    When *inject_queue* is None the call runs unwatched (unchanged behavior).
-    """
+    """Run an internal call, cancelling it if *inject_queue* receives a message."""
     call_task: asyncio.Task[str | None] = asyncio.ensure_future(coroutine)
     if inject_queue is None:
         return await call_task, False
@@ -2402,12 +2293,7 @@ def carry_forward_turn_output(
 
 
 def _split_attach_markers(text: str) -> tuple[str, list[str]]:
-    """Pull ``[[attach: ...]]`` markers out of a worker's report.
-
-    Workers' text never reaches the user - only the merged answer does -
-    so their attachment markers have to be carried over by hand or the
-    files they meant to send would be dropped along with the text.
-    """
+    """Extract ``[[attach: ...]]`` markers from worker text so the merge keeps them."""
     if not isinstance(text, str):
         return "", []
     ranges = list(_iter_attachment_markers(text))
@@ -2462,15 +2348,7 @@ async def _judge_draft(
     on_event: Callable[[ChatEvent], Awaitable[None]] | None = None,
     round_no: int = 1,
 ) -> tuple[flexible.JudgeVerdict, bool]:
-    """Ask the summary backend whether *draft* fully answers *request*.
-
-    Universal continue-judge: every backend and every turn (direct and
-    flexible) routes through here. Returns ``(verdict, restarting)`` like
-    :func:`_drive_backend` - an inject mid-judge abandons the verdict and
-    the caller restarts the turn. ``[[await]]`` drafts, empty drafts, and
-    judge failures retain the draft without verifying completion. The
-    caller can pause the queued request until verification is available.
-    """
+    """Ask the summary backend if *draft* answers *request* -> ``(verdict, restarting)``."""
     cleaned, awaiting = extract_await(draft or "")
     if awaiting or not cleaned.strip():
         return flexible.JudgeVerdict(should_continue=False, verified=False), False
@@ -2522,11 +2400,7 @@ async def _run_parallel_flexible_workers(
     inject_queue: asyncio.Queue[str] | None,
     injected: list[str],
 ) -> tuple[list[tuple[AgentResult, bool]], bool]:
-    """Own a reader wave's tasks and its single injection channel.
-
-    Stop, a deadline, a failed launch, or an injection cancels and awaits
-    every sibling, including subprocess cleanup, before returning control.
-    """
+    """Run parallel read workers with one inject watcher, settling siblings on exit."""
     tasks = [asyncio.ensure_future(call) for call in calls]
     group = asyncio.gather(*tasks)
 
@@ -2741,22 +2615,7 @@ async def _run_flexible(
     colony_items: list[str] | None = None,
     history_budget: int | None = None,
 ) -> tuple[AgentResult, bool]:
-    """Run one turn of the ``flexible`` meta-agent.
-
-    Three phases: the summary agent understands the request and splits it
-    into difficulty-graded sub-tasks; each sub-task runs as a full agent
-    turn on the agent+model bound to its tier; the summary agent merges
-    the workers' reports into the one reply the user sees.
-
-    Returns ``(result, restarting)`` like :func:`_drive_backend` - an
-    inject mid-pipeline abandons the run and replans with the new context.
-    Continuations pass *previous_draft* to the workers as completion evidence.
-
-    *on_process* is forwarded to each worker's :func:`_drive_backend`
-    call so stuck-wait attribution follows the currently running worker
-    process (planner/merge/judge phases run through
-    :func:`run_internal_backend` without a foreground process to report).
-    """
+    """Run one ``flexible`` turn (plan -> worker(s) -> merge), returning ``(result, restarting)``."""
     from . import execution_state
     from .backends_agent.base import DetachedTaskRef
 
@@ -4024,22 +3883,11 @@ async def run(
     original_request: str | None = None,
     is_scheduled: bool = False,
 ) -> AgentResult:
-    """Run a turn, serialized per workspace.
+    """Run one user turn, serialized per workspace via the run lock.
 
-    Concurrent turns in the same workspace - a user message racing a
-    scheduled ``/reserve`` run, or two allow-listed users - would otherwise
-    interleave the agent's file edits. A dedicated per-workspace run lock
-    (separate from the file lock used for session logging/compaction, so no
-    reentrancy deadlock) forces turns to run one at a time. The lock is
-    released as soon as the turn finishes; background titling runs after.
-
-    *on_process* is an optional non-sensitive progress hook forwarded to
-    :func:`_drive_backend` (and flexible workers): it receives the
-    launched backend process object so the caller can record the backend
-    PID for stuck-wait attribution. It is never given prompts or args.
-    *on_session* is awaited after routing and before agent work so callers
-    can durably pin the conversation used by a recoverable queued request.
-    *is_scheduled* controls unattended policy independently of a pinned session.
+    *on_process* receives launched backend process objects (never prompts/args).
+    *on_session* runs after routing to pin the session id. *is_scheduled* sets
+    unattended mode separately from *session_id*.
     """
     async with (
         workspace_module.get_run_lock(workspace_path),
@@ -4074,13 +3922,7 @@ async def _resolve_or_create_user_session(
     summary_model: str | None,
     summary_backend: str,
 ) -> tuple[str, dict]:
-    """Resume a user's active session or route a new turn, then persist it.
-
-    Foreground and detached turns must attach to the same conversation when
-    they are started by the same user. Keeping the fallback-to-router policy
-    in one place prevents either path from drifting when session persistence
-    changes.
-    """
+    """Resume the user's last session or route/create one, then save last_session."""
     last_session_id = session.get_last_session(workspace_path, user_id)
     last_data = (
         session.load_session(workspace_path, last_session_id)
@@ -4120,12 +3962,7 @@ def _resolve_summary_backend(backend, requested: str | None) -> str:
 def _resolve_summary_model(
     summary_model: str | None, summary_backend: str,
 ) -> str | None:
-    """Fill an omitted summary model from its selected backend.
-
-    Foreground and detached turns both route and maintain the same session
-    state.  Keeping this fallback here ensures they cannot silently diverge
-    when a backend changes its summary-model default.
-    """
+    """Fill an omitted summary model from the summary backend's default."""
     if summary_model:
         return summary_model
     default_summary_model = getattr(
@@ -4206,12 +4043,7 @@ async def launch_detached(
     backend_name: str | None = None,
     summary_backend_name: str | None = None,
 ) -> DetachedTaskLaunch:
-    """Start a provider-owned task whose result can arrive after this turn.
-
-    Unlike :func:`run`, this does not keep a foreground CLI process open.
-    The backend must expose a durable task id; the bot persists that id before
-    acknowledging the launch and later polls it through the same adapter.
-    """
+    """Start a provider-owned background task and log its id before returning."""
     async with workspace_module.get_run_lock(workspace_path), skills.scope(workspace_path):
         await _wait_for_pending_session_writes(workspace_path)
         backend = backends_agent.get_backend(backend_name)
@@ -4310,12 +4142,7 @@ async def log_detached_task_completion(
 async def _persist_detached_session_write(
     workspace_path: str, write: Callable[[], bool],
 ) -> bool:
-    """Keep detached transcript I/O off-loop and own an admitted write to completion.
-
-    Waiting for the session lock remains cancellable before a write starts.
-    Once admitted, cancellation must settle the worker while retaining the lock,
-    before launch cleanup can stop the provider or another writer reads state.
-    """
+    """Run a detached session write off-loop, keeping lock until finish."""
     async with workspace_module.get_lock(workspace_path):
         return await run_owned_worker(write)
 
@@ -4350,14 +4177,7 @@ async def _wait_for_pending_session_writes(workspace_path: str) -> None:
 async def _persist_session_write(
     workspace_path: str, write: Callable[[], bool],
 ) -> bool:
-    """Own the file lock until an off-loop durable write actually finishes.
-
-    Callers run this in a detached task and await it with ``asyncio.wait`` so
-    cancelling the turn returns immediately without cancelling its write.
-    The owner also survives shutdown cancellation: an executor future stays
-    alive until the thread stops, so the lock never exposes an in-flight
-    read/modify/write to another session writer.
-    """
+    """Hold the file lock until an off-loop write finishes, even on cancel."""
     lock = workspace_module.get_lock(workspace_path)
     while True:
         try:
@@ -4399,13 +4219,7 @@ def _compaction_context_targets(
     summary_backend: str,
     summary_model: str | None,
 ) -> tuple[tuple[str, str | None], ...]:
-    """Return every model that can receive this turn's saved context.
-
-    A direct turn has one recipient. Flexible feeds the same contextual
-    prompt to its planner/merger and may route any subtask to any configured
-    tier, so the compaction threshold must respect the smallest known window
-    across all of them.
-    """
+    """Return every ``(backend, model)`` pair that may receive this turn's context."""
     if backend.name != flexible.BACKEND_NAME:
         return ((backend.name, model),)
     tier_targets = tuple(workspace_module.get_flexible_run_config(
@@ -4426,16 +4240,7 @@ async def _run_post_turn_maintenance(
     summary_backend: str,
     context_targets: tuple[tuple[str, str | None], ...],
 ) -> None:
-    """Run non-critical session maintenance after the user reply is ready.
-
-    Compaction can require another full model call. Keeping it out of the
-    foreground turn means chat platforms can deliver the completed answer
-    immediately. Titling follows compaction so a title emitted by the
-    compactor wins over the lightweight auto-title fallback. Serialize the
-    complete pipeline per session: another completed turn must not skip an
-    in-flight compaction and then start a competing title request. Waiters
-    reload current session state after acquiring the lock.
-    """
+    """Run compaction then auto-title after reply, serialized per session."""
     key = (
         workspace_module.canonicalize_workspace_path(workspace_path), session_id,
     )
@@ -4462,14 +4267,7 @@ INTERRUPTED_TURN_EVENT_KEEP = 100
 
 @dataclass
 class _TurnTrace:
-    """Durable-trace accumulator for one agent run.
-
-    :func:`_run_turn` fills this in as the turn progresses. If the turn is
-    cancelled (/stop, shutdown, or a restart mid-turn), whatever was
-    accumulated is appended to the session, so a later "resume" prompt sees
-    the stopped attempt instead of a history that ends silently at the
-    previous completed turn.
-    """
+    """Tracks turn events so cancelled turns still save partial context."""
 
     workspace_path: str
     prompt: str
@@ -4550,13 +4348,7 @@ async def _acknowledge_native_user_messages(
 
 
 def _log_interrupted_turn(turn: _TurnTrace) -> None:
-    """Persist a cancelled turn's prompt and partial output to its session.
-
-    Runs as a detached background task: the cancelling turn must re-raise
-    immediately, and a second /stop must not be able to abort the write.
-    Skipped when the turn already completed its normal session log, or was
-    cancelled before it had a session to log into.
-    """
+    """Save a stopped turn's prompt and partial output in a background task."""
     if turn.logged_normally or not turn.session_id:
         return
     note = _interrupted_turn_note(turn)
@@ -4622,28 +4414,10 @@ async def _run_turn(
     on_session: Callable[[str], Awaitable[None]] | None = None,
     is_scheduled: bool = False,
 ) -> AgentResult:
-    """Run the selected agent backend with session history prepended.
+    """Run the backend turn, log to session, and start post-turn maintenance.
 
-    backend_name selects the registered agent adapter. When None, the
-    default backend is used. The workspace's configured backend should be
-    passed in by the caller.
-
-    session_id pins the run to a specific session, including resumed interactive
-    jobs and ephemeral scheduled sessions. is_scheduled selects unattended
-    policy independently of that routing choice. When None, the user's last session is resumed if
-    available; otherwise ``select_or_create_session`` routes the prompt to
-    an existing session or creates a new one when none is a good fit.
-
-    on_event  - called for each parsed event as it arrives (streaming).
-    inject_queue - when a message is put, the running subprocess is killed
-                   and restarted with the injected context appended.
-    on_process - optional non-sensitive hook receiving the launched
-                 backend process object (for backend-PID attribution);
-                 never given prompts or arguments.
-
-    Cancellation (/stop, shutdown, or a mid-turn restart) still persists the
-    prompt and any partial output to the session before propagating, so a
-    later resume has real memory of the stopped attempt.
+    *session_id* pins a session; otherwise routes via last session or router.
+    Cancellations still save partial output before re-raising.
     """
     turn = _TurnTrace(
         workspace_path=workspace_path, prompt=prompt, session_id=session_id,
@@ -4731,14 +4505,7 @@ async def _run_turn_impl(
     on_session: Callable[[str], Awaitable[None]] | None = None,
     is_scheduled: bool = False,
 ) -> AgentResult:
-    """Drive the backend phases of one turn, updating *turn* as it goes.
-
-    Session routing, context prepending, streaming, the normal session log,
-    and post-turn maintenance live here; interruption logging and the public
-    contract live on :func:`_run_turn`. *on_process* is forwarded to
-    :func:`_drive_backend` (and flexible workers) for backend-PID
-    attribution; it is never given prompts or arguments.
-    """
+    """Run backend phases, logging, and post-turn tasks, updating *turn*."""
     backend = backends_agent.get_backend(backend_name)
     is_flexible = backend.name == flexible.BACKEND_NAME
 
@@ -5141,17 +4908,7 @@ def _log_to_session(
 def _format_session_response(
     result: AgentResult, workspace_path: str,
 ) -> str:
-    """Return the assistant's final text reply for session logging.
-
-    Tool and file events are intermediate 'thinking' — the text reply
-    already summarizes what was done, and skipping them keeps the saved
-    history (and the context fed to future turns) compact.
-
-    ``[[await]]`` is stripped: it is a control marker the bot consumes,
-    not something the assistant said. Logging it would replay it as
-    conversation on every later turn — and into compaction summaries and
-    auto-titles — teaching the model to emit it when nothing is blocked.
-    """
+    """Build the assistant reply for session history, dropping tools and ``[[await]]``."""
     text_parts: list[str] = []
     for event in result.events:
         if event.kind != "text":

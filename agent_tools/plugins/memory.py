@@ -1,19 +1,6 @@
-"""Plugin: search and read the workspace's durable chat memory.
+"""Plugin: search and read workspace session transcripts, summaries, notes, and colony.
 
-Every session persists its transcript, summary, and long-term notes to
-``.cozter/sessions/<id>.json``, and the whole workspace shares
-``.cozter/colony.json``. None of that is searchable by the built-in
-tools (the discovery tools skip ``.cozter/``), and the prompt only ever
-contains the *current* session's context - so anything decided in an
-earlier session was effectively lost to the model. This plugin makes
-that history queryable: full-text search across all sessions, colony,
-summaries, and long-term notes, plus session listing and bounded reads.
-
-The implementation is deliberately self-contained (plain JSON reads via
-``resolve_inside_workspace``) so the plugin never imports app modules:
-plugin files load during ``agent_tools`` package initialization, where
-a root-package import (``session``/``workspace`` pull in
-``backends_agent``) would be circular.
+Reads JSON files directly to avoid circular root imports at startup.
 """
 
 from __future__ import annotations
@@ -229,11 +216,7 @@ def _excerpt(text: str, index: int, needle_length: int) -> str:
 
 
 def _casefold_match(text: str, needle: str) -> tuple[int, int] | None:
-    """Locate a casefolded query, returning offsets in the original text.
-
-    Unicode casefolding can expand characters (ß -> ss), so indices from the
-    folded copy cannot be used directly to select the visible excerpt.
-    """
+    """Find query via casefold and map matched span back to original text offsets."""
     index = text.casefold().find(needle)
     if index < 0:
         return None

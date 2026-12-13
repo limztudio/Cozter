@@ -1,11 +1,4 @@
-"""Behavioral tests for the runtime-diagnostics plumbing in ``__main__``.
-
-``__main__`` checks whether a fresh virtual environment is missing or has an
-incompatible version of a required runtime dependency at import time. We
-neutralize its dependency-repair call before importing so these tests stay
-hermetic and don't hit the network, while still exercising the real
-``dump_runtime_diagnostics`` / ``_enable_faulthandler`` code paths.
-"""
+"""Tests for dependency checks and crash diagnostics in ``__main__``."""
 
 import asyncio
 import contextlib
@@ -42,7 +35,7 @@ def load_main_module():
         import importlib
         with contextlib.redirect_stderr(io.StringIO()):
             import Cozter.__main__ as main_module
-            importlib.reload(main_module)  # in case an earlier import cached deps
+            importlib.reload(main_module)
         return main_module
 
 

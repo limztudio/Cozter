@@ -1,12 +1,4 @@
-"""Fixture-driven regression tests for each backend's ``parse_event``.
-
-The backends translate a CLI's loosely-typed JSONL events into ChatEvents
-with best-effort key probing; a renamed field or reshaped event would
-otherwise fail *silently* (a debug log, then a dropped reply). These
-fixtures mirror the real streamed shapes documented in each backend
-module and lock the event -> ChatEvent contract, so schema drift trips a
-test instead.
-"""
+"""Fixture tests locking ``parse_event`` output across backends."""
 
 import unittest
 

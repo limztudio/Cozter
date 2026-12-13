@@ -1,9 +1,4 @@
-"""Forward-only extraction of HTML titles and search-result anchors.
-
-Only literal tag-name searches use regex. Attribute and tag-content scans
-advance their cursors monotonically, including for unfinished HTML, instead
-of trying a greedy whole-element regex again at every opening tag.
-"""
+"""Forward-only extraction of HTML titles and anchor links without backtracking."""
 
 from __future__ import annotations
 
@@ -72,12 +67,7 @@ def _href_attribute(value: str, start: int, end: int) -> str | None:
 
 
 def iter_anchor_contents(value: str) -> Iterator[tuple[str, str]]:
-    """Yield complete href/title pairs with a single forward traversal.
-
-    An unfinished opening tag consumes the remaining suffix once. An opening
-    anchor without any later closing anchor also ends the scan: no complete
-    later anchor could exist without such a closing marker.
-    """
+    """Yield complete ``(href, text)`` anchor pairs in one forward pass."""
     index = 0
     while opening := _ANCHOR_START.search(value, index):
         start = scan_html_tag_end(value, opening.end())

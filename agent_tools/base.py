@@ -60,44 +60,13 @@ DISCOVERY_SKIP_DIRS = frozenset({
 
 
 class AgentTool(ABC):
-    """One tool an agent backend can invoke.
+    """Base class for backend-agnostic agent tools (auto-registered on subclassing).
 
-    Backend-agnostic: any agent loop (llama-server, OpenAI, Mistral,
-    Gemini, Claude API, etc.) can drive these tools. The tools only
-    need a workspace path and an args dict; nothing about how the
-    model emitted the call leaks into them.
-
-    Subclasses must define:
-      - ``name``: identifier the model uses to call the tool.
-      - ``description``: model-facing tool description.
-      - ``parameters``: JSON-Schema dict for tool arguments.
-      - ``run(workspace_path, args)``: async, returns the result string
-        the model will read back.
-
-    Subclasses may optionally set:
-      - ``file_action``: one of ``"write"``, ``"edit"``, ``"delete"`` if
-        the call should surface as a file-status event in the UI.
-      - ``order``: integer for the tool-list ordering sent to the model.
-        Lower comes first; ties broken alphabetically by ``name``.
-        Defaults to 100.
-      - ``requires_full_permission``: whether an HTTP agent must be in
-        ``full`` mode before this tool can be exposed or executed. Use this
-        for tools that can escape Cozter's workspace-bounded safety model
-        (for example, a direct host shell). Defaults to ``False``.
-      - ``parallel_safe``: opt into bounded parallel tool waves only when
-        every supported action is an independent read-only operation. The
-        default is ``False``; tools with writes, state-changing commands, or
-        mixed actions must leave it false. This never changes permissions.
-      - ``max_result_chars``: requested HTTP tool-result character budget,
-        defaulting to 4,000. The dispatcher validates and caps overrides;
-        tools should still bound their own reads and mark any truncation.
-      - ``summarize(args)``: one-line status-display formatter. The
-        default returns just the tool name.
-
-    Every concrete subclass auto-registers itself in
-    ``AgentTool.registry`` at class-definition time, so adding a new
-    tool only requires dropping a new file in this package - no edits
-    to ``__init__.py`` or any backend module are needed.
+    Required: ``name``, ``description``, ``parameters``, ``async run(workspace_path, args)``.
+    Optional: ``file_action`` (``"write"``/``"edit"``/``"delete"``), ``order``
+    (default 100), ``requires_full_permission`` (HTTP auto-mode opt-out),
+    ``parallel_safe`` (independent read-only waves only), ``max_result_chars``
+    (HTTP result cap, default 4,000), and ``summarize(args)``.
     """
 
     name: ClassVar[str] = ""
@@ -142,24 +111,7 @@ class AgentTool(ABC):
 
     @classmethod
     def run_as_script(cls) -> None:
-        """Entry point for bash-mode invocation (CLI-backend plugins).
-
-        Reads JSON args from ``sys.argv[1]`` (defaults to ``"{}"``),
-        runs the tool against the current working directory (which the
-        CLI subprocess already sets to the workspace via ``cwd=`` or
-        ``-C``), and prints the result to stdout. Errors go to stderr
-        with a non-zero exit code.
-
-        ``--help`` or ``-h`` prints the argument schema without executing
-        the tool or touching workspace state.
-
-        A plugin file at ``agent_tools/plugins/<name>.py`` becomes
-        invocable as ``python -m Cozter.agent_tools.plugins.<name>``
-        by ending the file with::
-
-            if __name__ == "__main__":
-                MyTool.run_as_script()
-        """
+        """CLI entrypoint: runs with JSON args from ``argv[1]`` against cwd (``--help`` prints schema)."""
         import asyncio
         import json
 
@@ -209,28 +161,13 @@ def get_tool_permission() -> str:
 
 @contextmanager
 def tool_permission_scope(approval: str) -> Iterator[None]:
-    """Apply dispatcher permission to this call without changing plugin APIs.
-
-    Task-local context prevents concurrent full and bounded calls from
-    sharing privileges. Worker threads inherit it via ``asyncio.to_thread``;
-    spawned processes must receive the mode explicitly. Model arguments
-    never select this scope.
-    """
+    """Set task-local permission scope for the current tool call."""
     with contextvar_scope(_TOOL_PERMISSION, approval):
         yield
 
 
 def resolve_workspace_entry(workspace: str, path: str) -> str:
-    """Return a checked absolute path without dereferencing its endpoint.
-
-    ``path`` may be relative to the workspace root or an absolute path
-    inside or, in full mode, outside it. Bounded modes require both its
-    lexical spelling and its current resolved target to stay under the
-    workspace root. Returning the lexical endpoint is
-    important for operations on a final symlink: deleting or moving
-    ``link.txt`` must affect the link itself, not its target. Intermediate
-    symlinks remain resolved by the OS when the returned path is used.
-    """
+    """Resolve *path* without dereferencing the final symlink (bounded unless full)."""
     if not isinstance(path, str) or not path or "\x00" in path:
         raise ValueError("path must be a non-empty string without null bytes")
     resolved_workspace = os.path.realpath(workspace)
@@ -251,14 +188,7 @@ def resolve_workspace_entry(workspace: str, path: str) -> str:
 
 
 def resolve_inside_workspace(workspace: str, path: str) -> str:
-    """Resolve a tool path under the current permission mode.
-
-    Most file-content tools deliberately follow a final symlink after
-    checking workspace containment in bounded modes. Full calls may follow
-    links and paths outside the workspace. Path-entry operations
-    such as move and delete should instead use
-    :func:`resolve_workspace_entry` to preserve the final link.
-    """
+    """Resolve *path* inside *workspace* (follows final symlinks; full allows outside)."""
     return os.path.realpath(resolve_workspace_entry(workspace, path))
 
 
@@ -404,12 +334,7 @@ def path_property(description: str | None = None) -> dict[str, Any]:
 
 
 def replacement_properties() -> dict[str, Any]:
-    """Return the common replacement fields for the edit tools.
-
-    A fresh mapping on every call keeps each tool's JSON schema independent:
-    tool loaders or plugin code can safely inspect or augment one without
-    altering another.
-    """
+    """Return a fresh ``old_string``/``new_string``/``replace_all`` schema mapping."""
     return {
         "old_string": {"type": "string"},
         "new_string": {"type": "string"},
@@ -421,12 +346,7 @@ def replacement_properties() -> dict[str, Any]:
 
 
 def path_replacement_parameters() -> dict[str, Any]:
-    """Return the shared schema for a file path and one text replacement.
-
-    Like :func:`replacement_properties`, this builds a fresh nested mapping
-    for each caller so a tool or plugin can safely augment its schema without
-    mutating another tool's definition.
-    """
+    """Return a fresh JSON-Schema mapping for ``path`` plus replacement fields."""
     return object_parameters(
         {
             "path": path_property(),
@@ -444,14 +364,7 @@ def no_clobber_result(raw_destination: str) -> str:
 def resolve_tool_path(
     workspace: str, raw_path: object, *, default: str = ".",
 ) -> tuple[str | None, str, str]:
-    """Resolve a ``path`` tool arg or return a model-facing error triple.
-
-    Returns ``(target, raw, error)``: on success *error* is ``""`` and
-    *target* holds the resolved path; on failure *target* is None and
-    *error* holds the ``Error: ...`` string. Covers the identical
-    resolve blocks in the list_dir/make_dir/grep/multi_edit tools so
-    their type-check and error wording cannot drift apart.
-    """
+    """Resolve *raw_path* inside *workspace*, returning ``(target, raw, error)``."""
     raw = raw_path if isinstance(raw_path, str) else default
     try:
         return resolve_inside_workspace(workspace, raw), raw, ""
@@ -534,15 +447,9 @@ def iter_workspace_files(
     sort_entries: bool = False,
     source_files: list[str] | None = None,
 ) -> Iterator[tuple[str, str, str]]:
-    """Yield files under *root* that match *pattern*.
+    """Yield ``(absolute_path, display_path, root_relative_path)`` under *root* matching *pattern*.
 
-    Returns ``(absolute_path, display_path, root_relative_path)``; display
-    paths are workspace-relative for local entries and absolute otherwise.
-    Common generated/cache directories are pruned unless the pattern
-    explicitly names that directory segment. ``discovery_pattern`` preserves
-    those explicit names when a caller strips a literal search prefix.
-    ``sort_entries`` gives paged callers a stable directory/file traversal
-    while preserving the ordering of unpaged internal callers.
+    Prunes cache/build dirs unless named in *pattern* or *discovery_pattern*.
     """
     resolved_workspace = os.path.realpath(workspace)
     resolved_root = os.path.realpath(root)
@@ -842,12 +749,7 @@ def _edit_file_too_large_error() -> str:
 
 
 def read_text_for_edit(path: str) -> tuple[str, bool] | str:
-    """Read a UTF-8 text file for in-place editing.
-
-    Returns ``(text, uses_crlf)`` with CRLF normalized to LF so match
-    strings still match; refuses binary/oversize files (a rewrite would
-    corrupt untouched bytes).
-    """
+    """Read UTF-8 text as ``(text, uses_crlf)`` with CRLF normalized, or return an error."""
     try:
         with open(path, "rb") as file_handle:
             if os.fstat(file_handle.fileno()).st_size > _MAX_EDIT_FILE_BYTES:
@@ -883,12 +785,7 @@ def _restore_text_newlines(text: str, *, uses_crlf: bool) -> str:
 
 
 def write_text_after_edit(path: str, text: str, *, uses_crlf: bool) -> None:
-    """Atomically replace text at *path*, restoring its newline convention.
-
-    Writes to a temp file in the target dir and replaces only after flush,
-    so failures leave the old source intact. ``newline=""`` avoids platform
-    newline translation; existing mode bits are preserved.
-    """
+    """Atomically replace *path* via temp file + os.replace, keeping mode and newlines."""
     text = _restore_text_newlines(text, uses_crlf=uses_crlf)
     parent = os.path.dirname(path) or "."
     try:
@@ -913,17 +810,7 @@ def write_text_after_edit(path: str, text: str, *, uses_crlf: bool) -> None:
 def create_text_file_atomically(
     path: str, text: str, *, uses_crlf: bool,
 ) -> bool:
-    """Create *path* only when absent, without exposing partial contents.
-
-    The temporary file and target live in the same directory.  Linking the
-    completed temporary inode to the target is an atomic no-clobber create:
-    unlike ``os.replace``, it fails with :class:`FileExistsError` if another
-    writer created the target after the caller's preflight check.  On a
-    writable filesystem without hard-link support, an exclusive target
-    reservation preserves no-clobber behavior while degrading only the
-    crash-atomicity of a brand-new file. Return ``True`` when this call
-    created the target and ``False`` when it already existed.
-    """
+    """Create *path* only if missing (no-clobber via hard link or O_EXCL); True if created."""
     text = _restore_text_newlines(text, uses_crlf=uses_crlf)
     parent = os.path.dirname(path) or "."
     file_descriptor, temp_path = _new_text_temp_file(parent)
@@ -952,12 +839,7 @@ def _write_text_to_descriptor(file_descriptor: int, text: str) -> None:
 
 
 def copy_file_atomically(source_path: str, target_path: str) -> bool:
-    """Copy one file to a new path without ever overwriting a concurrent file.
-
-    Preflight ``exists()`` checks race: copy to a same-dir temp file first,
-    then publish via atomic hard link (no-clobber). True only when this
-    call created the target.
-    """
+    """Copy *source_path* to *target_path* without overwriting an existing file; True if created."""
     parent = os.path.dirname(target_path) or "."
     try:
         os.makedirs(parent, exist_ok=True)
@@ -1015,13 +897,7 @@ def _publish_new_file_no_clobber(
 
 
 def _new_text_temp_file(parent: str) -> tuple[int, str]:
-    """Open a same-directory temp file with normal file-creation mode.
-
-    ``tempfile.mkstemp`` intentionally forces 0600. Source files created by
-    a patch historically followed ``open(..., "w")`` and therefore used
-    0666 masked by the process umask, so reserve our random temporary name
-    with that same mode before it becomes the final hard-linked file.
-    """
+    """Open a same-dir temp file with mode 0o666 (umask-masked, unlike mkstemp 0600)."""
     # Keep temp name short so long targets stay under NAME_MAX.
     prefix = ".cozter"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
@@ -1053,14 +929,7 @@ def _hard_link_unsupported(error: OSError) -> bool:
 def _copy_to_exclusive_new_path(
     temp_path: str, path: str, *, preserve_metadata: bool = False,
 ) -> bool:
-    """Copy a completed temp file through an atomically reserved new path.
-
-    This fallback is for filesystems without hard links. ``O_EXCL`` keeps
-    the no-clobber contract even when another process races us. A crash while
-    copying can leave a partial *new* target, but can never replace another
-    writer's target; an ordinary write error removes our reservation when it
-    still names the same inode.
-    """
+    """No-clobber copy fallback via ``O_EXCL`` when hard links are unsupported."""
     file_descriptor: int | None = None
     reserved_stat: os.stat_result | None = None
     try:
@@ -1091,11 +960,7 @@ def _copy_to_exclusive_new_path(
 
 
 def _copy_file_metadata_to_descriptor(source_path: str, target_descriptor: int) -> None:
-    """Best-effort copy of standard file metadata through an open target fd.
-
-    Fd-based ops avoid re-opening the reserved destination by name (racing
-    a replacement); extended metadata stays hard-link-path-only.
-    """
+    """Best-effort copy of mode and timestamps onto an open file descriptor."""
     source_stat = os.stat(source_path, follow_symlinks=False)
     fchmod = getattr(os, "fchmod", None)
     try:
@@ -1124,22 +989,7 @@ def _unlink_if_same_file(path: str, expected: os.stat_result) -> None:
 
 
 def move_path_no_clobber(source_path: str, target_path: str) -> bool:
-    """Move a path only when *target_path* does not already exist.
-
-    ``os.rename`` replaces an existing target on POSIX, so the ordinary
-    absence preflight performed by ``move_file`` cannot uphold its documented
-    no-clobber contract when another writer creates the target in between.
-    Writable regular files use an atomic hard-link publication (with the existing
-    no-clobber copy fallback across filesystems); symlinks use exclusive
-    symlink creation. Read-only Windows files, directories, and special files
-    need the OS's native
-    no-replace rename primitive, because they cannot be safely represented by
-    a temporary file/link pair.
-
-    Return ``True`` after a completed move and ``False`` only when another
-    path already owns the target name.  Other errors leave the source in
-    place whenever this helper can do so safely.
-    """
+    """Move *source_path* to *target_path* without replacing an existing target; False if taken."""
     if os.path.islink(source_path):
         return _move_symlink_no_clobber(source_path, target_path)
     if os.path.isfile(source_path):
@@ -1444,12 +1294,7 @@ def validate_public_url(url: str) -> str | None:
 
 
 class _PublicHttpPool:
-    """Lazy connections owned by one HTTP worker, without shared sessions.
-
-    Each tool call gets its own cookies, headers and response contexts. Only
-    already checked sockets are reusable; each new connection still resolves
-    through PublicResolver with the connector's DNS cache disabled.
-    """
+    """Worker-owned connection pool using PublicResolver with DNS cache disabled."""
 
     def __init__(self) -> None:
         self._resolver: _http_types.PublicResolver | None = None
@@ -1486,13 +1331,7 @@ _PUBLIC_HTTP_POOL: ContextVar[_PublicHttpPool | None] = ContextVar(
 
 @asynccontextmanager
 async def public_http_pool_scope() -> AsyncIterator[None]:
-    """Give one worker its own lazy connection pool and settle its cleanup.
-
-    Always create a distinct owner, even when another worker's context was
-    inherited. Task-local borrowing therefore never crosses worker, workspace
-    or model runs. No resolver or connector is allocated unless a tool uses
-    the public HTTP helper.
-    """
+    """Give each worker its own lazy public HTTP pool and close it on exit."""
     pool = _PublicHttpPool()
     token = _PUBLIC_HTTP_POOL.set(pool)
     try:
@@ -1581,13 +1420,7 @@ def _scan_html_markup(
     value: str,
     index: int,
 ) -> tuple[str, bool, bool, int] | None:
-    """Parse markup at *index*, returning tag, close/self-close flags, and end.
-
-    The scanner deliberately only recognizes conventional tag starts.  It is
-    tolerant of malformed attributes, but returns ``None`` for unfinished
-    markup so callers can retain it as visible text instead of rescanning the
-    same suffix.
-    """
+    """Parse HTML markup at *index* -> ``(tag, is_end, is_self_close, end)``, or None if open."""
     assert value[index] == "<"
     length = len(value)
 
@@ -1635,12 +1468,7 @@ def _scan_html_markup(
 
 
 def _skip_html_raw_text(value: str, index: int, tag: str) -> int:
-    """Return the first position after a matching raw-text closing tag.
-
-    ``script`` and ``style`` contents are raw text, so tags inside them must
-    not be parsed.  This scans forward exactly once and treats an unfinished
-    closing tag as the end of the document, keeping malformed input bounded.
-    """
+    """Return position after raw-text closing tag (``script``/``style``), or end of input."""
     length = len(value)
     tag_length = len(tag)
     while index < length:

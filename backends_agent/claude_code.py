@@ -1,20 +1,4 @@
-"""Claude Code CLI backend.
-
-Claude Code's non-interactive flow (``claude --print --output-format
-stream-json --verbose``) reads the prompt from stdin and streams a
-JSONL event sequence:
-
-  - ``{"type": "system", ...}`` - init / metadata
-  - ``{"type": "assistant", "message": {...}}`` - assistant turn with
-    ``content`` blocks (``text`` / ``tool_use``)
-  - ``{"type": "user", "message": {...}}`` - tool-result deliveries
-  - ``{"type": "result", "subtype": "success", "result": "...", ...}``
-    - terminal event carrying the final aggregated assistant text
-
-Workspace access uses the subprocess ``cwd`` (Claude Code has no -C flag).
-Permission modes map to Claude's ``--permission-mode`` choices. Internal
-text-only calls use ``deny``; ``compaction=True`` never broadens approval.
-"""
+"""Claude Code CLI backend using stream-json output."""
 
 import asyncio
 import glob
@@ -164,15 +148,7 @@ def _truncate_utf8_text(
     *,
     marker: str = "",
 ) -> tuple[str, bool, int]:
-    """Return (text, truncated, utf8_bytes) within *limit* UTF-8 bytes.
-
-    The byte length rides along so callers accumulating a budget don't
-    re-encode the retained string a second time. When it fits, *marker*
-    makes a clipped detached result unambiguous while staying inside the
-    same cap. Extremely small test/configured limits may be too short
-    even for the marker; in that case keep a visible ``…`` cut indicator
-    within the byte budget rather than a silent bare prefix.
-    """
+    """Return (text, truncated, utf8_bytes) within *limit* bytes, keeping *marker* or ``…`` if tight."""
     limit = max(0, limit)
     encoded = value.encode("utf-8", errors="replace")
     if len(encoded) <= limit:
@@ -202,12 +178,7 @@ def _append_bounded_transcript_text(
     text: str,
     separator: str = "\n\n",
 ) -> tuple[int, bool]:
-    """Append one visible transcript message within the aggregate cap.
-
-    The separator is counted too: otherwise many tiny messages could evade
-    the cap during the final ``join``.  Returning ``True`` means the retained
-    output reached its limit and the caller can stop parsing the transcript.
-    """
+    """Append message text (including separator) within budget; return (bytes, reached_limit)."""
     value = text if not parts else separator + text
     retained, truncated, retained_bytes = _truncate_utf8_text(
         value,
@@ -273,13 +244,7 @@ def _local_background_status(
 
 
 def _transcript_text_from_content(content: object) -> str:
-    """Flatten one persisted Claude assistant message's visible text blocks.
-
-    A transcript line is capped before this runs, but one message can still
-    contain many text blocks.  Keep this intermediate result bounded as well
-    instead of building an arbitrarily large ``parts`` list before the outer
-    transcript accumulator gets a chance to enforce its limit.
-    """
+    """Flatten text blocks from one persisted Claude message within the size cap."""
     if isinstance(content, str):
         return _truncate_utf8_text(
             content.strip(),
@@ -320,13 +285,7 @@ def _iter_bounded_transcript_lines(path: str):
 def _local_background_output(
     workspace_path: str, task_id: str, *, state: dict | None = None,
 ) -> str:
-    """Read the visible result from Claude's durable background transcript.
-
-    ``claude logs`` renders an interactive terminal transcript on current CLI
-    versions, which is unsuitable for a chat callback. Claude's persisted
-    JSONL transcript is the same durable source the supervisor resumes from
-    and preserves just the assistant's actual response text.
-    """
+    """Read assistant reply text from Claude's saved JSONL transcript (not interactive logs)."""
     if state is None:
         state = _local_background_state(workspace_path, task_id)
     if state is None:
@@ -403,13 +362,7 @@ async def _read_capped_command_stream(
     stream: asyncio.StreamReader | None,
     output: _CappedCommandOutput,
 ) -> None:
-    """Drain one control-command stream while retaining only its prefix.
-
-    Draining continues after the cap so a noisy stdout or stderr cannot block
-    the sibling stream or leave the command wedged on a full pipe.  Callers
-    reject the command rather than parsing this partial prefix as JSON or a
-    background-launch acknowledgement.
-    """
+    """Drain control stream to EOF while keeping only the bounded prefix."""
     if stream is None:
         return
     while chunk := await stream.read(_DETACHED_COMMAND_READ_BYTES):
@@ -567,13 +520,7 @@ class ClaudeCodeBackend(Backend):
     effort_levels = ("low", "medium", "high", "xhigh", "max")
 
     def effort_levels_for_model(self, model: str | None) -> tuple[str, ...]:
-        """Return only the effort values accepted by a selected Claude model.
-
-        Claude Code clamps unsupported values, but omitting the flag for
-        models without adaptive reasoning avoids presenting a misleading
-        workspace setting.  ``[1m]`` only changes context length, not effort
-        support, so normalize it before looking up a pinned model.
-        """
+        """Return allowed effort values for *model* (strips [1m] suffix first)."""
         selected = (model or self.default_model).strip().casefold()
         selected = selected.removesuffix("[1m]")
         if selected in _NO_EFFORT_MODELS:
@@ -583,11 +530,7 @@ class ClaudeCodeBackend(Backend):
         return self.effort_levels
 
     def context_window_tokens(self, model: str | None) -> int | None:
-        """Return the native or explicitly selected long-context capacity.
-
-        Bare aliases stay unknown because provider pins can change them.
-        Claude Code's context-disable flag also caps native 1M models.
-        """
+        """Return known 1M context window for *model* unless CLAUDE_CODE_DISABLE_1M_CONTEXT=1."""
         selected = (model or self.default_model).strip().casefold()
         if selected in _ONE_MILLION_CONTEXT_MODELS:
             if os.environ.get("CLAUDE_CODE_DISABLE_1M_CONTEXT") == "1":
@@ -649,12 +592,7 @@ class ClaudeCodeBackend(Backend):
         *,
         effort: int = 0,
     ) -> str:
-        """Start a whole Claude Code session through ``claude --bg``.
-
-        Background sessions are intentionally *not* print/stream-json runs:
-        Claude Code rejects that combination because its supervisor needs a
-        persistent interactive-session transcript to host the detached worker.
-        """
+        """Start an interactive Claude session via ``claude --bg`` (not stream-json)."""
         command: list[str] = [
             *executable_command(self.executable),
             "--bg",

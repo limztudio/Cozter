@@ -1,11 +1,4 @@
-"""Block Claude Bash launches that Cozter cannot track durably.
-
-Claude Code runs this module as a ``PreToolUse`` hook for every Bash tool
-call.  A foreground Claude session may otherwise use ordinary shell
-backgrounding and finish its visible turn before that child process does.
-Those jobs have no provider task id for Cozter to persist, poll, cancel, or
-report back from.
-"""
+"""PreToolUse hook blocking Claude Bash background launches Cozter cannot track."""
 
 import json
 import re
@@ -38,12 +31,7 @@ def _starts_shell_comment(text: str, index: int) -> bool:
 def _advance_shell_quote_or_escape(
     text: str, index: int, quote: str,
 ) -> tuple[int, str] | None:
-    """Advance over one quoted or escaped shell fragment, when present.
-
-    The lightweight shell scanners below use the same quote and backslash
-    rules.  Keeping them here prevents their safety behavior from drifting
-    when one scanner is tightened without the other.
-    """
+    """Skip one quoted, escaped, or substituted shell fragment, if present."""
     char = text[index]
     if quote != "'":
         if text.startswith("$(", index):
@@ -64,14 +52,7 @@ def _advance_shell_quote_or_escape(
 
 
 def _heredoc_delimiters(line: str) -> list[tuple[str, bool, bool]]:
-    """Find straightforward here-document delimiters on one command line.
-
-    The hook only needs to avoid mistaking literal ``&`` characters in a
-    here-document body for a shell background operator.  We intentionally do
-    not try to implement all of Bash's grammar here; quoted and unquoted
-    delimiters cover the normal ``cat <<'EOF'``/``python <<PY`` forms agents
-    use to write source files.
-    """
+    """Find simple here-document delimiters so body ``&`` chars are not read as background."""
     delimiters: list[tuple[str, bool, bool]] = []
     quote = ""
     index = 0
@@ -204,11 +185,7 @@ def _substitution_end(command: str, index: int) -> int:
 
 
 def _command_substitutions(command: str, *, literal_text: bool = False) -> list[str]:
-    """Extract executable $() and backticks, including inside double quotes.
-
-    Quotes inside an expanding heredoc body are data, so they do not suppress
-    its substitutions. Escaped expansion markers remain literal in both modes.
-    """
+    """Extract executable $() and backticks, including inside double quotes."""
     substitutions: list[str] = []
     quote = ""
     index = 0
@@ -239,12 +216,7 @@ def _command_substitutions(command: str, *, literal_text: bool = False) -> list[
 
 
 def _has_background_operator(command: str, *, cleaned: str | None = None) -> bool:
-    """Detect an unquoted shell ``&`` control operator.
-
-    ``&&`` and ``&>``/``>&`` are not background operators.  Quoted strings,
-    comments, and common here-document bodies are ignored so normal source
-    generation commands keep working.
-    """
+    """Detect an unquoted shell ``&`` operator (ignoring ``&&``, ``&>``, ``>&``, quotes, comments)."""
     command = _without_heredoc_bodies(command) if cleaned is None else cleaned
     quote = ""
     index = 0

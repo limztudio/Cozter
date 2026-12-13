@@ -21,12 +21,7 @@ CodeBlockRenderer = Callable[[list[str]], list[str]]
 
 
 def unused_format_marker(text: str, marker: str) -> str:
-    """Append the shortest NUL suffix absent from *text*, in one scan.
-
-    Formatting markers contain a non-NUL character, so a trailing NUL run
-    cannot itself contain another marker. Include overlapping occurrences:
-    two inline-code markers can share their boundary NUL.
-    """
+    """Append the shortest NUL suffix absent from *text* (handles overlapping markers)."""
     longest_tail = -1
     start = text.find(marker)
     while start >= 0:
@@ -100,12 +95,7 @@ def fence_closes(line: str, marker: str) -> bool:
 def iter_fenced_markdown(
     text: str,
 ) -> Iterator[tuple[bool, list[str]]]:
-    """Yield normal lines and grouped fenced-code lines.
-
-    The boolean is true for code blocks. Normal lines are yielded one at a
-    time so callers can apply line-oriented Markdown rules without rebuilding
-    the fence state machine.
-    """
+    """Yield ``(is_code, lines)`` chunks, keeping fenced blocks grouped."""
     fence_marker: str | None = None
     code_lines: list[str] = []
 
@@ -151,11 +141,7 @@ def render_fenced_markdown(
 
 
 def escape_html_entities(text: str) -> str:
-    """Escape ``&``, ``<``, ``>`` for HTML/mrkdwn-safe output.
-
-    Shared by Telegram (HTML) and Slack (mrkdwn uses the same escapes).
-    Pairs with :func:`strip_html_markup`, which reverses it.
-    """
+    """Escape ``&``, ``<``, ``>`` for HTML/mrkdwn (reversed by :func:`strip_html_markup`)."""
     if not isinstance(text, str):
         return ""
     return (

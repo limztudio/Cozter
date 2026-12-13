@@ -1,12 +1,4 @@
-"""apply_patch: apply a unified diff to workspace files.
-
-A dependency-free unified-diff applier. Supports modifying, creating
-(``--- /dev/null``), and deleting (``+++ /dev/null``) files, with multiple
-files and hunks per call. Hunk context is matched exactly first, then with
-trailing-whitespace fuzz and a full-file scan, so slightly-stale line
-numbers still apply. Each hunk that can't be located is reported rather
-than silently dropped.
-"""
+"""apply_patch: apply a unified diff to workspace files."""
 
 from __future__ import annotations
 
@@ -69,12 +61,7 @@ class _Hunk:
         )
 
     def validate(self) -> None:
-        """Reject a hunk whose body does not match its declared line counts.
-
-        A truncated diff must never be treated as a smaller valid edit: doing
-        so can silently apply only the first part of a requested change.
-        Validate every hunk before it can reach the file writer.
-        """
+        """Reject hunks whose body does not match header line counts."""
         if len(self.old) != self.old_count or len(self.new) != self.new_count:
             raise _PatchError(
                 "hunk line counts do not match its header "
@@ -181,12 +168,7 @@ def _validate_patch_limits(text: str) -> None:
 
 
 def _splitline_limit_exceeded(text: str, limit: int) -> bool:
-    """Return whether ``text.splitlines()`` would have over *limit* lines.
-
-    ``str.splitlines()`` would first allocate every line. Count its line
-    boundaries directly instead, including CRLF as one boundary, so a patch
-    made of tiny lines cannot bypass the byte cap with list overhead.
-    """
+    """Count line breaks without splitting *text* into a full list."""
     if not text:
         return False
 
@@ -422,14 +404,7 @@ def _apply_file_patch(workspace_path: str, file_patch: _FilePatch) -> str:
 
 
 def _read_file_lines(path: str) -> tuple[list[str], bool, bool]:
-    """Read a text file into patch lines; preserve final-newline & CRLF bits.
-
-    Reads bytes and decodes strict UTF-8 so a binary/non-UTF-8 file raises
-    ``UnicodeDecodeError`` (caught by the caller) instead of being silently
-    rewritten with every undecodable byte replaced by U+FFFD. ``\\r\\n`` is
-    normalized to ``\\n`` for hunk matching; the returned ``uses_crlf`` flag
-    lets the writer restore the original line endings.
-    """
+    """Read strict UTF-8 lines, returning ``(lines, had_final_newline, uses_crlf)``."""
     if os.stat(path).st_size > _MAX_FILE_BYTES:
         raise _FileLimitError(
             f"file exceeds the {_MAX_FILE_BYTES:,}-byte limit",

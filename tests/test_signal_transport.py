@@ -17,11 +17,7 @@ SIGNAL_GROUP_URL = "https://signal.group/#transport-fixture"
 
 
 def _without_unix_api(*, connect, sleep=None):
-    """Model Windows asyncio, which has no open_unix_connection attribute.
-
-    Replace only the adapter's module reference so event-loop internals and
-    unrelated tests continue using the actual asyncio module.
-    """
+    """Stub Windows asyncio (no ``open_unix_connection``) only in the Signal module."""
     return mock.patch.object(signal_module, "asyncio", SimpleNamespace(
         get_running_loop=asyncio.get_running_loop,
         wait_for=asyncio.wait_for,

@@ -260,14 +260,7 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(bot._reply_delivery_tasks, {})
 
     async def test_blocked_standalone_retry_counts_as_an_active_turn(self) -> None:
-        """A standalone retry's blocked send must hold the update idle wait.
-
-        This is the ``BotPlatform`` regression for the standalone durable
-        reply retry: a restart-retry re-sends an already staged reply
-        without holding the per-user turn lock, so the update loop's
-        ``has_active_turns()`` check is the only thing that keeps a
-        restart from racing ahead of the in-flight send.
-        """
+        """Blocked standalone retries still count as active turns for idle waits."""
         with tempfile.TemporaryDirectory() as temp_dir:
             with mock.patch.object(workspace, "CONFIG_DIR", temp_dir):
                 bot = ReplyDeliveryBot(temp_dir, fail_final=False)
@@ -322,12 +315,7 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(bot.has_active_turns())
 
     async def test_stop_services_cancels_a_blocked_standalone_retry(self) -> None:
-        """Shutdown cancels a blocked retry while keeping its ledger row.
-
-        Cancelling (not awaiting) the stuck send lets ``stop()`` proceed
-        without preserving delivery order, and the retained staged record
-        resumes after restart via ``restore_reply_deliveries``.
-        """
+        """Shutdown cancels blocked retries while keeping their staged ledger row."""
         with tempfile.TemporaryDirectory() as temp_dir:
             with mock.patch.object(workspace, "CONFIG_DIR", temp_dir):
                 bot = ReplyDeliveryBot(temp_dir, fail_final=False)

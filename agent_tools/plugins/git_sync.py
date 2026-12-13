@@ -1,15 +1,4 @@
-"""Plugin: Git network sync for the workspace repository.
-
-Local reads live in ``git_info`` and local writes in ``git_ops``. This
-plugin holds the three operations that touch the network (and any
-configured credentials): ``fetch``, ``pull``, and ``push``, plus a
-read-only ``remotes`` listing so the model can see where sync would go.
-
-Network + credential use escapes the workspace-bounded safety model, so
-this tool sets ``requires_full_permission``: HTTP agents in ``auto``
-mode neither see nor run it. Local-only ``git_ops`` stays available in
-``auto``; use that for add/commit/branch/stash/reset/merge/tag work.
-"""
+"""Plugin: git network actions (fetch, pull, push, remotes); needs full permission."""
 
 from __future__ import annotations
 

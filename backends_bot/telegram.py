@@ -66,12 +66,7 @@ _TELEGRAM_HTML_TOKEN_RE = re.compile(
 
 
 def _telegram_message_id(handle: MessageHandle) -> int:
-    """Parse a Telegram message id, rejecting junk instead of ValueError.
-
-    Callers pass ``MessageHandle.message_id`` (a string). A bool, float,
-    or non-numeric string surfaces ``TelegramApiError``-style context via
-    ValueError with a clear message rather than a bare ``int()`` stack.
-    """
+    """Parse handle.message_id as int, rejecting bools and bad values."""
     raw = handle.message_id
     if isinstance(raw, bool):
         raise ValueError(f"invalid Telegram message id: {raw!r}")
@@ -86,12 +81,7 @@ _TELEGRAM_ITALIC_UNDER_RE = re.compile(r"(?<!\w)_([^_]+?)_(?!\w)")
 
 
 def _telegram_retry_delay(error: BaseException) -> float | None:
-    """Return the wait Telegram requests before a flood-control retry.
-
-    python-telegram-bot raises ``RetryAfter`` (with ``retry_after`` seconds)
-    when we hit flood control. Network blips (``TimedOut``/``NetworkError``)
-    get a short 1s backoff. Anything else returns None (fail, don't retry).
-    """
+    """Return RetryAfter seconds (or 1s for network blips), else None."""
     retry_after = getattr(error, "retry_after", None)
     if retry_after is not None and not isinstance(retry_after, bool):
         return bounded_retry_delay(
@@ -322,14 +312,7 @@ class TelegramBot(BotPlatform):
     async def _send_file_with_retry(
         self, sender, path: str,
     ) -> None:
-        """Upload one file, honoring Telegram flood-control waits.
-
-        Many attachments in one reply trip Telegram's per-chat flood
-        control (``RetryAfter``). Each attempt reopens the file (the
-        previous file object is consumed/closed by the failed call), then
-        sleeps the server-requested ``retry_after`` before retrying.
-        Non-rate-limit errors still fail fast after the photo fallback.
-        """
+        """Upload one file, reopening it on RetryAfter retries."""
         async def _upload() -> None:
             with open(path, "rb") as file_handle:
                 await sender(file_handle)
@@ -566,11 +549,7 @@ class TelegramBot(BotPlatform):
         await self.dispatch_file(bot_context)
 
     def _precheck(self, update: Update) -> bool:
-        """Reject events without an effective_user or from non-whitelisted users.
-
-        Runs before any side effects (file download, subprocess spawn) so an
-        unauthorized user can't cause work to happen.
-        """
+        """Reject missing or non-whitelisted users before any side effects."""
         user = update.effective_user
         if user is None:
             return False
@@ -630,14 +609,7 @@ async def _download_telegram_file(
     local_path: str,
     max_upload_bytes: int,
 ) -> None:
-    """Stream a Telegram file into an atomically-created bounded upload.
-
-    ``python-telegram-bot``'s convenient ``download_to_drive`` first
-    materializes the complete response in memory, then writes it to disk.
-    That is unsafe when an update lacks a trustworthy ``file_size``. Files
-    returned by ``get_file`` carry either a signed HTTP(S) URL or a local Bot
-    API path, both of which can be copied while enforcing our own byte cap.
-    """
+    """Stream a Telegram file to disk under the size limit without loading it in RAM."""
     file_path = getattr(telegram_file, "file_path", None)
     if not isinstance(file_path, str) or not file_path:
         raise RuntimeError("Telegram did not supply an attachment download path")

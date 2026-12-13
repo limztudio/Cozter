@@ -1,13 +1,4 @@
-"""Slack adapter: wires slack_bolt (socket mode) events to BotPlatform.
-
-Slack's non-interactive flows differ from Telegram in several ways:
-  - Slash commands must be ack()'d within 3s; heavy work runs after ack.
-  - Events and commands originate from different APIs but both land here.
-  - There is no native multi-step "ConversationHandler"; we rely on the
-    base class's ``_pending_input`` state for follow-ups.
-  - Rich AI replies use Slack's native Markdown blocks so headings, tables,
-    task lists, links, and syntax-highlighted code render as intended.
-"""
+"""Slack Socket Mode adapter wiring events and commands to BotPlatform."""
 
 from __future__ import annotations
 
@@ -63,14 +54,7 @@ def _replace_bold_match(match: re.Match) -> str:
 
 
 def _md_to_mrkdwn(text: str) -> str:
-    """Convert common Markdown to Slack-compatible mrkdwn.
-
-    Differences from Telegram HTML rendering:
-      - Bold is single ``*`` (not ``**``) in Slack.
-      - Italic is single ``_`` (not ``*``).
-      - Strikethrough is single ``~`` (not ``~~``).
-      - Code blocks use triple backticks (same as input).
-    """
+    """Convert Markdown to Slack mrkdwn (single *, _, ~ and triple backticks)."""
     return render_fenced_markdown(
         text,
         render_line=_mrkdwn_line,
@@ -119,12 +103,7 @@ _SLACK_SEND_MAX_DELAY_SEC = 60.0
 
 
 def _slack_retry_delay(error: SlackApiError) -> float | None:
-    """Return the wait Slack requests before a ``ratelimited`` retry.
-
-    Slack answers throttled calls with ``error=ratelimited`` and a
-    ``Retry-After`` response header (seconds). Returns None for any other
-    API error so real failures still fail fast.
-    """
+    """Return Slack's requested Retry-After wait for rate limits, else None."""
     response = getattr(error, "response", None)
     if response is None:
         return None
@@ -149,12 +128,7 @@ def _slack_retry_delay(error: SlackApiError) -> float | None:
 
 
 async def _call_slack_with_retry(description: str, method, **kwargs):
-    """Call one Slack API method, honoring ``ratelimited`` waits.
-
-    Many attachments in one reply trip Slack's tier-2/3 rate limits. The
-    server-requested ``Retry-After`` is slept before retrying (bounded
-    attempts); any other API error is re-raised immediately.
-    """
+    """Call a Slack API method and retry on ``Retry-After`` rate limits."""
     return await retry_rate_limited(
         lambda: method(**kwargs),
         max_attempts=_SLACK_SEND_MAX_ATTEMPTS,
@@ -182,13 +156,7 @@ def _fence_open(line: str) -> tuple[str, str] | None:
 def _split_slack_markdown(
     text: str, limit: int = _SLACK_MARKDOWN_LIMIT,
 ) -> list[str]:
-    """Split Markdown for Slack while balancing any fenced code blocks.
-
-    Slack limits all Markdown-block text in one payload to 12,000
-    characters. A long AI reply therefore becomes multiple Slack messages.
-    When a split falls inside a fenced block, close the current block and
-    reopen it (including its language hint) in the next message.
-    """
+    """Split Markdown within Slack's limit while closing and reopening fenced blocks."""
     if len(text) <= limit:
         return [text]
 
@@ -459,12 +427,7 @@ class SlackBot(BotPlatform):
             await self.dispatch_text(context)
 
     async def _on_app_mention(self, event, **_kwargs) -> None:
-        """Handle a direct Slack mention as ordinary input.
-
-        Slack sends a distinct ``app_mention`` event instead of ``message``
-        whenever the bot is tagged.  Remove this bot's markup so aliases
-        such as ``@Cozter \\open`` reach the shared backslash-command parser.
-        """
+        """Handle a Slack ``@bot`` mention by stripping the bot tag and running normal input."""
         text = str(event.get("text") or "")
         if self._bot_user_id is None:
             return

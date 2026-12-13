@@ -45,7 +45,6 @@ class CliCommandOrderingTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(b"Version:", first)
             second = await asyncio.wait_for(process.stdout.readline(), timeout=8)
             self.assertIn(b"Updated:", second)
-            # Close stdin now so reader thread sees EOF and exits.
             process.stdin.close()
             await asyncio.wait_for(process.communicate(), timeout=8)
             self.assertEqual(process.returncode, 0)

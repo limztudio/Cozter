@@ -114,14 +114,7 @@ class InjectCommandTests(unittest.IsolatedAsyncioTestCase):
 
 class InjectAckBoundTests(unittest.IsolatedAsyncioTestCase):
     async def test_inject_ack_is_bounded_when_send_hangs(self) -> None:
-        """A slow ack send must not stall /inject past the ack bound.
-
-        Regression: while a scheduled (ephemeral) turn is processing,
-        a flaky platform send (e.g. signal-cli reconnects) held
-        ``cmd_inject``'s "Injected." reply for 60s+, making /inject
-        look dead. The message itself is queued synchronously, so the
-        ack is now bounded and the agent still receives it.
-        """
+        """A slow ack send must not stall /inject past the ack timeout."""
         import time
 
         from Cozter.backends_bot import base as bot_base

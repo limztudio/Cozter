@@ -1,4 +1,4 @@
-"""Regression coverage for audit findings in launcher and orchestration."""
+"""Tests for launcher args and flexible orchestration limits."""
 
 import re
 import tempfile

@@ -1,9 +1,4 @@
-"""Tests for agent.py marker parsing and attachment path guards.
-
-The attachment resolver is security-sensitive: an agent must never be able
-to attach a file outside the workspace (path traversal). These tests also
-cover the [[await]] and [[attach:]] markers the orchestrator relies on.
-"""
+"""Tests for marker parsing and safe attachment paths in agent.py."""
 
 import os
 import tempfile

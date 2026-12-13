@@ -187,12 +187,7 @@ def shell_context() -> str:
 async def _read_command_output(
     process: asyncio.subprocess.Process, limit: int,
 ) -> tuple[bytes, bool, bool]:
-    """Capture output until EOF, the byte cap, or an exited parent's grace.
-
-    Waiting for EOF alone can hang when a background child inherits stdout.
-    Watch the shell's exit independently of its pipes and allow a fixed drain
-    grace for buffered output. Keep captured bytes when abandoning that pipe.
-    """
+    """Read stdout up to *limit* bytes, bounding pipe wait after the shell exits."""
     stream = process.stdout
     assert stream is not None
     chunks: list[bytes] = []
