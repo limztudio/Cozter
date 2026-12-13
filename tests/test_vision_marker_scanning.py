@@ -1,4 +1,4 @@
-"""Linear vision marker scanning retains the former regex's path semantics."""
+"""Linear vision marker scan matches the old regex path rules."""
 
 import os
 import random

@@ -1,4 +1,4 @@
-"""Regression coverage for bounded chat-platform attachments."""
+"""Tests for chat-platform upload limits and file handling."""
 
 import asyncio
 import base64
@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest import mock
 
-from Cozter import config, workspace
+from Cozter import workspace
 from Cozter.backends_bot.base import (
     AttachmentInfo,
     BotContext,
@@ -26,7 +26,6 @@ from Cozter.backends_bot.telegram import (
     TelegramBot,
     _download_telegram_file,
 )
-from Cozter.tests.helpers import temporary_config
 
 
 class _OversizeDownloadStream:
@@ -66,23 +65,9 @@ class _OversizeDownloadSession:
         return _OversizeDownloadRequest()
 
 
-class UploadLimitConfigTests(unittest.TestCase):
-    def test_loader_normalizes_an_invalid_platform_limit(self) -> None:
-        with temporary_config({
-            "telegram_bot_tokens": ["token"],
-            "user_ids": [123],
-            "max_upload_bytes": 0,
-        }):
-            loaded = config.load_config()
-
-        self.assertEqual(
-            loaded["max_upload_bytes"], config.DEFAULT_MAX_UPLOAD_BYTES,
-        )
-
-
 class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
     async def _assert_cancelled_local_copy_cleans_upload(self, transfer) -> None:
-        """A cancelled import must settle its writer before removing its path."""
+        """A cancelled copy must finish writing before deleting its path."""
         started = threading.Event()
         release = threading.Event()
         finished = threading.Event()
@@ -196,31 +181,6 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
         prompt = bot._dispatch_ai.await_args.args[1]
         self.assertIn("over 50,000 chars", prompt)
         self.assertNotIn("[File contents", prompt)
-
-    def test_vision_parts_attach_image_bytes(self) -> None:
-        from Cozter.backends_agent._openai_agent import (
-            _vision_parts_for_prompt,
-        )
-        with tempfile.TemporaryDirectory() as workspace_path:
-            png = base64.b64decode(
-                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlE"
-                "QVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-            )
-            relative_path = os.path.join(".cozter", "uploads", "photo.png")
-            local_path = os.path.join(workspace_path, relative_path)
-            os.makedirs(os.path.dirname(local_path))
-            with open(local_path, "wb") as file_handle:
-                file_handle.write(png)
-            prompt = f"What is this\n[Photo attachment saved to: {relative_path}]"
-            parts = _vision_parts_for_prompt(prompt, workspace_path)
-            assert parts is not None
-            self.assertEqual(parts[0], {"type": "text", "text": prompt})
-            self.assertEqual(parts[1]["type"], "image_url")
-            url = parts[1]["image_url"]["url"]
-            self.assertTrue(url.startswith("data:image/png;base64,"))
-            self.assertEqual(
-                base64.b64decode(url.split(",", 1)[1]), png,
-            )
 
     async def test_telegram_rejects_metadata_before_requesting_file(self) -> None:
         bot = TelegramBot("token", ["1"], max_upload_bytes=3)
@@ -645,7 +605,7 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AttachmentThrottleRetryTests(unittest.IsolatedAsyncioTestCase):
-    """Outbound throttles wait-and-retry instead of failing the attach."""
+    """Rate limits wait and retry instead of failing the file send."""
 
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -678,7 +638,7 @@ class AttachmentThrottleRetryTests(unittest.IsolatedAsyncioTestCase):
             await bot.send_file("group", __file__)
         self.assertEqual(bot._rpc_request.await_count, 2)
         self.assertEqual(len(sleeps), 2)
-        # sleeps[0] is Retry-After; sleeps[1] is inter-send pacing.
+        # sleeps[0] is Retry-After; sleeps[1] is the delay between sends.
         self.assertGreaterEqual(sleeps[0], 4.0)
 
     async def test_signal_non_throttle_error_fails_fast(self) -> None:

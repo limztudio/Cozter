@@ -1,4 +1,4 @@
-"""Durable bot commits release the event loop while retaining cancellation order."""
+"""Saved bot writes keep the event loop free and keep cancel order."""
 
 import asyncio
 import contextvars
@@ -107,7 +107,7 @@ class QueuePersistenceLatencyTests(unittest.IsolatedAsyncioTestCase):
         self.release.set()
         with self.assertRaises(asyncio.CancelledError):
             await asyncio.wait_for(task, timeout=2)
-        # A returned cancellation cannot leave its executor mutation live.
+        # A finished cancel cannot leave its background write still running.
         self.assertTrue(self.finished.is_set())
 
     async def _admit(self, user_id, text, chat_id, *, ephemeral=False):

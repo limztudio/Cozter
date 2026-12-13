@@ -1,4 +1,4 @@
-"""Unsupported internal roles cannot inherit Antigravity's write access."""
+"""Unsupported internal roles cannot get Antigravity's write access."""
 
 import asyncio
 from pathlib import Path

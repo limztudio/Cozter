@@ -1,4 +1,4 @@
-"""Grok's human model catalog retains captures without whitespace retry stalls."""
+"""Grok's model list parser keeps matches without slow whitespace retries."""
 
 import itertools
 import json

@@ -1,4 +1,4 @@
-"""Bounded patch validation retains exact UTF-8 and splitlines limits."""
+"""Patch checks keep exact UTF-8 byte and line limits."""
 
 import itertools
 import unittest

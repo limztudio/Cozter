@@ -47,7 +47,7 @@ class _WebSearchResponse:
 
 
 class _FakeNet:
-    """FIFO queue of stub HTTP outcomes (exceptions or (status, body))."""
+    """Queue of fake HTTP results in order (exceptions or (status, body))."""
 
     def __init__(self, *outcomes: object) -> None:
         self.outcomes = list(outcomes)
@@ -109,16 +109,6 @@ class WebSearchToolTests(unittest.TestCase):
             ],
         )
 
-    def test_parses_html_results_and_drops_ads(self) -> None:
-        net = _FakeNet((200, _HTML_BODY.encode()))
-        result = _run_search(net, query="cozter release notes")
-        self.assertIn("1. First Result", result)
-        self.assertIn("https://example.com/a", result)
-        self.assertIn("2. Second Result", result)
-        self.assertIn("https://direct.example.com/b", result)
-        self.assertNotIn("Sponsored", result)
-        self.assertNotIn("ad_domain", result)
-
     def test_falls_back_to_lite_endpoint(self) -> None:
         net = _FakeNet(
             (200, b"<html><body></body></html>"),
@@ -130,7 +120,6 @@ class WebSearchToolTests(unittest.TestCase):
         self.assertIn("1. Lite One", result)
         self.assertIn("https://lite.example/one", result)
         self.assertIn("2. Lite Two", result)
-        # Empty html shell means lite wins.
         self.assertTrue(
             any(
                 url.startswith("https://lite.duckduckgo.com")

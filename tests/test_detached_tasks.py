@@ -1,4 +1,4 @@
-"""Regression coverage for restart-safe detached task callbacks."""
+"""Tests for restart-safe background task callbacks."""
 
 import asyncio
 import json
@@ -641,7 +641,7 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
     async def test_control_launcher_exit_keeps_background_ack_from_open_pipes(
         self,
     ) -> None:
-        """A Claude supervisor may retain the launcher's stdout/stderr."""
+        """A Claude child process may keep the launcher's stdout/stderr open."""
         with tempfile.TemporaryDirectory() as temp_dir:
             pid_path = os.path.join(temp_dir, "supervisor.pid")
             script = (

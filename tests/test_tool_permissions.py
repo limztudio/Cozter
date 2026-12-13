@@ -1,4 +1,4 @@
-"""Verify that trusted execution permissions govern all file-tool paths."""
+"""Check that permissions control every file tool path."""
 
 from __future__ import annotations
 
@@ -552,7 +552,7 @@ class PermissionPromptTests(unittest.TestCase):
 
 
 class WindowsDiscoveryPathTests(unittest.TestCase):
-    """Use Windows path semantics without a second drive or network share."""
+    """Test Windows paths without a second drive or network share."""
 
     def test_glob_treats_bracketed_unc_anchor_as_literal_search_root(self) -> None:
         workspace = r"C:\workspace"

@@ -1,4 +1,4 @@
-"""Reader concurrency, writer barriers, and whole-wave cancellation, offline."""
+"""Offline tests for parallel readers, writer order, and canceling all readers."""
 
 import asyncio
 import tempfile

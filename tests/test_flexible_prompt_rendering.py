@@ -1,4 +1,4 @@
-"""Ordinary workers render once while HTTP lease deltas keep a full bootstrap."""
+"""Normal workers build prompts once while HTTP resumes keep a full start prompt."""
 
 import unittest
 from unittest import mock

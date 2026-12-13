@@ -46,7 +46,7 @@ class EditFileReadLimitTests(unittest.TestCase):
 
             def read(self, size: int = -1) -> bytes:
                 self.read_size = size
-                # Simulate bytes appended after fstat() reported the limit.
+                # Return more bytes than fstat() saw.
                 return b"x" * (limit + 1)
 
         growing_file = GrowingFile()

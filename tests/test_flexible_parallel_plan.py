@@ -1,4 +1,4 @@
-"""Explicit independent inspections preserve legacy serial plans and prompts."""
+"""Marked read tasks keep old serial plans and prompts working."""
 
 import unittest
 

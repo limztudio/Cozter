@@ -146,7 +146,7 @@ class NativeSessionTurnsMixin:
             summary_model="offline-summary", backend_name=name, summary_backend_name="codex",
             session_id=session_id, execution_id=job,
         )
-        # Deleting completed job must leave native state intact.
+        # Deleting finished job must keep native state unchanged.
         await execution_state.discard_execution(target_workspace, job)
         await asyncio.sleep(0)
         return result
@@ -251,7 +251,7 @@ class NativeSessionTurnsTests(NativeSessionTurnsMixin, unittest.IsolatedAsyncioT
         self.assertIsNone(self.attempts[-1]["previous_id"])
         self.effort = 0
         other_workspace = self.enterContext(tempfile.TemporaryDirectory())
-        # Even an identical Cozter session ID is distinct in another workspace.
+        # Even the same Cozter session ID is separate in another workspace.
         session.save_session(other_workspace, session_id, session.load_session(self.workspace_path, session_id))
         await self._turn("codex", "SEPARATE-WORKSPACE-REQUEST", session_id=session_id, workspace_path=other_workspace)
         self.assertIsNone(self.attempts[-1]["previous_id"])

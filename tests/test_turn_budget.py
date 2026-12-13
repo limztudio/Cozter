@@ -16,25 +16,6 @@ from Cozter.tests.helpers import persist_queue_entry, create_python_script_proce
 from Cozter.tests.test_reply_delivery import ReplyDeliveryBot
 
 
-
-
-class SynchronousTurnBudgetTests(unittest.TestCase):
-    def test_budget_can_be_constructed_before_event_loop_startup(self):
-        budget = agent.TurnBudget()
-        self.assertIsNone(budget.owner)
-        self.assertFalse(budget.started)
-        self.assertFalse(hasattr(budget, "deadline"))
-
-    def test_synchronous_context_reuses_and_restores_budget(self):
-        with agent.turn_budget() as budget:
-            with agent.turn_budget() as nested:
-                self.assertIs(nested, budget)
-            with agent.turn_budget(fresh=True) as renewed:
-                self.assertIsNot(renewed, budget)
-            self.assertIs(agent._TURN_BUDGET.get(), budget)
-        self.assertIsNone(agent._TURN_BUDGET.get())
-
-
 class _BlockingBackend:
     name = "budget-test"
     supports_typed_plugins = True

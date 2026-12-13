@@ -397,7 +397,7 @@ class FlexibleOwnerRuntimeTests(unittest.IsolatedAsyncioTestCase):
         reports = iter([
             *((target, f"Reviewed {target}; no edits needed.") for target in inspected),
             (inspected[-1], "Rechecked the existing cache export test reads."),
-            None,  # Interrupt before the next result is available.
+            None,  # Cancel before next result.
             (inspected[-1], "The existing test evidence still covers the same file range."),
             (inspected[-1], "The earlier test inspection still holds. No new range was reviewed."),
         ])

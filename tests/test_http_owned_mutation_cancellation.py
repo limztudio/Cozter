@@ -1,4 +1,4 @@
-"""Repeated HTTP-worker cancellation cannot abandon a dispatched disk write."""
+"""Repeated HTTP-worker cancels cannot drop a started disk write."""
 
 import asyncio
 import copy
@@ -68,7 +68,6 @@ class HttpOwnedMutationCancellationTests(unittest.IsolatedAsyncioTestCase):
                 try:
                     self.assertTrue(await asyncio.to_thread(entered.wait, 3))
                     owner.cancel("first cancellation")
-                    # Wait until child write task enters cancelling state.
                     async with asyncio.timeout(3):
                         while not tool_tasks[0].cancelling():
                             await asyncio.sleep(0)

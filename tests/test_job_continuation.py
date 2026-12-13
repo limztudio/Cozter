@@ -58,7 +58,7 @@ class JobContinuationTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_worker_exhaustion_gets_fresh_attempt_before_next_job(self):
-        """Exercise worker exhaustion with a real saved continuation before later work."""
+        """Save and finish an interrupted job before starting a later job."""
         original = "Repair every source and verify, commit, and push all work"
         later = "Start an unrelated scheduled optimization"
         await self.enqueue(original)

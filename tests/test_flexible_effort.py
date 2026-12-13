@@ -1,4 +1,4 @@
-"""Flexible tiers capture independent effort without losing default inheritance."""
+"""Flexible tiers keep their own effort and fall back to defaults."""
 
 import asyncio
 from collections import Counter
@@ -139,7 +139,7 @@ class FlexibleEffortRoutingTests(unittest.IsolatedAsyncioTestCase):
 
         async def drive(_backend, _workspace_path, prompt, *_args, effort, **_kwargs):
             observed.append(effort)
-            # Mid-run changes apply next turn, not inside current saved signature.
+            # Mid-run changes apply next turn, not in this run.
             workspace.set_flexible_reasoning_effort(self.workspace_path, "high", 20)
             return AgentResult(text="Completed worker evidence"), False
 

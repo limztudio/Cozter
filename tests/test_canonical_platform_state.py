@@ -1,4 +1,4 @@
-"""Current platform identities never adopt obsolete owners or API shapes."""
+"""Current platform IDs never use old owners or API shapes."""
 
 import json
 from pathlib import Path

@@ -41,7 +41,7 @@ class AttachmentGuardTests(unittest.TestCase):
             self.assertNotIn("[[attach:", cleaned)
 
     def test_auto_detection_never_scans_shared_external_roots(self) -> None:
-        """External images require an explicit marker to avoid cross-chat leaks."""
+        """External images need an attach marker so chats do not leak."""
         with tempfile.TemporaryDirectory() as workspace_path, \
                 tempfile.TemporaryDirectory() as external:
             before = agent._snapshot_attachment_images(workspace_path)
@@ -63,7 +63,7 @@ class AttachmentGuardTests(unittest.TestCase):
             self.assertNotEqual(explicit, os.path.realpath(external_image))
 
     def test_auto_detection_ignores_workspace_symlink_to_trusted_root(self) -> None:
-        """A workspace link must not make a trusted shared root auto-scanned."""
+        """A workspace link must not let auto-scan read a shared folder."""
         with tempfile.TemporaryDirectory() as workspace_path, \
                 tempfile.TemporaryDirectory() as external:
             external_image = os.path.join(external, "other-turn.png")

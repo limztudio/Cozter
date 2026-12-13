@@ -1,4 +1,4 @@
-"""Tests for the /sessions selection helper (number / name / substring)."""
+"""Edge-case tests for session pickers and router prompt bounds."""
 
 import unittest
 from typing import ClassVar
@@ -37,21 +37,11 @@ class SessionPickerTests(unittest.TestCase):
         })
 
         self.assertIn(f"id: {session_id}", block)
+        self.assertIn("[truncated preview]", block)
         self.assertLessEqual(len(block), router.ROUTER_PER_SESSION_CHARS)
         self.assertEqual(
             router._parse_router_output(session_id, {session_id}), session_id,
         )
-
-    def test_router_truncation_is_an_explicit_preview(self) -> None:
-        block = router._build_session_block({
-            "id": "sid",
-            "name": "N" * 5_000,
-            "summary": "S" * 5_000,
-            "long_term": ["L" * 5_000] * 5,
-        })
-        self.assertLessEqual(len(block), router.ROUTER_PER_SESSION_CHARS)
-        self.assertIn("[truncated preview]", block)
-        self.assertIn("truncated previews", router.ROUTER_PROMPT)
 
     def test_router_tiny_budget_keeps_visible_cut(self) -> None:
         output = router._truncate_router_text("N" * 5_000, 10)

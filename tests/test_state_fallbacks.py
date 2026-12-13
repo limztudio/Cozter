@@ -535,8 +535,6 @@ class ConfigFallbackTests(unittest.TestCase):
 
 
 class RuntimeHardeningConfigTests(unittest.TestCase):
-    """Defaults, overrides, and malformed-value fallbacks for runtime-hardening config getters."""
-
     def test_dump_traceback_interval_allows_zero_but_rejects_negative(self) -> None:
         with temporary_config({"dump_traceback_interval": 30}):
             self.assertEqual(config.get_dump_traceback_interval(), 30)
@@ -577,7 +575,7 @@ class ScheduleParserTests(unittest.TestCase):
         self.assertIsNone(parsed.tzinfo)
 
     def test_parse_iso_ignores_offset_values_that_overflow_local_time(self) -> None:
-        # Timezone-dependent: force the exceptional branch explicitly.
+        # Timezone-dependent: force the overflow error directly.
         parsed = SimpleNamespace(
             tzinfo=object(),
             utcoffset=lambda: 0,
@@ -848,7 +846,7 @@ class SessionStateFallbackTests(unittest.TestCase):
             ) as file_handle:
                 json.dump({"id": "another", "messages": []}, file_handle)
 
-            # A corrupted pointer must not traverse out of sessions/.
+            # A bad pointer must not escape sessions/.
             session.set_last_session(temp_dir, "user", "safe-id")
             session.set_last_session(temp_dir, "user", "../../outside")
             session.set_last_session(temp_dir, "user", "   ")
@@ -857,7 +855,7 @@ class SessionStateFallbackTests(unittest.TestCase):
             self.assertFalse(session._is_safe_session_id("   "))
             self.assertFalse(session._is_safe_session_id(""))
 
-            # Listing must preserve the file-name/id invariant.
+            # Listing must skip files whose id does not match their name.
             self.assertEqual(session.list_sessions(temp_dir), [])
 
     def test_set_summary_clamps_negative_keep_recent(self) -> None:
@@ -880,7 +878,7 @@ class QueueStateFallbackTests(unittest.TestCase):
         message_queue.put_nowait(("normal", "chat", "normal-id", False))
         message_queue.put_nowait(("short",))
         message_queue.put_nowait(("sched", "chat", "sched-id", True))
-        # Well-formed entries resolve; malformed shapes neither match nor crash.
+        # Valid entries work; broken shapes neither match nor crash.
         self.assertTrue(BotPlatform._has_pending_normal_entries(message_queue))
         self.assertEqual(
             BotPlatform._pop_next_queue_entry(message_queue, ephemeral_only=True),
@@ -1102,7 +1100,7 @@ class QueueStateFallbackTests(unittest.TestCase):
     def test_direct_dispatch_queues_when_update_starts_during_persist(
         self,
     ) -> None:
-        """A prompt persisted before an update must not begin a new turn."""
+        """A prompt saved before an update must not begin a new turn."""
         async def run() -> None:
             with tempfile.TemporaryDirectory() as temp_dir:
                 old_config_dir = workspace.CONFIG_DIR
@@ -1307,7 +1305,7 @@ class QueueStateFallbackTests(unittest.TestCase):
 
 
 class _GatedDrainBot(OfflineBot):
-    """Bot whose _run_turn blocks on a gate to simulate an in-flight turn."""
+    """Bot that pauses in _run_turn on a gate."""
 
     def __init__(self) -> None:
         super().__init__(["u1"], max_queue_size=5)

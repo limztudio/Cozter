@@ -1,4 +1,4 @@
-"""Tests for the per-workspace run lock that serializes agent turns."""
+"""Per-workspace run lock keeps agent turns one at a time."""
 
 import os
 import tempfile

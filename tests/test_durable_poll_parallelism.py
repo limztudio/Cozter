@@ -226,7 +226,7 @@ class DurablePollParallelismTests(unittest.IsolatedAsyncioTestCase):
         send.assert_not_awaited()
 
     async def test_next_owner_pass_waits_for_existing_provider_operation_deadline(self):
-        """Owner waves share a pass boundary; recovery classes do not."""
+        """New owner turns wait for the last pass; recovery jobs run right away."""
         fast_first = asyncio.Event()
         fast_second = asyncio.Event()
         slow_deadline = asyncio.Event()

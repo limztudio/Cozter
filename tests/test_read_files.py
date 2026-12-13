@@ -1,4 +1,4 @@
-"""Bounded batch reads preserve individual path and range semantics."""
+"""Bounded batch reads keep each file's path and range rules."""
 
 import asyncio
 import tempfile

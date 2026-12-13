@@ -1,4 +1,4 @@
-"""Only effort 100 requests a selected model's highest graded effort."""
+"""Only effort 100 asks for a model's highest effort level."""
 
 import tempfile
 import time

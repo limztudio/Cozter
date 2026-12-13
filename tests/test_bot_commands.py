@@ -1,5 +1,3 @@
-"""Tests for BotPlatform command handlers using an offline fake bot."""
-
 import asyncio
 from datetime import datetime
 import os

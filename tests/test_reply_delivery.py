@@ -1,4 +1,4 @@
-"""Regression coverage for durable completed-turn text delivery."""
+"""Tests for saving and sending finished replies reliably."""
 
 import asyncio
 import os
@@ -45,7 +45,6 @@ class ReplyDeliveryBot(OfflineBot):
 
 class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
     def _temporary_workspace(self) -> str:
-        """Keep standalone diagnostic/PID fixtures under unittest cleanup."""
         return self.enterContext(tempfile.TemporaryDirectory())
 
     async def test_detached_reply_preserves_an_interactive_answer_pause(self):
@@ -129,7 +128,7 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 ChatEvent(kind="text", content="final response"),
             ])
 
-            # Stop after the durable write (crash before completion).
+            # Stop after the saved write (crash before finish).
             await before_crash._stage_reply_delivery(
                 "u1", entry_id, "chat", temp_dir, result, allow_await=True,
             )

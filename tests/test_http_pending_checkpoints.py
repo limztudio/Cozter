@@ -1,4 +1,4 @@
-"""Pending outcomes reuse durable history without weakening recovery barriers."""
+"""Saved tool results reuse old history and keep crash recovery safe."""
 
 import asyncio
 import copy

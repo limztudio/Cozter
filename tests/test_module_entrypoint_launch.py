@@ -1,4 +1,4 @@
-"""Only canonical native launch APIs and module entrypoints remain."""
+"""Module entrypoints show help and reject direct script runs."""
 
 import os
 from pathlib import Path

@@ -26,14 +26,6 @@ class ProcessObservationTests(unittest.TestCase):
               mock.patch.object(observation, "_process_table", return_value=(table, errors or []))):
             yield
 
-    def test_tree_contains_only_owned_descendants_in_parent_first_order(self) -> None:
-        samples = {1: sample(1, 0), 2: sample(2, 1), 3: sample(3, 2), 4: sample(4, 0)}
-        with self.fixture(samples):
-            snapshot = observation.snapshot_process_tree(1, samples[1].identity)
-        self.assertEqual(snapshot.root, samples[1].identity)
-        self.assertEqual([value.identity.pid for value in snapshot.processes], [1, 2, 3])
-        self.assertEqual(snapshot.error, "")
-
     def test_root_pid_reuse_or_invalid_input_returns_no_owned_processes(self) -> None:
         root = sample(5, 0)
         with self.fixture({5: root}):

@@ -1,4 +1,4 @@
-"""Durable retries retain semantic scope without recursively saving resume envelopes."""
+"""Retried jobs keep the main request without saving resume text inside it."""
 
 import asyncio
 import tempfile

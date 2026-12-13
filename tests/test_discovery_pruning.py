@@ -1,4 +1,4 @@
-"""Selective glob traversal preserves file selection and permission checks."""
+"""Pruned glob walks keep the same matched files and permission checks."""
 
 import os
 from pathlib import Path
@@ -57,7 +57,7 @@ class DiscoveryPruningTests(unittest.TestCase):
         return found, visited
 
     def _unpruned_selection(self, pattern: str):
-        """Reference the previous traversal, with the same matching rules."""
+        """Run the old unpruned walk with the same match rules."""
         results = []
         skipped = base._discovery_skip_dirs(pattern)
         for directory, children, files in os.walk(self.workspace):

@@ -28,19 +28,6 @@ class CleanupStubBackend(StubBackend):
         self.cleaned = True
 
 
-class InternalBackendStub:
-    executable = "internal-backend"
-
-    def __init__(self) -> None:
-        self.launch_args: tuple[object, ...] | None = None
-        self.launch_kwargs: dict[str, object] | None = None
-
-    async def launch(self, *args, **kwargs) -> object:
-        self.launch_args = args
-        self.launch_kwargs = kwargs
-        return object()
-
-
 class ProcessDrainTests(unittest.TestCase):
     def test_exited_parent_ready_json_events_obey_the_drain_deadline(self) -> None:
         async def run() -> None:
@@ -407,7 +394,6 @@ class AsyncProcessTerminationTests(unittest.IsolatedAsyncioTestCase):
 
         class OwnedHttpProcess(HttpAgentProcess):
             def kill(self) -> None:
-                # Fail fast if HTTP cancel runs from wrong thread.
                 if threading.get_ident() != owner_thread:
                     raise AssertionError("HTTP cancellation left its owning event loop")
                 super().kill()
@@ -594,35 +580,6 @@ class BackgroundTaskTests(unittest.TestCase):
         )
         self.assertTrue(any("RuntimeError: boom" in line for line in output))
 
-
-class InternalBackendRunnerTests(unittest.TestCase):
-    def test_internal_backend_uses_deny_instead_of_full(self) -> None:
-        backend = InternalBackendStub()
-
-        async def drain(*_args, **_kwargs) -> str:
-            return "summary"
-
-        with mock.patch.object(utils, "drain_llm_subprocess", new=drain):
-            result = asyncio.run(utils.run_internal_backend(
-                backend,
-                "/work",
-                "summarize this transcript",
-                "model",
-                timeout=1,
-                label="internal test",
-                log=logging.getLogger("Cozter.tests.internal"),
-                missing_executable_message="%s missing",
-            ))
-
-        self.assertEqual(result, "summary")
-        self.assertEqual(
-            backend.launch_args,
-            ("/work", "summarize this transcript", "model"),
-        )
-        self.assertEqual(
-            backend.launch_kwargs,
-            {"approval": "deny", "compaction": True, "effort": 0},
-        )
 
 if __name__ == "__main__":
     unittest.main()

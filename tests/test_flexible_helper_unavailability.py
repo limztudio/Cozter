@@ -1,4 +1,4 @@
-"""Definite helper failures suppress new calls without discarding completed work."""
+"""Clear helper failures stop new calls without losing finished work."""
 
 import asyncio
 from collections import Counter

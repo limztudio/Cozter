@@ -1,4 +1,4 @@
-"""Account routing configuration without network access or native accounts."""
+"""Signal account config checks without network or real accounts."""
 import unittest
 from unittest import mock
 

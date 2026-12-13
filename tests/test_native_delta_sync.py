@@ -1,4 +1,4 @@
-"""Real native event loops persist receipts before completion and sync only gaps."""
+"""Native runs save sent-state early and send only missing parts."""
 
 import asyncio
 import json

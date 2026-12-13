@@ -146,7 +146,7 @@ class CopilotCatalogCleanupTests(unittest.TestCase):
                 self.assertFalse(home.exists())
                 self.assertTrue(processes[0].stdout.closed)
                 parent, child = json.loads(identities.read_text(encoding="utf-8"))
-                # Killed child may stay a zombie until reaped; closed pipe proves exit.
+                # Killed child may stay a zombie until waited on; closed pipe proves exit.
                 self.assertEqual(parent, processes[0].pid)
                 try:
                     os.kill(child, 0)

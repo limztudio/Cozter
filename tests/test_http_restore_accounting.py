@@ -1,4 +1,4 @@
-"""Owned HTTP restoration retains exact recovery while counting history once."""
+"""Owned HTTP restore keeps exact recovery and counts messages once."""
 
 from collections import Counter
 import copy
@@ -14,7 +14,7 @@ from Cozter.tests.test_http_execution_continuation import make_tool_call
 
 
 def _legacy_restore(saved, pending):
-    """The previous validation/copy/recovery algorithm, as a small oracle."""
+    """Old restore logic used to check the new one."""
     if saved is None:
         return []
     if not isinstance(saved, list):
@@ -131,7 +131,7 @@ class HttpRestoreIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
                 async def stream(_endpoint, payload, *_args, **_kwargs):
                     payloads.append(copy.deepcopy(payload))
-                    # Changing outgoing request does not mutate saved record history.
+                    # Changing the outgoing request does not change saved history.
                     payload["messages"][2]["tool_calls"][0]["id"] = "private-change"
                     self.assertEqual(original_history[1]["tool_calls"][0]["id"], "known")
                     return "verified", "", []

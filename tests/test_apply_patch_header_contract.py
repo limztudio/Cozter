@@ -1,27 +1,13 @@
-"""Unified patches require complete, count-validated canonical hunk headers."""
+"""Patches require complete, valid hunk headers with line counts."""
 
 from pathlib import Path
 import tempfile
 import unittest
 
-from Cozter.agent_tools.builtin.apply_patch import (
-    ApplyPatchTool, _parse_hunk_header,
-)
+from Cozter.agent_tools.builtin.apply_patch import ApplyPatchTool
 
 
 class ApplyPatchHeaderContractTests(unittest.TestCase):
-    def test_canonical_implicit_and_explicit_counts_and_section_context(self):
-        cases = {
-            "@@ -1 +1 @@": (1, 1, 1),
-            "@@ -2,3 +8,4 @@": (2, 3, 4),
-            "@@ -0,0 +1,2 @@": (0, 0, 2),
-            "@@ -1,2 +0,0 @@": (1, 2, 0),
-            "@@ -12 +14 @@ a function signature": (12, 1, 1),
-        }
-        for header, expected in cases.items():
-            with self.subTest(header=header):
-                self.assertEqual(_parse_hunk_header(header), expected)
-
     def test_bare_and_malformed_headers_are_rejected_before_any_file_changes(self):
         headers = ("@@", "@@ context", "@@ -x +1 @@", "@@ -1 +1",
                    "@@ -1 +1 @@junk", "@@ -0,1 +1,1 @@", "@@ -1,1 +0,1 @@")

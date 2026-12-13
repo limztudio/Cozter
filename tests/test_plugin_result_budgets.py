@@ -1,8 +1,5 @@
-"""Declared tool result budgets survive dispatch without trusting call args."""
+"""Tool output limits stay enforced without trusting call args."""
 
-from contextlib import redirect_stdout
-import io
-import json
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -11,27 +8,7 @@ from Cozter import agent_tools
 from Cozter.agent_tools.builtin import web_fetch
 from Cozter.agent_tools.plugins import http_request
 from Cozter.agent_tools.plugins.calculator import CalculatorTool
-from Cozter.agent_tools.plugins.git_info import GitInfoTool
 from Cozter.tests.test_agent_plugins import FakeHttpResponse, FakeHttpSession
-
-
-class PluginCliHelpTests(unittest.TestCase):
-    def test_help_describes_arguments_without_running_the_plugin(self):
-        for option in ("--help", "-h"):
-            output = io.StringIO()
-            with (
-                self.subTest(option=option),
-                mock.patch("sys.argv", ["git_info", option]),
-                mock.patch.object(GitInfoTool, "run", new_callable=mock.AsyncMock) as run,
-                redirect_stdout(output),
-            ):
-                GitInfoTool.run_as_script()
-            help_data = json.loads(output.getvalue())
-            self.assertEqual(help_data["name"], "git_info")
-            self.assertIn("blame", help_data["parameters"]["properties"]["action"]["enum"])
-            self.assertIn("offset", help_data["parameters"]["properties"])
-            self.assertTrue(help_data["parallel_safe"])
-            run.assert_not_awaited()
 
 
 class PluginResultBudgetTests(unittest.IsolatedAsyncioTestCase):

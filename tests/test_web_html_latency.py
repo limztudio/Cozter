@@ -123,7 +123,6 @@ class WebHtmlOffloadTests(unittest.IsolatedAsyncioTestCase):
             task = asyncio.create_task(web_fetch.WebFetchTool().run("", {"url": "https://public.example/"}))
             try:
                 self.assertTrue(await asyncio.to_thread(started.wait, 5))
-                # Cancel event-loop waiter while CPU worker stays paused.
                 self.assertTrue(closed.is_set())
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):

@@ -1,4 +1,4 @@
-"""Regression coverage for latency-sensitive post-turn maintenance."""
+"""Tests for fast post-turn cleanup and continuations."""
 
 import asyncio
 import os

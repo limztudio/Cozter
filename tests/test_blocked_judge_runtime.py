@@ -1,4 +1,4 @@
-"""Blocked verdicts retain work and autonomous recovery instructions."""
+"""Blocked checks keep work and self-recovery steps."""
 
 import tempfile
 import unittest

@@ -1,4 +1,4 @@
-"""Best-effort attachments cannot indefinitely hold a later completed reply."""
+"""Best-effort attachments cannot hold a later reply forever."""
 
 import asyncio
 import tempfile

@@ -1,4 +1,4 @@
-"""A quiet command emits liveness metadata without losing output or cancellation."""
+"""A quiet command logs alive checks without losing output or cancel."""
 
 import asyncio
 import tempfile

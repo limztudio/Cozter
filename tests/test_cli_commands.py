@@ -1,4 +1,4 @@
-"""CLI picker input must finish before subsequent lines change its handler."""
+"""CLI picker input must finish before later lines change what handles it."""
 
 import asyncio
 import os
@@ -15,7 +15,7 @@ from Cozter.utils import close_subprocess_pipe, kill_and_wait
 class CliCommandOrderingTests(unittest.IsolatedAsyncioTestCase):
     @unittest.skipUnless(shutil.which("git"), "requires a local Git executable")
     async def test_version_returns_while_native_input_reader_waits_for_next_line(self):
-        """Inherited stdin must not wedge Git while the CLI reader awaits input."""
+        """Shared stdin must not block Git while the CLI reader waits for input."""
         package_parent = str(Path(__file__).resolve().parents[2])
         # Keep GitLab symlinked Cozter path in PYTHONPATH.
         existing_pythonpath = os.environ.get("PYTHONPATH", "")

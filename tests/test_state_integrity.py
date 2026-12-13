@@ -1,4 +1,4 @@
-"""Regression coverage for durable state and maintenance transactions."""
+"""Bug checks for saved state and cleanup writes."""
 
 import asyncio
 import contextlib

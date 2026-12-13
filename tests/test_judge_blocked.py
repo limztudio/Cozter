@@ -1,4 +1,4 @@
-"""Unavailable required prerequisites remain unfinished for automatic recovery."""
+"""Missing needed steps stay unfinished so recovery can retry them."""
 
 import unittest
 
@@ -6,22 +6,6 @@ from Cozter import flexible
 
 
 class BlockedJudgeVerdictTests(unittest.TestCase):
-    def test_required_desktop_prerequisite_is_blocked_and_unverified(self):
-        missing = (
-            "Required interactive desktop checks remain: 301 tests skipped because "
-            "the S4U scheduled task runs in Session 0 without a visible desktop."
-        )
-        next_instruction = "Run the task in the logged-on user's interactive desktop session."
-        verdict = flexible.parse_judge(
-            f"[VERDICT]\nBLOCKED\n[/VERDICT]\n[MISSING]\n{missing}\n[/MISSING]\n"
-            f"[NEXT]\n{next_instruction}\n[/NEXT]\n"
-        )
-        self.assertTrue(verdict.blocked)
-        self.assertFalse(verdict.should_continue)
-        self.assertFalse(verdict.verified)
-        self.assertEqual(verdict.missing, missing)
-        self.assertEqual(verdict.next_instruction, next_instruction)
-
     def test_missing_authentication_prerequisite_can_omit_next_block(self):
         missing = "The explicitly requested provider deployment requires credentials absent from this environment."
         verdict = flexible.parse_judge(

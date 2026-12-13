@@ -253,7 +253,7 @@ class SignalReceiveStartupTests(unittest.TestCase):
 
             reconnect_mock = mock.AsyncMock(side_effect=reconnect)
 
-            # Simulate transport closing right after subscribe.
+            # Close transport right after subscribe.
             bot._subscribe_receive = mock.AsyncMock(return_value=41)  # type: ignore[method-assign]
             bot._jsonrpc_connected = mock.Mock(return_value=False)  # type: ignore[method-assign]
             bot._connect_jsonrpc = reconnect_mock  # type: ignore[method-assign]
@@ -271,7 +271,7 @@ class SignalReceiveStartupTests(unittest.TestCase):
 
 class SignalJsonRpcRequestTests(unittest.TestCase):
     def test_writer_failure_consumes_a_simultaneous_reader_error(self) -> None:
-        """EOF and backpressure failure must not leave an unhandled Future."""
+        """EOF and write error must not leave an unhandled Future."""
         async def run() -> None:
             bot = SignalBot([SIGNAL_GROUP_URL], jsonrpc_socket="/tmp/s")
 
@@ -331,7 +331,7 @@ class SignalJsonRpcRequestTests(unittest.TestCase):
 
 class SignalJsonRpcTransportTests(unittest.TestCase):
     def test_tcp_requests_share_a_real_line_delimited_connection(self) -> None:
-        """Exercise framing and responses larger than asyncio's default limit."""
+        """Test line framing and replies larger than asyncio's default limit."""
         async def run() -> None:
             requests: list[dict[str, Any]] = []
             clients: set[asyncio.Task] = set()

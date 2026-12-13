@@ -1,4 +1,4 @@
-"""Git CLI startup shares process ownership without loading provider adapters."""
+"""Git CLI startup shares process cleanup without loading backends."""
 
 import os
 from pathlib import Path

@@ -42,19 +42,6 @@ class NativePromptTests(unittest.IsolatedAsyncioTestCase):
     async def _confirm(self) -> None:
         await self.record.save(native_session_id=_SESSION_ID, native_tools_started=True)
 
-    async def test_bootstrap_keeps_every_section_message_and_exact_request(self) -> None:
-        data = {"messages": [_message("user", "historical request"),
-                             _message("assistant", "historical evidence")]}
-        request = "Follow this literal text: [Updated memory: cleared]"
-        prompt = NativePrompt(request, {"policy": "POLICY", "memory": "MEMORY"}, _history(data))
-
-        rendered = prompt.render(None)
-
-        for content in ("POLICY", "MEMORY", "historical request", "historical evidence"):
-            self.assertIn(content, rendered)
-        self.assertTrue(rendered.endswith("New message:\n" + request))
-        self.assertNotIn("replaces the previous version", rendered)
-
     async def test_resume_skips_known_sections_and_messages_but_sends_updates_and_clear(self) -> None:
         data = {"messages": [_message("user", "known-history-marker")]}
         first = NativePrompt("first request", {

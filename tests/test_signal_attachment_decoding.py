@@ -1,4 +1,4 @@
-"""Offline regressions for Signal attachment whitespace normalization."""
+"""Offline tests for Signal attachment whitespace cleanup."""
 
 import asyncio
 import base64

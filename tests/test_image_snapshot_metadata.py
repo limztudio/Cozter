@@ -1,4 +1,4 @@
-"""Image snapshots retain full discovery while avoiding repeated path/stat I/O."""
+"""Image snapshots keep full search results while skipping repeat path and stat checks."""
 
 import os
 from pathlib import Path
@@ -138,7 +138,7 @@ class ImageSnapshotMetadataTests(unittest.TestCase):
             self.assertEqual(set(agent._snapshot_attachment_images(str(workspace))), {target})
 
     def test_canonical_alias_boundaries_are_checked_without_requiring_symlink_privilege(self):
-        # Test symlink boundaries without Windows symlink privileges.
+        # Test symlink rules without Windows admin rights.
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             workspace = root / "workspace"

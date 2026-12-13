@@ -1,4 +1,4 @@
-"""Tests ensuring slow chat status I/O never blocks agent work or final replies."""
+"""Slow chat status calls never block agent work or final replies."""
 
 import asyncio
 import tempfile
@@ -89,7 +89,7 @@ class StatusLatencyTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(bot.edit_started.is_set())
             self.assertIn("final", bot.sent)
 
-            # Let the background cleanup finish so the test leaves no task.
+            # Finish background cleanup tasks.
             bot.edit_release.set()
             bot.delete_release.set()
             await asyncio.sleep(0.01)

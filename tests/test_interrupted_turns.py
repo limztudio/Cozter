@@ -68,7 +68,6 @@ class InterruptedTurnMemoryTests(unittest.IsolatedAsyncioTestCase):
         session_id: str,
         drive: object,
     ) -> list[asyncio.Task]:
-        """Start a turn, cancel once active, and await its cleanup log tasks."""
         interrupted_log_tasks: list[asyncio.Task] = []
         original_background_task = agent.create_background_task
 

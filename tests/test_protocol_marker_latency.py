@@ -107,7 +107,7 @@ class ProtocolMarkerLatencyTests(unittest.TestCase):
             self.assertEqual(agent.extract_detached_task_requests(text), expected)
 
     def test_incomplete_and_whitespace_heavy_markers_finish_in_killable_process(self):
-        # Run in killable child; allow slow startup headroom.
+        # Run in a child process with extra startup time.
         script = """
 from Cozter import agent
 cases = [

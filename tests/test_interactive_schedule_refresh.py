@@ -1,4 +1,4 @@
-"""Regressions for interactive continuations, schedule origins and safe refresh."""
+"""Tests for interactive runs, schedule workspaces, and safe refresh."""
 
 import asyncio
 from collections import deque

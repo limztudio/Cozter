@@ -1,4 +1,4 @@
-"""Tests for ``updater.fetch_and_pull`` skipping dirty or diverged checkouts (stubbed git)."""
+"""Tests for updater skipping dirty or ahead repos (fake git)."""
 
 import subprocess
 import unittest

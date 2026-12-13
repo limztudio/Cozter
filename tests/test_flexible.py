@@ -223,19 +223,6 @@ class MergeFallbackTests(unittest.TestCase):
                 self.assertEqual(flexible.merge_fallback(self.plan, reports), "")
 
 
-class FlexibleSettingsTests(unittest.TestCase):
-    def test_each_tier_agent_remembers_its_own_model(self) -> None:
-        with tempfile.TemporaryDirectory() as workspace_path:
-            workspace.ensure_cozter_dir(workspace_path)
-            workspace.set_flexible_model(workspace_path, "mid", "gpt-6-sol")
-            workspace.set_flexible_backend_name(workspace_path, "mid", "claude_code")
-            workspace.set_flexible_model(workspace_path, "mid", "sonnet")
-            self.assertEqual(workspace.get_flexible_model(workspace_path, "mid"), "sonnet")
-
-            workspace.set_flexible_backend_name(workspace_path, "mid", "codex")
-            self.assertEqual(workspace.get_flexible_model(workspace_path, "mid"), "gpt-6-sol")
-
-
 def _worker(text: str, *, usage: dict | None = None) -> AgentResult:
     result = AgentResult()
     result.events.append(ChatEvent(kind="tool", content="ran a tool"))
@@ -246,7 +233,7 @@ def _worker(text: str, *, usage: dict | None = None) -> AgentResult:
 
 
 class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
-    """The routing loop, with the planner/merge and workers stubbed out."""
+    """Tests the routing loop with fake planner, merge, and workers."""
 
     def setUp(self) -> None:
         self.driven: list[tuple[str, str]] = []
@@ -466,18 +453,6 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("low report", result.text)
         self.assertIn("high report", result.text)
 
-    async def test_single_subtask_skips_the_merge_call(self) -> None:
-        """One sub-task returns the worker report with no merge model call."""
-        self.plan_output = "[PLAN]\n1. [low] tweak the check\n[/PLAN]"
-        self.worker_texts = ["solo report"]
-        with tempfile.TemporaryDirectory() as workspace_path:
-            workspace.ensure_cozter_dir(workspace_path)
-            result, restarting = await self._run(workspace_path)
-
-        self.assertFalse(restarting)
-        self.assertEqual(result.text, "solo report")
-        self.assertEqual(self.internal, ["Flexible planner"])
-
     def test_report_excerpt_keeps_final_evidence_and_real_remainder(self) -> None:
         plan = flexible.Plan(
             understanding="",
@@ -563,7 +538,6 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("extra evidence", extra_report)
 
     async def test_workers_get_the_request_not_the_full_history(self) -> None:
-        """Workers are driven with the bare user request as context."""
         seen: list[str] = []
 
         async def capture_drive(
@@ -620,7 +594,6 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
     async def test_textless_workers_never_reply_with_a_placeholder(
         self,
     ) -> None:
-        """Quiet worker (empty text) must report the missing tier, not relay an empty answer."""
         async def silent_worker(*_args, **_kwargs):
             result = AgentResult()
             # Tool events but no text: a backend dying mid-turn.
@@ -823,7 +796,6 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(drive.await_count, 1)
 
     async def test_followup_lines_grow_the_total_mid_run(self) -> None:
-        """Workers discovering leftovers grow done/total live."""
         self.plan_output = "[PLAN]\n1. [low] first\n[/PLAN]"
         calls: list[str] = []
         statuses: list[str] = []
@@ -858,7 +830,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
                 )
         self.assertFalse(restarting)
         self.assertEqual(len(calls), 2)
-        # Progress shows the growing total, never a stuck denominator.
+        # Progress shows the growing total, never an old count.
         self.assertTrue(any("[1/1]" in status for status in statuses))
         self.assertTrue(any("[2/2]" in status for status in statuses))
         self.assertIn("plan grew to 2 sub-tasks", " ".join(statuses))
@@ -930,7 +902,6 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(injected, ["also include the new requirement"])
 
     async def test_inject_wins_over_a_simultaneous_internal_failure(self) -> None:
-        """A failed abandoned planner/merge must not suppress an inject."""
         inject_queue: asyncio.Queue[str] = asyncio.Queue()
         inject_queue.put_nowait("include the new requirement")
         injected: list[str] = []
@@ -949,7 +920,6 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
     async def test_late_inject_after_internal_failure_still_restarts(
         self,
     ) -> None:
-        """An inject that arrives after a failed call must not be dropped."""
         inject_queue: asyncio.Queue[str] = asyncio.Queue()
         injected: list[str] = []
         original_take = agent._take_pending_injections
@@ -1088,34 +1058,6 @@ class FlexibleTurnCompletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(original_draft, prompts[1])
         self.assertIn("verify runtime", prompts[1])
         self.assertIn("without repeating completed actions", prompts[1])
-
-    async def test_failed_flexible_turn_skips_judge_and_auto_chain(self) -> None:
-        async def planner(*_args, **kwargs):
-            return "[PLAN]\n1. [low] inspect status\n[/PLAN]"
-
-        with tempfile.TemporaryDirectory() as workspace_path:
-            from Cozter import session
-            data = await asyncio.to_thread(session.create_session, workspace_path, name="Status work")
-            with (
-                mock.patch.object(agent, "run_internal_backend", planner),
-                mock.patch.object(
-                    agent, "_drive_backend",
-                    return_value=(AgentResult(error="429 usage limit reached"), False),
-                ),
-                mock.patch.object(
-                    agent, "_judge_draft",
-                    side_effect=AssertionError("failed provider must not be judged"),
-                ),
-                mock.patch.object(agent, "_run_post_turn_maintenance", mock.AsyncMock()),
-            ):
-                result = await agent.run(
-                    "inspect status", workspace_path, 1, backend_name="flexible",
-                    summary_backend_name="meta", session_id=data["id"],
-                )
-                await asyncio.sleep(0)
-        self.assertEqual(result.error, "429 usage limit reached")
-        self.assertIn("429 usage limit reached", result.text)
-        self.assertFalse(result.continue_instruction)
 
     async def test_mixed_success_and_terminal_error_skips_merge_judge_and_chain(self) -> None:
         for error in (

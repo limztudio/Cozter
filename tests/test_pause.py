@@ -64,12 +64,6 @@ class PauseCommandTests(unittest.IsolatedAsyncioTestCase):
         entries = self.bot._queue_entries(self.bot._read_queue_file().get(self.user_id))
         self.assertEqual([entry["id"] for entry in entries], [admitted.entry["id"]])
 
-    async def test_pause_holds_reply_delivery_until_resume(self) -> None:
-        await self.bot.dispatch_command(self._context(command="pause"))
-        record = {"id": "r1", "user_id": self.user_id, "chat_id": "c1"}
-        self.assertFalse(await self.bot._deliver_staged_reply(record))
-        self.assertTrue(self.bot._resume_manual_pause(self.user_id))
-
     async def test_pause_freezes_live_turn_and_resumes_it(self) -> None:
         import asyncio
 

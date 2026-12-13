@@ -1,4 +1,4 @@
-"""Git read pages preserve UTF-8 coverage without retaining whole patches."""
+"""Git pages keep UTF-8 text intact without holding full diffs."""
 
 import asyncio
 import os

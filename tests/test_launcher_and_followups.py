@@ -1,4 +1,4 @@
-"""Tests for launcher args and flexible orchestration limits."""
+"""Tests for launcher args and flexible worker limits."""
 
 import re
 import tempfile

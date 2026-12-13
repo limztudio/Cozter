@@ -1,4 +1,4 @@
-"""Selective discovery avoids filesystem work without changing containment."""
+"""Filtered file search skips extra work while keeping path limits."""
 
 import os
 from pathlib import Path
@@ -45,7 +45,7 @@ class DiscoveryOptimizationTests(unittest.TestCase):
         })
         resolved = [os.fspath(call.args[0]) for call in resolve.call_args_list]
         self.assertFalse(any(path.endswith(".txt") for path in resolved))
-        # Workspace/root once, then one candidate/root check per match.
+        # Check root once, then one file and root check per match.
         self.assertLessEqual(len(resolved), 2 + 2 * len(found))
 
     def test_real_symlinks_preserve_internal_selection_and_external_labels(self) -> None:

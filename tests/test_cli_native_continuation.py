@@ -68,7 +68,7 @@ class NativeCliContinuationTests(unittest.IsolatedAsyncioTestCase):
     async def confirm_native(self, module, backend, record, native_id=_SESSION_ID):
         if module is copilot:
             native_id = record.get("native_candidate_session_id")
-            # Use CLI persistence layout, not real user home.
+            # Use the CLI save folder layout, not real user home.
             (record.directory / "copilot-home" / "session-state" / native_id).mkdir(parents=True)
         backend.parse_event(self.started_event(module, native_id), AgentResult())
         await record.flush()

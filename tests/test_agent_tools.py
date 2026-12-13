@@ -55,7 +55,7 @@ class AgentToolHelperTests(unittest.TestCase):
             coerce_int_arg(float("inf"), default=10, minimum=1, maximum=20),
             10,
         )
-        # No silent bool/fraction coerce; integral floats still coerce.
+        # Reject bools and decimal floats; whole floats become ints.
         self.assertEqual(
             coerce_int_arg(True, default=10, minimum=1, maximum=20),
             10,
@@ -121,7 +121,7 @@ class AgentToolHelperTests(unittest.TestCase):
         asyncio.run(run())
 
     def test_path_glob_handles_many_repeated_globstars(self) -> None:
-        """Repeated ``**`` patterns must not cause exponential matching."""
+        """Repeated ``**`` patterns must not cause slow backtracking."""
         path = "/".join([*(f"part{part_index}" for part_index in range(40)), "target.py"])
         pattern = "/".join([*("**" for _ in range(40)), "target.py"])
 
@@ -280,7 +280,7 @@ class MoveFileToolTests(unittest.TestCase):
     def test_move_does_not_clobber_a_destination_created_after_preflight(
         self,
     ) -> None:
-        """A concurrent destination must win and leave the source intact."""
+        """A racing target file must win and leave the source unchanged."""
         async def run() -> None:
             with tempfile.TemporaryDirectory() as temp_dir:
                 source = os.path.join(temp_dir, "source.txt")
@@ -345,7 +345,7 @@ class MoveFileToolTests(unittest.TestCase):
     def test_move_rolls_back_published_target_when_source_unlink_fails(
         self,
     ) -> None:
-        """Regular files and symlinks keep all-or-nothing move semantics."""
+        """Files and symlinks roll back the target if removing the source fails."""
         for source_kind in ("file", "symlink"):
             with self.subTest(source_kind=source_kind), tempfile.TemporaryDirectory() as temp_dir:
                 source = os.path.join(temp_dir, "source")
@@ -462,7 +462,7 @@ class CopyFileToolTests(unittest.TestCase):
     def test_copy_does_not_clobber_a_destination_created_after_preflight(
         self,
     ) -> None:
-        """A concurrent creator must win instead of being overwritten."""
+        """A file created during the write must win instead of being replaced."""
         async def run() -> None:
             with tempfile.TemporaryDirectory() as temp_dir:
                 source = os.path.join(temp_dir, "source.txt")

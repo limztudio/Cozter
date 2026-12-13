@@ -1,4 +1,4 @@
-"""Whole-job ownership survives malformed optional advice and quoted controls."""
+"""Whole-job owner stays in charge even with bad advice or quoted tags."""
 
 import json
 import unittest

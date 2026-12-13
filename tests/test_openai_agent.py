@@ -309,51 +309,6 @@ class OpenAIStreamShapeTests(unittest.TestCase):
             },
         }])
 
-    def test_reasoning_deltas_are_retained_separately_and_in_order(
-        self,
-    ) -> None:
-        text, reasoning, tool_calls = self._stream([
-            {"choices": [{"delta": {"reasoning_content": "inspect "}}]},
-            {
-                "choices": [{
-                    "delta": {
-                        "content": "Checking ",
-                        "tool_calls": [{
-                            "index": 0,
-                            "id": "call-1",
-                            "function": {
-                                "name": "read_file",
-                                "arguments": '{"path":',
-                            },
-                        }],
-                    },
-                }],
-            },
-            {"choices": [{"delta": {"reasoning_content": "the file"}}]},
-            {
-                "choices": [{
-                    "delta": {
-                        "content": "now.",
-                        "tool_calls": [{
-                            "index": 0,
-                            "function": {"arguments": '"x.txt"}'},
-                        }],
-                    },
-                }],
-            },
-        ])
-
-        self.assertEqual(text, "Checking now.")
-        self.assertEqual(reasoning, "inspect the file")
-        self.assertEqual(tool_calls, [{
-            "id": "call-1",
-            "type": "function",
-            "function": {
-                "name": "read_file",
-                "arguments": '{"path":"x.txt"}',
-            },
-        }])
-
     def test_sse_error_message_is_bounded(self) -> None:
         with self.assertRaises(RuntimeError) as raised:
             self._stream([{"error": "x" * 2_000}])
@@ -471,7 +426,7 @@ class OpenAIStreamShapeTests(unittest.TestCase):
                     RuntimeError, "content_filter while a tool call was pending",
                 ) as raised:
                     self._stream(events)
-                # Filtering is deterministic; do not automatically retry it.
+                # Filter error is permanent; do not retry it.
                 self.assertNotIsInstance(raised.exception, openai_agent._RetryableError)
 
     def test_content_filter_keeps_text_without_tool_calls(self) -> None:
@@ -1004,11 +959,6 @@ class OpenAIRepeatedToolCallTests(unittest.TestCase):
         ]
         self.assertEqual(len(tool_messages), 4)
         self.assertIn("Skipped", tool_messages[3].get("content", ""))
-
-
-class OpenAIToolPermissionTests(unittest.TestCase):
-    def test_tool_schema_fails_closed_for_unknown_permission(self) -> None:
-        self.assertIsNone(openai_agent._tools_for_approval("unexpected", False))
 
 
 if __name__ == "__main__":

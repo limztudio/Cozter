@@ -1,4 +1,4 @@
-"""Bounded discovery reuses its canonical root while resolving every target."""
+"""Bounded discovery reuses its real root while resolving every target."""
 
 import os
 from pathlib import Path

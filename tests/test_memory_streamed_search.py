@@ -1,4 +1,4 @@
-"""Memory discovery pages retain ordering and counts without all transcripts."""
+"""Memory pages keep order and counts without loading all files."""
 
 import json
 import os
@@ -133,7 +133,7 @@ class StreamedMemorySearchTests(unittest.IsolatedAsyncioTestCase):
             directory = Path(temp_dir, ".cozter", "sessions")
             _write_session(directory, "aaaaaaaa1111", name="Timestamp fixture", summary="needle original")
             path = directory / "aaaaaaaa1111.json"
-            # Set fixed utime and patch fstat to mimic Windows ctime mismatch.
+            # Fix file times and fake fstat to copy Windows ctime drift.
             os.utime(path, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
             original_fstat = os.fstat
             path_ctime = path.stat().st_ctime_ns

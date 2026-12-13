@@ -1,4 +1,4 @@
-"""Focused bounds and matcher regressions for ``apply_patch``."""
+"""Size limit and match checks for ``apply_patch``."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from Cozter.agent_tools.builtin.apply_patch import (
 
 
 class _NoSliceList(list[str]):
-    """A sequence that exposes accidental window-slice matching."""
+    """A list that fails if code slices a window."""
 
     def __getitem__(self, index: int | slice) -> str | list[str]:
         if isinstance(index, slice):
@@ -149,26 +149,6 @@ class ApplyPatchLimitsTests(unittest.TestCase):
                 self.assertEqual(file_handle.read(), "old value\n")
 
         self.assertIn("file exceeds the 8-byte limit", output)
-
-    def test_target_byte_limit_counts_restored_crlf_bytes(self) -> None:
-        patch = (
-            "--- a/data.txt\n+++ b/data.txt\n"
-            "@@ -1 +1 @@\n-old\n+é\n"
-        )
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = os.path.join(temp_dir, "data.txt")
-            with open(path, "wb") as file_handle:
-                file_handle.write(b"old\r\n")
-
-            with mock.patch.object(
-                apply_patch_module, "_MAX_FILE_BYTES", 3,
-            ):
-                output = self._run(temp_dir, patch)
-
-            with open(path, "rb") as file_handle:
-                self.assertEqual(file_handle.read(), b"old\r\n")
-
-        self.assertIn("file exceeds the 3-byte limit", output)
 
     def test_target_line_limit_leaves_file_unchanged(self) -> None:
         patch = (

@@ -1,4 +1,4 @@
-"""Colony maintenance retains memory projections and owns background writes."""
+"""Colony updates keep memory views and own background writes."""
 
 import asyncio
 import json

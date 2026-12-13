@@ -67,7 +67,7 @@ class AutoTitlingTests(unittest.IsolatedAsyncioTestCase):
                 ))
                 await asyncio.wait_for(started.wait(), timeout=1)
 
-                # Same write a rename performs mid-fallback.
+                # Rename the session mid-call like a user rename.
                 async with workspace.get_lock(workspace_path):
                     await asyncio.to_thread(
                         session.set_session_name, workspace_path, data["id"], "Compaction Title",
@@ -110,7 +110,6 @@ class TruncationBudgetTests(unittest.TestCase):
         body = router_module._build_router_prompt(long_prompt, [], 0)
         user_section = body.split("Existing sessions")[0]
         self.assertIn("…", user_section)
-        # preview block + header + separators.
         self.assertLessEqual(
             len(user_section),
             len("User message:\n")

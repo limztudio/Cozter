@@ -1,4 +1,4 @@
-"""Antigravity native receipts survive handoffs, failures and interruption."""
+"""Antigravity native state survives switches, failures, and cancels."""
 
 import asyncio
 import json

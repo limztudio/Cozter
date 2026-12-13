@@ -1,4 +1,4 @@
-"""Redirected plugin output remains UTF-8 on Windows and other locales."""
+"""Redirected plugin output stays UTF-8 on Windows and other setups."""
 
 from contextlib import redirect_stderr, redirect_stdout
 import io

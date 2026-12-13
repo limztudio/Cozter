@@ -1,4 +1,4 @@
-"""Concurrency coverage for automatic session compaction."""
+"""Tests for session compaction running with other work."""
 
 import asyncio
 import os
@@ -12,7 +12,7 @@ from Cozter import colony, compaction, session, workspace
 
 class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
     async def _consolidation_prompt(self, workspace_path: str, output: str) -> str:
-        """Apply a mocked consolidation and return its captured input."""
+        """Run a fake colony pass and return the prompt sent."""
         with mock.patch.object(
             colony, "run_internal_backend", new=mock.AsyncMock(return_value=output),
         ) as run_consolidate:
@@ -368,7 +368,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
     async def test_known_context_window_compacts_before_message_interval(
         self,
     ) -> None:
-        """A known capacity drives compaction even below /compact's fallback."""
+        """A known window runs compaction even below the message limit."""
         async def fake_compact(*_args, **_kwargs):
             return ("s" * 100, [], None, 6)
 
@@ -475,7 +475,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
         configured.assert_called_once_with("known", "default-model")
 
     async def test_known_context_window_also_respects_history_budget(self) -> None:
-        """/context remains a guard before raw history would be truncated."""
+        """History budget still triggers compaction before history is cut."""
         backend = SimpleNamespace(
             context_window_tokens=lambda _model: 1_000_000,
         )
@@ -510,7 +510,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(trigger[0], "history_chars")
 
     async def test_oversized_history_keeps_messages_not_sent_to_summary(self) -> None:
-        """A budgeted compaction may trim only the prefix it actually saw."""
+        """Compaction may drop only the old messages it actually read."""
         async def fake_summary(*_args, **_kwargs) -> str:
             return "[SUMMARY]\n" + ("s" * 100) + "\n[/SUMMARY]"
 
@@ -569,7 +569,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_oversized_first_message_makes_lossless_progress(self) -> None:
-        """Applied compaction retains every unseen oversized-message suffix."""
+        """Compaction keeps the unseen end of a huge message."""
         async def fake_summary(*_args, **_kwargs) -> str:
             return "[SUMMARY]\n" + ("s" * 100) + "\n[/SUMMARY]"
 
@@ -661,7 +661,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved["messages"][1:], later_messages)
 
     async def test_oversized_message_keeps_concurrently_appended_turn(self) -> None:
-        """Replacing an oversized prefix must preserve a foreground append."""
+        """Trimming a huge message must keep a message added mid-call."""
         started = asyncio.Event()
         release = asyncio.Event()
 
@@ -719,7 +719,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved["compacted_count"], 0)
 
     async def test_oversized_previous_summary_shrinks_without_losing_unseen_text(self) -> None:
-        """Oversized summary input can shrink while unseen evidence survives."""
+        """A huge summary can shrink while unseen text stays saved."""
         async def fake_summary(*_args, **_kwargs) -> str:
             return "[SUMMARY]\n" + ("s" * 100) + "\n[/SUMMARY]"
 
@@ -765,7 +765,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(compacted["messages"]), 5)
 
     async def test_colony_can_retire_items_when_sessions_are_empty(self) -> None:
-        """Empty session memory is still evidence for a colony reconciliation."""
+        """An empty session still lets colony clear old shared facts."""
         with tempfile.TemporaryDirectory() as workspace_path:
             data = await asyncio.to_thread(session.create_session, workspace_path, name="Retired Topic")
             await asyncio.to_thread(colony.set_items, workspace_path, ["A stale shared fact."])
@@ -778,7 +778,7 @@ class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(colony.get_items(workspace_path), [])
 
     async def test_colony_oversized_existing_state_still_includes_sessions(self) -> None:
-        """Existing memory cannot consume the whole consolidation budget."""
+        """Old shared facts cannot crowd out session facts from the prompt."""
         with tempfile.TemporaryDirectory() as workspace_path:
             data = await asyncio.to_thread(session.create_session, workspace_path, name="Current Topic")
             loaded = session.load_session(workspace_path, data["id"])

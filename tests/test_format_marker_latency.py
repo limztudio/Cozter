@@ -1,4 +1,4 @@
-"""Formatting marker collisions preserve text without quadratic searches."""
+"""Formatting marker collisions keep text without slow rescans."""
 
 from pathlib import Path
 import subprocess
@@ -24,7 +24,7 @@ class FormatMarkerLatencyTests(unittest.TestCase):
                          prefix + " *bold* and _italic_")
 
     def test_large_collision_runs_finish_in_a_killable_process(self):
-        # Bound old quadratic case in a killable child process.
+        # Run the old slow case in a child process with a timeout.
         code = textwrap.dedent("""
             from Cozter.backends_bot.formatting import render_inline_code
             from Cozter.backends_bot.slack import _mrkdwn_prose

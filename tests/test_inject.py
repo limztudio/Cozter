@@ -43,7 +43,6 @@ class InjectCommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_inject_queues_followup_once_final_reply_delivery_starts(
         self,
     ) -> None:
-        """Queue a late inject as a follow-up instead of dropping it."""
         async def completed_run(*_args, **_kwargs) -> AgentResult:
             return AgentResult(events=[
                 ChatEvent(kind="text", content="final reply"),
@@ -114,7 +113,6 @@ class InjectCommandTests(unittest.IsolatedAsyncioTestCase):
 
 class InjectAckBoundTests(unittest.IsolatedAsyncioTestCase):
     async def test_inject_ack_is_bounded_when_send_hangs(self) -> None:
-        """A slow ack send must not stall /inject past the ack timeout."""
         import time
 
         from Cozter.backends_bot import base as bot_base

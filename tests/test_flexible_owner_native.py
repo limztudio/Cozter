@@ -1,4 +1,4 @@
-"""Initial specialists and persistent owners retain separate native CLI lanes."""
+"""Initial helpers and main owners keep separate native CLI sessions."""
 
 import asyncio
 import unittest
@@ -238,7 +238,7 @@ class FlexibleOwnerNativeTests(native_fixture.FlexibleNativeSessionsMixin, unitt
         self.assertEqual(partial.continuation_reason, "judge_limit")
         owner = self.attempts[-1]
 
-        # Seed old polluted owner_request to test cleanup.
+        # Save old extra text in owner_request to test cleanup.
         folded_original = original + "\n\n[Added while working]:\nADDED-NOTE"
         polluted_owner_request = (
             original

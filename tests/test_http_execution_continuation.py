@@ -48,7 +48,7 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
 
         async def execute(name, args, *unused):
             if name == "write_file":
-                # The call intent must already exist durably before mutation.
+                # Save the tool call before running the write.
                 self.assertEqual(
                     record.values["http_messages"][-1]["tool_calls"][0]["id"],
                     "write",

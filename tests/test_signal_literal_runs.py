@@ -1,4 +1,4 @@
-"""Literal prose runs retain exact Signal body, spans, and rich chunks."""
+"""Plain text runs keep exact Signal body, spans, and rich chunks."""
 
 import hashlib
 import json

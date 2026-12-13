@@ -1,4 +1,4 @@
-"""Signal send diagnostics correlate acknowledgments without storing message text."""
+"""Signal send logs track replies without saving message text."""
 
 import asyncio
 import unittest

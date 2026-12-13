@@ -1,4 +1,4 @@
-"""A corrupt memory file must not hide the other durable records."""
+"""A broken memory file must not hide other saved records."""
 
 import asyncio
 import json

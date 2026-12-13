@@ -1,4 +1,4 @@
-"""Malformed generated calls retry before tools; old poison is retained as audited history."""
+"""Bad tool calls retry before running tools; old bad data stays marked in history."""
 
 import asyncio
 import copy

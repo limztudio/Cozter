@@ -1,4 +1,4 @@
-"""Tests for bot recovery and lifecycle error handling."""
+"""Bot recovery and shutdown error checks."""
 
 from types import SimpleNamespace
 import asyncio

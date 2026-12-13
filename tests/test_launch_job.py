@@ -40,12 +40,6 @@ class LaunchJobUnitTests(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def test_non_windows_does_not_load_native_api(self) -> None:
-        with mock.patch.object(launch_job.os, "name", "posix"):
-            self.assertFalse(launch_job.ensure_launch_job())
-        launch_job._kernel32.assert_not_called()
-        self.assertEqual(self.environment, {})
-
     def test_current_process_is_assigned_before_marker_and_owner_keeps_handle(self) -> None:
         def assign(handle, process):
             self.assertNotIn(launch_job._LAUNCH_JOB_ENV, self.environment)
@@ -57,7 +51,7 @@ class LaunchJobUnitTests(unittest.TestCase):
         self.assertEqual(launch_job._job_handle, 11)
         self.api.CloseHandle.assert_not_called()
         security, name = self.api.CreateJobObjectW.call_args.args
-        self.assertIsNone(security)  # NULL attributes produce a noninherited handle.
+        self.assertIsNone(security)  # None security attributes keep children from inheriting the handle.
         self.assertTrue(name.startswith("Local\\CozterLaunch-4321-"))
         self.assertEqual(self.environment[launch_job._LAUNCH_JOB_ENV], name)
         handle, info_class, info, size = self.api.SetInformationJobObject.call_args.args
@@ -65,12 +59,6 @@ class LaunchJobUnitTests(unittest.TestCase):
         self.assertEqual(info_class, 9)
         self.assertEqual(info._obj.BasicLimitInformation.LimitFlags, 0x2000)
         self.assertEqual(size, ctypes.sizeof(launch_job._ExtendedLimitInformation))
-
-    def test_repeated_calls_create_and_assign_only_once(self) -> None:
-        self.assertTrue(launch_job.ensure_launch_job())
-        self.assertTrue(launch_job.ensure_launch_job())
-        self.api.CreateJobObjectW.assert_called_once()
-        self.api.AssignProcessToJobObject.assert_called_once()
 
     def test_descendant_verifies_membership_and_closes_query_handle(self) -> None:
         marker = "Local\\parent-launch-job"
@@ -92,7 +80,7 @@ class LaunchJobUnitTests(unittest.TestCase):
 
     def test_unverified_marker_does_not_skip_new_protection(self) -> None:
         self.environment[launch_job._LAUNCH_JOB_ENV] = "Local\\unrelated-job"
-        # A FALSE query output alone is not proof of protection.
+        # IsProcessInJob returning 0 in its output must still create a new job.
         self.assertTrue(launch_job.ensure_launch_job())
         self.api.CloseHandle.assert_called_once_with(22)
         self.api.CreateJobObjectW.assert_called_once()

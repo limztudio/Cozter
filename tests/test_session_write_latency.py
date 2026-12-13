@@ -1,4 +1,4 @@
-"""Durable session writes stay off-loop and retain ownership after /stop."""
+"""Session writes run off the loop and finish safely after /stop."""
 
 import asyncio
 import contextvars

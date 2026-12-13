@@ -1,4 +1,4 @@
-"""Pure calculator CPU work does not occupy the asynchronous tool dispatcher."""
+"""Slow calculator work does not block the async tool runner."""
 
 import asyncio
 import threading
@@ -28,7 +28,6 @@ class CalculatorResponsivenessTests(unittest.IsolatedAsyncioTestCase):
             task = asyncio.create_task(calculator.CalculatorTool().run(".", {"expression": "3 + 4"}))
             try:
                 self.assertTrue(await asyncio.wait_for(asyncio.to_thread(entered.wait, 1), 2))
-                # This callback must run before the held computation completes.
                 progressed = asyncio.Event()
                 asyncio.get_running_loop().call_soon(progressed.set)
                 await asyncio.wait_for(progressed.wait(), 1)

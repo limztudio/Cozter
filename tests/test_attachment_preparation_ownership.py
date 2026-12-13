@@ -1,4 +1,4 @@
-"""Explicit attachment copies yield the loop while retaining delivery ownership."""
+"""External file copies do not block the loop and keep task ownership."""
 
 import asyncio
 import tempfile

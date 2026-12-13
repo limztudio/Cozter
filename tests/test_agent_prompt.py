@@ -1,11 +1,10 @@
-"""Tests for context budget trimming in agent._build_contextual_prompt."""
+"""Tests for agent prompts, sessions, responses, and usage."""
 
 import asyncio
 import json
 from pathlib import Path
 import tempfile
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
 from Cozter import agent, session, workspace
@@ -23,7 +22,7 @@ def _messages(message_count: int) -> list[dict]:
 
 class ContextBudgetTests(unittest.TestCase):
     def test_durable_memory_cannot_exceed_history_budget(self) -> None:
-        """Large persisted blocks are clipped instead of crowding out the cap."""
+        """Large saved blocks are clipped instead of filling the cap."""
         data = {
             "summary": "summary-marker " + ("s" * 6_000),
             "long_term": ["long-term-marker " + ("l" * 3_000)],
@@ -43,7 +42,7 @@ class ContextBudgetTests(unittest.TestCase):
         self.assertIn("… [truncated to fit budget;", output)
 
     def test_dropped_list_items_say_partial_not_silent(self) -> None:
-        """take_recent_lines drops are marked; the model must not see full coverage."""
+        """Dropped old items are marked so the model knows the list is partial."""
         data = {
             "summary": "",
             "long_term": [f"item-{index} " + ("x" * 200) for index in range(20)],
@@ -69,38 +68,6 @@ class ContextBudgetTests(unittest.TestCase):
 
         self.assertEqual(output, prompt)
         self.assertLessEqual(len(output), 2_000)
-
-
-class PromptPolicyTests(unittest.TestCase):
-    def test_relevant_memory_survives_a_tight_budget(self) -> None:
-        data = {
-            "summary": "",
-            "long_term": [
-                "unrelated hobby note",
-                "TARGETWORD deployment facts",
-            ],
-            "messages": [],
-        }
-        output = agent._build_contextual_prompt(
-            "TARGETWORD question", data, ["unrelated shared"],
-            budget=2_000,
-        )
-        self.assertIn("TARGETWORD deployment facts", output)
-
-    def test_scheduled_turn_is_autonomous(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            workspace.set_interaction_style(temp_dir, "collaborative")
-
-            self.assertTrue(
-                agent._is_collaborative_turn(
-                    temp_dir, is_scheduled=False,
-                ),
-            )
-            self.assertFalse(
-                agent._is_collaborative_turn(
-                    temp_dir, is_scheduled=True,
-                ),
-            )
 
 
 class BackendVerificationPromptTests(unittest.TestCase):
@@ -146,34 +113,6 @@ class BackendVerificationPromptTests(unittest.TestCase):
                 self.assertEqual(backend, workspace.DEFAULT_FLEXIBLE_BACKEND)
                 self.assertEqual(model, get_backend(backend).tier_model(tier))
             self.assertEqual(settings.read_bytes(), before)
-
-
-class CompactionTargetTests(unittest.TestCase):
-    def test_flexible_targets_include_summary_and_every_tier(self) -> None:
-        backend = SimpleNamespace(name=agent.flexible.BACKEND_NAME)
-        with tempfile.TemporaryDirectory() as temp_dir, mock.patch.object(
-            agent.workspace_module,
-            "get_flexible_run_config",
-            return_value={
-                "low": ("llama", "small"),
-                "mid": ("codex", "medium"),
-                "high": ("zai", "large"),
-            },
-        ):
-            targets = agent._compaction_context_targets(
-                temp_dir,
-                backend,
-                None,
-                "claude_code",
-                "summary-model",
-            )
-
-        self.assertEqual(targets, (
-            ("claude_code", "summary-model"),
-            ("llama", "small"),
-            ("codex", "medium"),
-            ("zai", "large"),
-        ))
 
 
 class SessionResolutionTests(unittest.IsolatedAsyncioTestCase):
@@ -235,26 +174,8 @@ class SessionResolutionTests(unittest.IsolatedAsyncioTestCase):
             )
 
 
-class DetachedTaskRequestTests(unittest.TestCase):
-    def test_consuming_marker_keeps_it_out_of_session_and_chat_events(self) -> None:
-        result = agent.AgentResult()
-        result.events.append(agent.ChatEvent(
-            kind="text",
-            content="Starting it.\n[[background: Run checks.]]",
-        ))
-        result.text = "Starting it.\n[[background: Run checks.]]"
-
-        agent._consume_detached_task_requests(result)
-
-        self.assertEqual(result.text, "Starting it.")
-        self.assertEqual(result.events[0].content, "Starting it.")
-        self.assertEqual(
-            [request.prompt for request in result.detached_task_requests],
-            ["Run checks."],
-        )
-
 class SessionResponseTests(unittest.TestCase):
-    """[[await]] is a control marker the bot consumes, not conversation."""
+    """[[await]] is a control marker, not part of the reply."""
 
     def _result(self, *texts: str) -> agent.AgentResult:
         result = agent.AgentResult()

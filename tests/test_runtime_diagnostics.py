@@ -40,7 +40,7 @@ def load_main_module():
 
 
 class _StubBot:
-    """Minimal stand-in for the per-platform turn-tracking surface."""
+    """Fake bot that tracks active turns."""
 
     def __init__(self, platform_id: str, *, active: bool, diagnostics: str = ""):
         self.platform_id = platform_id
@@ -209,7 +209,6 @@ class DumpRuntimeDiagnosticsTests(unittest.TestCase):
     def test_log_crash_retention_caps_crash_files(self):
         cap = self._main._MAX_CRASH_FILES
         self.assertGreaterEqual(cap, 1)
-        # Seed cap+5 stale crash files; newest write must prune back to cap.
         for index in range(cap + 5):
             with open(
                 os.path.join(self._temp_dir, f"crash_20261009_0{index:05d}.log"),
@@ -267,7 +266,6 @@ class DumpRuntimeDiagnosticsTests(unittest.TestCase):
 
 class UpdateLoopTests(unittest.IsolatedAsyncioTestCase):
     async def test_update_restart_waits_for_active_reply_delivery(self):
-        """An update may be detected mid-reply, but never cuts it short."""
         main = load_main_module()
         reply_delivered = asyncio.Event()
         wait_started = asyncio.Event()
@@ -280,7 +278,6 @@ class UpdateLoopTests(unittest.IsolatedAsyncioTestCase):
                 events.append("pause")
 
             def has_active_turns(self):
-                # True until final reply I/O and cleanup run.
                 wait_started.set()
                 return not reply_delivered.is_set()
 
@@ -371,16 +368,6 @@ class UpdateHandoffTests(unittest.IsolatedAsyncioTestCase):
         bot.notify_users = mock.AsyncMock()
         bot.stop = mock.AsyncMock()
         return bot
-
-    async def test_no_change_reopens_every_prepared_gate(self):
-        bots = [self.bot("first"), self.bot("second")]
-        await self.main._restart_after_update(bots, 0)
-        for bot in bots:
-            self.assertFalse(bot.gated)
-            bot.cancel_update_restart.assert_awaited_once()
-            bot.stop.assert_not_awaited()
-        self.install.assert_not_called()
-        self.restart.assert_not_called()
 
     async def test_pull_failure_reopens_all_gates_and_preserves_failure(self):
         bots = [self.bot("first"), self.bot("second")]

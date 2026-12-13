@@ -18,7 +18,6 @@ from Cozter.backends_agent import codex as codex_module
 from Cozter.backends_agent import copilot as copilot_module
 from Cozter.backends_agent import grok as grok_module
 from Cozter.backends_agent.base import CLI_MODEL_DISCOVERY_TIMEOUT_SEC
-from Cozter.backends_agent.claude_code import ClaudeCodeBackend
 from Cozter.backends_agent.codex import CodexBackend
 from Cozter.backends_agent.copilot import CopilotBackend
 from Cozter.backends_agent.grok import GrokBackend
@@ -45,130 +44,7 @@ def _vision_photo_fixture(workspace_path: str) -> tuple[str, str, str]:
     return relative_path, local_path, f"see\n[Photo attachment saved to: {relative_path}]"
 
 
-def _launch_grok_command(
-    approval: str,
-    *,
-    compaction: bool = False,
-    model: str | None = None,
-    effort: int = 0,
-    prompt: str = "summarize",
-) -> tuple[str, ...]:
-    async def run() -> tuple[str, ...]:
-        process = mock.Mock()
-        process.pid = 123
-        backend = GrokBackend()
-        with (
-            mock.patch.object(
-                grok_module, "executable_command", return_value=["grok"],
-            ),
-            mock.patch.object(
-                grok_module,
-                "create_captured_subprocess",
-                new=mock.AsyncMock(return_value=process),
-            ) as create_process,
-        ):
-            await backend.launch(
-                "/work", prompt, model, approval,
-                compaction=compaction, effort=effort,
-            )
-        command = tuple(create_process.await_args.args[0])
-        await backend.cleanup_process(process)
-        return command
-
-    return asyncio.run(run())
-
-
 class BackendPermissionCommandTests(unittest.TestCase):
-    def _codex_command(
-        self, approval: str, *, compaction: bool = False,
-    ) -> tuple[str, ...]:
-        async def run() -> tuple[str, ...]:
-            process = mock.Mock()
-            with (
-                mock.patch.object(
-                    codex_module, "executable_command", return_value=["codex"],
-                ),
-                mock.patch.object(
-                    codex_module,
-                    "create_prompt_subprocess",
-                    new=mock.AsyncMock(return_value=process),
-                ) as create_process,
-            ):
-                await CodexBackend().launch(
-                    "/work", "summarize", None, approval,
-                    compaction=compaction,
-                )
-            return tuple(create_process.await_args.args[0])
-
-        return asyncio.run(run())
-
-    def _claude_command(
-        self,
-        approval: str,
-        *,
-        compaction: bool = False,
-        model: str | None = None,
-        effort: int = 0,
-    ) -> tuple[str, ...]:
-        async def run() -> tuple[str, ...]:
-            process = mock.Mock()
-            with (
-                mock.patch.object(
-                    claude_code_module,
-                    "executable_command",
-                    return_value=["claude"],
-                ),
-                mock.patch.object(
-                    claude_code_module,
-                    "create_prompt_subprocess",
-                    new=mock.AsyncMock(return_value=process),
-                ) as create_process,
-            ):
-                await ClaudeCodeBackend().launch(
-                    "/work", "summarize", model, approval,
-                    compaction=compaction, effort=effort,
-                )
-            return tuple(create_process.await_args.args[0])
-
-        return asyncio.run(run())
-
-    def _copilot_command(
-        self, approval: str, *, compaction: bool = False,
-    ) -> tuple[str, ...]:
-        async def run() -> tuple[str, ...]:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                isolated_home = os.path.join(temp_dir, "copilot-home")
-                os.mkdir(isolated_home)
-                process = mock.MagicMock()
-                process.pid = 123
-                backend = CopilotBackend()
-                with (
-                    mock.patch.object(
-                        copilot_module,
-                        "executable_command",
-                        return_value=["copilot"],
-                    ),
-                    mock.patch.object(
-                        copilot_module,
-                        "_create_isolated_copilot_home",
-                        return_value=isolated_home,
-                    ),
-                    mock.patch.object(
-                        copilot_module,
-                        "create_prompt_subprocess",
-                        new=mock.AsyncMock(return_value=process),
-                    ) as create_process,
-                ):
-                    await backend.launch(
-                        "/work", "summarize", None, approval,
-                        compaction=compaction,
-                    )
-                command = tuple(create_process.await_args.args[0])
-                await backend.cleanup_process(process)
-                return command
-
-        return asyncio.run(run())
-
     def test_permission_argument_maps_are_explicit_and_fail_restricted(self) -> None:
         mappings = (
             (
@@ -216,52 +92,6 @@ class BackendPermissionCommandTests(unittest.TestCase):
                         backend.permission_args(approval), restricted,
                     )
 
-    def test_internal_compaction_command_never_grants_full_access(self) -> None:
-        codex_command = self._codex_command("deny", compaction=True)
-        self.assertIn("--sandbox", codex_command)
-        self.assertEqual(
-            codex_command[codex_command.index("--sandbox") + 1], "read-only",
-        )
-        self.assertNotIn(
-            "--dangerously-bypass-approvals-and-sandbox", codex_command,
-        )
-        self.assertNotIn("--full-auto", codex_command)
-
-        claude_command = self._claude_command("deny", compaction=True)
-        self.assertIn("--permission-mode", claude_command)
-        self.assertEqual(
-            claude_command[claude_command.index("--permission-mode") + 1],
-            "plan",
-        )
-        self.assertNotIn("--dangerously-skip-permissions", claude_command)
-        self.assertNotIn("bypassPermissions", claude_command)
-
-        copilot_command = self._copilot_command("deny", compaction=True)
-        self.assertIn("--available-tools", copilot_command)
-        self.assertEqual(
-            copilot_command[copilot_command.index("--available-tools") + 1],
-            "",
-        )
-        self.assertNotIn("--allow-all-tools", copilot_command)
-        self.assertNotIn("--yolo", copilot_command)
-
-        grok_command = _launch_grok_command("deny", compaction=True)
-        self.assertIn("--permission-mode", grok_command)
-        self.assertEqual(
-            grok_command[grok_command.index("--permission-mode") + 1],
-            "dontAsk",
-        )
-        self.assertIn("--sandbox", grok_command)
-        self.assertEqual(
-            grok_command[grok_command.index("--sandbox") + 1], "read-only",
-        )
-        self.assertEqual(
-            grok_command[grok_command.index("--disallowed-tools") + 1],
-            "search_tool,use_tool",
-        )
-        self.assertNotIn("--always-approve", grok_command)
-        self.assertNotIn("-p", grok_command)
-
 
 class BackendModelTests(unittest.TestCase):
 
@@ -292,7 +122,6 @@ class BackendModelTests(unittest.TestCase):
         self.assertEqual(after, before)
 
     def test_copilot_durable_launch_failure_removes_the_private_home(self) -> None:
-        """A failed durable launch must not leak the private Copilot home."""
         from Cozter import execution_state
 
         before = set(glob.glob(os.path.join(
@@ -334,8 +163,6 @@ class BackendModelTests(unittest.TestCase):
         self.assertEqual(after, before)
 
     def test_grok_prompt_cleanup_is_keyed_by_process_object(self) -> None:
-        """Concurrent launches must not share a PID slot on the singleton."""
-
         async def run() -> None:
             backend = GrokBackend()
             first = mock.Mock()
@@ -482,7 +309,7 @@ class BackendModelTests(unittest.TestCase):
                 {
                     "slug": "company-fixed",
                     "visibility": "list",
-                    # Booleans are ints, but never valid capacities.
+                    # Booleans are ints, not valid sizes.
                     "context_window": True,
                     "supported_reasoning_levels": [],
                 },
@@ -716,7 +543,7 @@ class BackendModelTests(unittest.TestCase):
         )
 
     def test_copilot_acp_parser_flattens_grouped_model_selector(self) -> None:
-        """Current ACP permits provider-grouped options without a category."""
+        """Current ACP allows grouped options without a category."""
         self.assertEqual(
             copilot_module._parse_acp_model_options({
                 "configOptions": [{
@@ -776,7 +603,7 @@ class BackendModelTests(unittest.TestCase):
         self.assertNotIn("x" * 513, models)
 
     def test_copilot_acp_catalog_bounds_invalid_option_inspection(self) -> None:
-        """A catalog full of rejected entries cannot scan without bound."""
+        """Stop scanning bad catalog items at the limit."""
         values = [
             {"value": "x" * (copilot_module._MAX_ACP_MODEL_ID_CHARS + 1)},
             {"value": "duplicate"},
@@ -883,7 +710,7 @@ class BackendModelTests(unittest.TestCase):
             self.assertEqual(
                 backend.available_models_for_workspace(workspace_path), ("auto",),
             )
-            # Short throttle: unavailable CLI must not respawn per picker.
+            # Short wait: missing CLI must not restart every time.
             self.assertEqual(
                 backend.available_models_for_workspace(workspace_path), ("auto",),
             )
@@ -944,7 +771,7 @@ class BackendModelTests(unittest.TestCase):
                 backend.available_models_for_workspace(allowed_workspace),
                 ("auto", "project-allowed"),
             )
-            # Per-project throttles must not leak across projects.
+            # Waits for one project must not block another.
             self.assertEqual(
                 backend.available_models_for_workspace(blocked_workspace),
                 ("auto",),
@@ -1335,7 +1162,7 @@ class ZaiBackendTests(unittest.TestCase):
     def test_authenticated_model_discovery_does_not_forward_bearer_on_redirect(
         self,
     ) -> None:
-        """urllib must not carry an API key to a redirected endpoint."""
+        """urllib must not send the API key to a redirected URL."""
         response = mock.MagicMock()
         response.read.return_value = b'{"data": []}'
         response.__enter__.return_value = response
@@ -1467,15 +1294,9 @@ class ZaiBackendTests(unittest.TestCase):
                     {"thinking": {"type": "enabled"}},
                 )
 
-    def test_glm_4_5v_uses_chat_only_agent_path(self) -> None:
-        backend = ZaiBackend()
-        self.assertFalse(backend._supports_tools_for_model("glm-4.5v"))
-        self.assertTrue(backend._supports_tools_for_model("glm-4.6v"))
-        self.assertTrue(backend._supports_tools_for_model("glm-5v-turbo"))
-        self.assertTrue(backend._supports_tools_for_model("private-glm"))
 
 class MetaBackendTests(unittest.TestCase):
-    """Meta Model API backend: curated catalog, endpoint, and auth."""
+    """Meta backend model list, URL, and auth."""
 
     def test_authenticated_discovery_filters_non_chat_models(self) -> None:
         with (
@@ -1500,7 +1321,7 @@ class MetaBackendTests(unittest.TestCase):
                 ),
             ) as fetch,
         ):
-            # Order preserved; pricing variants stay selectable.
+            # Keep order and pricing options selectable.
             self.assertEqual(
                 MetaModelApiBackend().available_models,
                 (

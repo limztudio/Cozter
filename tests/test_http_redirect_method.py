@@ -1,4 +1,4 @@
-"""Report the method of the response after applying redirect semantics."""
+"""Report the final request method after redirect rules."""
 
 from __future__ import annotations
 

@@ -239,7 +239,7 @@ class FlexibleOwnerErrorReopenTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(resolved_kept[0]["instruction"], "Resolved obligation 22")
             self.assertEqual(resolved_kept[-1]["instruction"], "Resolved obligation 149")
             self.assertEqual([row["instruction"] for row in unresolved_kept], [unresolved_instruction, "New judge obligation"])
-            # 22 dropped rows before delivery frontier 140 -> 140 - 22 = 118.
+            # 22 dropped rows before delivery index 140 -> 140 - 22 = 118.
             self.assertEqual(delivery, 118)
             self.assertLessEqual(delivery, len(kept))
 

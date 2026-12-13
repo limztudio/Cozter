@@ -190,7 +190,7 @@ class AgentProcessCleanupTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "POSIX process group behavior")
     def test_exited_parent_with_inherited_pipes_is_reaped(self) -> None:
-        """A child retaining stdout/stderr must not strand the agent turn."""
+        """A child keeping stdout/stderr must not hang the agent turn."""
         async def run() -> tuple[object, bool, int]:
             with tempfile.TemporaryDirectory() as temp_dir:
                 pid_path = os.path.join(temp_dir, "child.pid")
@@ -425,7 +425,7 @@ class AgentProcessCleanupTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "POSIX process group behavior")
     def test_exited_parent_with_closed_pipes_is_reaped(self) -> None:
-        """A same-group child cannot evade teardown by closing its pipes."""
+        """A same-group child cannot skip cleanup by closing its pipes."""
         async def run() -> tuple[bool, int]:
             with tempfile.TemporaryDirectory() as temp_dir:
                 pid_path = os.path.join(temp_dir, "child.pid")

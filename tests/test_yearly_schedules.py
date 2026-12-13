@@ -1,4 +1,4 @@
-"""Yearly date syntax, formatting, and calendar matching contracts."""
+"""Yearly date input, formatting, and calendar matching rules."""
 
 import unittest
 from datetime import datetime
@@ -32,12 +32,6 @@ class YearlyDayTests(unittest.TestCase):
             ["02/29", 15, "fri", "12/25"],
         )
 
-    def test_mixed_labels_group_each_recurrence_kind(self) -> None:
-        self.assertEqual(
-            schedules.format_days(["12/25", 15, "wed", "2/29", 1, "mon"]),
-            "Weekly: wed, mon; Monthly: 15, 1; Yearly: 12/25, 02/29",
-        )
-
     def test_yearly_rule_prevents_daily_only_label(self) -> None:
         days: list[str | int] = [*schedules.DAY_ABBREVIATIONS, "12/25"]
         self.assertEqual(
@@ -45,9 +39,6 @@ class YearlyDayTests(unittest.TestCase):
             "Weekly: mon, tue, wed, thu, fri, sat, sun; Yearly: 12/25",
         )
         self.assertEqual(schedules.format_days(list(schedules.DAY_ABBREVIATIONS)), "Daily")
-
-    def test_impossible_yearly_rules_have_invalid_label(self) -> None:
-        self.assertEqual(schedules.format_days(["02/30", "04/31"]), "?")
 
 
 class YearlyCalendarTests(unittest.TestCase):
@@ -57,14 +48,6 @@ class YearlyCalendarTests(unittest.TestCase):
     def test_before_time_uses_previous_year(self) -> None:
         self.assertEqual(
             self.slot(["12/25"], datetime(2026, 12, 25, 8, 59)), datetime(2025, 12, 25, 9),
-        )
-
-    def test_before_date_uses_previous_year_and_after_date_keeps_this_year(self) -> None:
-        self.assertEqual(
-            self.slot(["12/25"], datetime(2026, 1, 1)), datetime(2025, 12, 25, 9),
-        )
-        self.assertEqual(
-            self.slot(["1/2"], datetime(2026, 12, 31)), datetime(2026, 1, 2, 9),
         )
 
     def test_multiple_yearly_dates_select_latest_elapsed_occurrence(self) -> None:

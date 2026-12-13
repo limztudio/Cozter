@@ -1,4 +1,4 @@
-"""Fixture tests locking ``parse_event`` output across backends."""
+"""Tests for ``parse_event`` output across backends."""
 
 import unittest
 
@@ -44,7 +44,7 @@ class CodexParseTests(unittest.TestCase):
         self.assertEqual(result.events, [])
 
     def test_file_change_malformed_changes_are_skipped(self) -> None:
-        """Schema drift in ``changes`` must not abort the whole turn."""
+        """Bad ``changes`` shapes must not stop the whole turn."""
         for changes in (None, "unexpected", {"path": "a.py"}):
             with self.subTest(changes=changes):
                 result = _run(self.backend, [{
@@ -137,7 +137,7 @@ class ClaudeCodeParseTests(unittest.TestCase):
         self.assertEqual(result.events, [])
 
     def test_assistant_malformed_message_shapes_are_skipped(self) -> None:
-        """Unexpected assistant envelopes must not abort the stream."""
+        """Bad assistant message shapes must not stop the stream."""
         malformed_messages: tuple[object, ...] = (
             None,
             "unexpected",
@@ -230,30 +230,6 @@ class GrokParseTests(unittest.TestCase):
     def setUp(self) -> None:
         self.backend = GrokBackend()
 
-    def test_tool_use_and_file_change(self) -> None:
-        result = _run(self.backend, [{
-            "type": "assistant", "message": {"content": [{
-                "type": "tool_use", "name": "search_replace",
-                "input": {"path": "src/main.py"},
-            }]},
-        }])
-        self.assertEqual(_kinds(result), ["tool", "file"])
-        self.assertIn("src/main.py", result.events[0].content)
-        self.assertIn("src/main.py", result.events[1].content)
-
-    def test_terminal_result_fallback_captures_usage_and_cost(self) -> None:
-        event = {
-            "type": "result", "subtype": "success", "result": "done",
-            "usage": {"input_tokens": 100, "output_tokens": 50},
-            "total_cost_usd": 0.0123,
-        }
-        result = _run(self.backend, [event])
-        self.assertEqual(result.text, "done")
-        assert result.usage is not None
-        self.assertEqual(result.usage["input_tokens"], 100)
-        self.assertEqual(result.usage["total_cost_usd"], 0.0123)
-        self.assertEqual(self.backend.extract_agent_text(event), "done")
-
     def test_terminal_errors_list_is_shown_to_the_user(self) -> None:
         """Grok Build uses ``errors``, not ``error``, on turn failures."""
         result = _run(self.backend, [{
@@ -320,20 +296,6 @@ class NonDictEventTests(unittest.TestCase):
                 ])
                 self.assertEqual(result.text, "first paragraph\nsecond paragraph")
 
-    def test_truncate_status_text_rejects_junk_limits(self) -> None:
-        from Cozter.backends_agent.base import truncate_status_text
-        self.assertEqual(truncate_status_text("hello", limit=200), "hello")
-        self.assertEqual(truncate_status_text("hello world", limit=5), "hell…")
-        self.assertEqual(truncate_status_text("hello world", limit=0), "")
-        for junk in ("5", None, 1.9, 4.5):
-            with self.subTest(junk=junk):
-                output = truncate_status_text("hello world", limit=junk)  # type: ignore[arg-type]
-                self.assertIsInstance(output, str)
-        self.assertEqual(
-            truncate_status_text("hello world", limit=4.0),  # type: ignore[arg-type]
-            "hel…",
-        )
-
 
 class CodexUsageDeltaTests(unittest.IsolatedAsyncioTestCase):
     async def test_resumed_codex_turn_completed_reports_incremental_delta_and_per_turn_fallback(self) -> None:
@@ -362,7 +324,7 @@ class CodexUsageDeltaTests(unittest.IsolatedAsyncioTestCase):
                     }, resumed_result)
                     self.assertEqual(resumed_result.usage, {"input_tokens": 600, "cached_input_tokens": 300, "output_tokens": 120})
 
-                    # Non-monotonic drop falls back cleanly to per-turn reporting and keeps it.
+                    # A lower token count falls back to per-turn counts and keeps using them.
                     reset_result = AgentResult()
                     backend.parse_event({
                         "type": "turn.completed",

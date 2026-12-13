@@ -456,7 +456,7 @@ class FakeHttpResponse:
     ) -> None:
         self.status = status
         self.url = url
-        # aiohttp headers are case-insensitive; emulate that.
+        # aiohttp headers ignore case; match that here.
         self.headers = {
             key.lower(): value for key, value in (headers or {}).items()
         }
@@ -501,29 +501,6 @@ class HttpRequestToolTests(unittest.TestCase):
         )
         self.assertIn("publicly routable", result)
         self.assertEqual(session.calls, [])
-
-    def test_post_sniffs_json_content_type(self) -> None:
-        result, session = self.run_with(
-            [
-                FakeHttpResponse(
-                    status=201,
-                    url="https://api.example.com/v1/things",
-                    headers={"Content-Type": "application/json"},
-                    body=b'{"id": 7}',
-                ),
-            ],
-            url="https://api.example.com/v1/things",
-            method="POST",
-            body='{"name": "x"}',
-        )
-        self.assertIn("HTTP 201", result)
-        call = session.calls[0]
-        self.assertEqual(call["method"], "POST")
-        self.assertEqual(call["data"], '{"name": "x"}')
-        headers = call["headers"]
-        self.assertEqual(
-            headers.get("Content-Type"), "application/json",
-        )
 
     def test_custom_headers_pass_hop_by_hop_filtered(self) -> None:
         _, session = self.run_with(

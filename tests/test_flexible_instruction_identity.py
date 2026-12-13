@@ -1,4 +1,4 @@
-"""Instruction identities preserve quote semantics without regex retry stalls."""
+"""Task IDs keep quote rules without slow regex retries."""
 
 import itertools
 import json
