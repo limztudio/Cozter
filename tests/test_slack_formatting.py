@@ -115,6 +115,15 @@ class SlackFormattingTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(all(len(chunk) <= 100 for chunk in chunks))
 
+    def test_inline_triple_backtick_line_does_not_open_split_fence(self) -> None:
+        source = "```inline```\n" + ("plain text line\n" * 40)
+
+        chunks = _split_slack_markdown(source, limit=250)
+
+        self.assertGreater(len(chunks), 1)
+        self.assertTrue(all(len(chunk) <= 250 for chunk in chunks))
+        self.assertEqual("".join(chunks), source)
+
 
 class SlackRetryDelayTests(unittest.TestCase):
     def _throttled(self, headers: dict) -> float | None:

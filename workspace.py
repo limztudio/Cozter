@@ -322,8 +322,8 @@ def _load_settings(workspace_path: str) -> dict:
 
 
 def _save_settings(workspace_path: str, settings: dict) -> None:
-    save_json_object(_settings_path(workspace_path), settings)
     path = _settings_path(workspace_path)
+    save_json_object(path, settings)
     _SETTINGS_CACHE.pop(path, None)
 
 

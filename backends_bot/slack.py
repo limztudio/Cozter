@@ -44,8 +44,8 @@ from .base import (
     upload_size_exceeds_limit,
 )
 from .formatting import (
-    FENCE_OPEN_RE, ITALIC_STAR_RE, STRIKE_RE, escape_html_entities,
-    fence_closes, render_fenced_markdown, render_headings_and_bold,
+    ITALIC_STAR_RE, STRIKE_RE, escape_html_entities, fence_closes,
+    match_fence_open, render_fenced_markdown, render_headings_and_bold,
     render_inline_code, unused_format_marker,
 )
 
@@ -173,11 +173,7 @@ async def _call_slack_with_retry(description: str, method, **kwargs):
 
 def _fence_open(line: str) -> tuple[str, str] | None:
     """Return the original opener and marker for a fenced code block."""
-    # Hot path: prefix scan rejects non-fences.
-    stripped = line.lstrip()
-    if not stripped or stripped[0] not in ("`", "~"):
-        return None
-    match = FENCE_OPEN_RE.match(line)
+    match = match_fence_open(line)
     if match is None:
         return None
     return line.strip(), match.group(1)

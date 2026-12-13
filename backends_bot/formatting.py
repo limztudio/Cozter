@@ -75,6 +75,17 @@ def render_inline_code(
     )
 
 
+def match_fence_open(line: str) -> re.Match[str] | None:
+    """Match a code fence opener and reject backtick info text."""
+    stripped = line.lstrip()
+    if not stripped or stripped[0] not in ("`", "~"):
+        return None
+    match = FENCE_OPEN_RE.match(line)
+    if match is None or (match.group(1)[0] == "`" and "`" in match.group(2)):
+        return None
+    return match
+
+
 def fence_closes(line: str, marker: str) -> bool:
     """Whether *line* is a valid close for the active fenced block."""
     if not marker:
@@ -110,10 +121,8 @@ def iter_fenced_markdown(
                 code_lines.append(source_line)
             continue
 
-        opener = FENCE_OPEN_RE.match(source_line)
-        if opener is not None and not (
-            opener.group(1)[0] == "`" and "`" in opener.group(2)
-        ):
+        opener = match_fence_open(source_line)
+        if opener is not None:
             fence_marker = opener.group(1)
             continue
         yield False, [source_line]
