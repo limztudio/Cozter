@@ -57,6 +57,7 @@ class EffortMaximumPolicyTests(unittest.TestCase):
             (claude_code.ClaudeCodeBackend(), "claude-opus-4-6[1m]", "high", "max"),
             (claude_code.ClaudeCodeBackend(), "claude-opus-4-5", None, None),
             (claude_code.ClaudeCodeBackend(), "haiku", None, None),
+            (codex.CodexBackend(), "gpt-6.3-astra", "ultra", "persistent"),
             (codex.CodexBackend(), "gpt-6.1-sol", "max", "ultra"),
             (codex.CodexBackend(), "gpt-5.6-luna", "xhigh", "max"),
             (codex.CodexBackend(), "company-model", "high", "xhigh"),
@@ -105,6 +106,7 @@ class EffortMaximumPolicyTests(unittest.TestCase):
     def test_http_models_send_the_selected_capability_maximum_only_at_100(self) -> None:
         cases = (
             (LlamaBackend(), "local-model", "medium", "high"),
+            (MetaModelApiBackend(), "muse-ember-1.1", "xhigh", "max"),
             (MetaModelApiBackend(), "muse-spark-1.3", "xhigh", "max"),
             (MetaModelApiBackend(), "muse-spark-1.3-contributor", "high", "xhigh"),
             (MetaModelApiBackend(), "muse-spark-1.2", "high", "xhigh"),

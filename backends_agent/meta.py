@@ -35,9 +35,10 @@ class _MetaModelSpec(NamedTuple):
     supports_max: bool
 
 
-# https://dev.meta.ai/docs/models and /docs/reasoning (2026-12-07).
+# https://dev.meta.ai/docs/models and /docs/reasoning (2026-12-14).
 _FALLBACK_MODEL_SPECS = (
     _MetaModelSpec("muse-wonder-1.0", 1_048_576, True),
+    _MetaModelSpec("muse-ember-1.1", 1_048_576, True),
     _MetaModelSpec("muse-ember-1.0", 1_048_576, True),
     _MetaModelSpec("muse-spark-1.3", 1_048_576, True),
     _MetaModelSpec("muse-spark-1.3-contributor", 1_048_576, False),
@@ -88,7 +89,7 @@ class MetaModelApiBackend(CachedOpenAIChatBackend):
         "mid": "muse-spark-1.3",
         "high": "muse-spark-1.3",
     }
-    # Always reasons (no "none"); Wonder and Spark 1.3 also support "max".
+    # Always reasons (no "none"); Wonder, Ember, and Spark 1.3 also support "max".
     effort_levels = ("minimal", "low", "medium", "high", "xhigh", "max")
 
     def effort_levels_for_model(self, model: str | None) -> tuple[str, ...]:

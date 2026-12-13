@@ -54,9 +54,14 @@ class AccountCatalogIdentityTests(unittest.TestCase):
 class MetaReasoningCapabilityTests(unittest.TestCase):
     def test_wonder_max_effort_keeps_only_100_as_maximum(self) -> None:
         backend = MetaModelApiBackend()
-        for model in ("muse-wonder-1.0", " MUSE-WONDER-1.0 "):
+        for model in (
+            "muse-wonder-1.0",
+            " MUSE-WONDER-1.0 ",
+            "muse-ember-1.1",
+            " MUSE-EMBER-1.1 ",
+        ):
             with self.subTest(model=model):
-                self.assertIn("muse-wonder-1.0", meta_module._FALLBACK_MODELS)
+                self.assertIn(model.strip().lower(), meta_module._FALLBACK_MODELS)
                 self.assertEqual(backend.context_window_tokens(model), 1_048_576)
                 self.assertEqual(
                     backend._effort_fields(99, model), {"reasoning_effort": "xhigh"},
@@ -66,7 +71,9 @@ class MetaReasoningCapabilityTests(unittest.TestCase):
                 )
                 self.assertEqual(backend._request_model(model), model)
         for unsupported in (
-            "muse-wonder-1.0-contributor", "muse-spark-1.1-contributor",
+            "muse-wonder-1.0-contributor",
+            "muse-ember-1.1-contributor",
+            "muse-spark-1.1-contributor",
         ):
             with self.subTest(model=unsupported):
                 self.assertNotIn(unsupported, meta_module._FALLBACK_MODELS)

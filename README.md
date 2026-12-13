@@ -69,7 +69,7 @@ works across every backend.
     (the default summary model), plus documented Coding Plan `[1m]` pins);
     OpenAI-compatible,
     so it shares the in-process loop — set `zai_api_key` in config
-  - `meta` — Meta's Model API (Muse Wonder, Ember, and Spark models: `muse-wonder-1.0`, `muse-ember-1.0`, `muse-spark-1.3`,
+  - `meta` — Meta's Model API (Muse Wonder, Ember, and Spark models: `muse-wonder-1.0`, `muse-ember-1.1`, `muse-ember-1.0`, `muse-spark-1.3`,
     `muse-spark-1.2`, `muse-spark-1.1`, …); OpenAI-compatible, so it shares
     the in-process loop — set `meta_api_key` in config
 - **Four chat surfaces**, with Telegram, Slack, and Signal runnable together:
@@ -609,7 +609,7 @@ Muse Image, Muse Voice Transcribe, and SAM vision segmentation need other endpoi
 and are never
 offered as agent models. Model discovery queries the account's `/models`
 catalog live; the offline fallback lists the published chat models
-(`muse-wonder-1.0`, `muse-ember-1.0`, Spark 1.3/1.2 Standard and Contributor variants, and Spark 1.1).
+(`muse-wonder-1.0`, `muse-ember-1.1`, `muse-ember-1.0`, Spark 1.3/1.2 Standard and Contributor variants, and Spark 1.1).
 The default remains `muse-spark-1.3`, with `muse-spark-1.2` for summary/low tier.
 [Meta's model guide](https://dev.meta.ai/docs/models) lists regional availability;
 catalog visibility alone does not guarantee generation access.
@@ -1723,7 +1723,7 @@ tiers still inherit their existing workspace effort.
 Defaults put all three tiers on `codex` (`gpt-6-luna` / `gpt-6-sol` /
 `gpt-6.1-sol`), with `gpt-6.1-sol` for chat and `gpt-6-luna` for summaries.
 These defaults follow the [current Codex model guidance](https://developers.openai.com/codex/models)
-and the installed CLI catalog (verified 2026-12-07 against codex-cli 0.171.0
+and the installed CLI catalog (verified 2026-12-14 against codex-cli 0.177.3
 and grok 1.0.70; codex's hidden `gpt-5.6-sol` and `gpt-5.6-terra` and Claude's
 retired `claude-sonnet-4-5` are excluded from the curated pickers).
 Model access depends on the account and client; select an available model on
@@ -1883,7 +1883,7 @@ session toggle, not a Cozter command or a selectable `*-fast` model ID. Llama,
 Z.ai, and Meta Model API discover models live from their configured HTTP
 endpoints.
 
-Antigravity CLI uses the official `agy` executable, verified against `1.5.14` (2026-12-07).
+Antigravity CLI uses the official `agy` executable, verified against `1.5.28` (2026-12-14).
 Run `agy` once to finish native Google sign-in, then choose `/agent` →
 `antigravity_cli`. The model picker reads the signed-in account's `agy models`
 catalog and refreshes it after 60 seconds. It includes Neon, Carbon,
@@ -2080,12 +2080,12 @@ Codex uses discovered effort and context-window metadata only while its
 known public models use Cozter's built-in metadata and a previously discovered
 private model has no inferred context window, so the `/compact` message-
 interval safeguard applies. An explicit `model_context_windows` entry remains
-authoritative. The Codex fallback was verified on 2026-12-07 against
-codex-cli 0.171.0 and the [official model guide](https://learn.chatgpt.com/docs/models).
-It includes `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`,
+authoritative. The Codex fallback was verified on 2026-12-14 against
+codex-cli 0.177.3 and the [official model guide](https://learn.chatgpt.com/docs/models).
+It includes `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`,
 `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, and `gpt-5.6-luna`. The installed CLI advertises a 500K active window for `gpt-6.2-sol`,
-`gpt-6.1-sol`, and `gpt-6.1-terra`, and 272K for the other five; its larger optional maximum does not determine
-Cozter's compaction threshold. Hidden and retired entries (`gpt-5.6-sol` and `gpt-5.6-terra`) are excluded.
+`gpt-6.1-sol`, and `gpt-6.1-terra`, and 272K for the other six; its larger optional maximum does not determine
+Cozter's compaction threshold. Hidden and retired entries (`gpt-5.6-sol`, `gpt-5.6-terra`, and `gpt-reserve`) are excluded.
 Grok's published `grok-4.7`, `grok-4.7-build-fast`,
 `grok-4.6`, and `grok-4.5` IDs use a 500K-token
 window for that same trigger; custom or private Grok models stay unknown
@@ -2135,9 +2135,9 @@ retain their native behavior.
 
 | Backend | Bands | What gets sent at 100% |
 |---|---|---|
-| `codex` | Model-aware: 4–6 levels | `ultra` (Astra/Sol/Terra), `max` (Luna), or `xhigh` (others) |
+| `codex` | Model-aware: 4–7 levels | `persistent` (`gpt-6.3-astra`), `ultra` (other Astra/Sol/Terra), `max` (Luna), or `xhigh` (others) |
 | `llama` | 4 levels; highest reserved for `100` | `payload["reasoning_effort"] = "high"` |
-| `meta` | Muse Wonder 1.0, Muse Ember 1.0, and Standard Spark 1.3: 6 levels (`minimal` through `max`); older and Contributor models: 5 levels (`minimal` through `xhigh`) | `payload["reasoning_effort"] = "max"` for Wonder/Ember/standard 1.3; `xhigh` for older and Contributor models |
+| `meta` | Muse Wonder 1.0, Muse Ember 1.1/1.0, and Standard Spark 1.3: 6 levels (`minimal` through `max`); older and Contributor models: 5 levels (`minimal` through `xhigh`) | `payload["reasoning_effort"] = "max"` for Wonder/Ember/standard 1.3; `xhigh` for older and Contributor models |
 | `zai` | GLM-5.4 & GLM-5.3/Flash/FlashX/FlashX-Legal: `low` / `high` / `max`; GLM-5.2: `none` / `high` / `max`; other GLMs use documented thinking switches | `payload["reasoning_effort"] = "max"` for graded models |
 | `claude_code` | Model-aware: current Fable / Haiku 5.5 / Sonnet 5.5 / Sonnet 5 / Opus 4.7+ use 5 levels; Mythos Preview, Opus 4.6 and Sonnet 4.6 use 4; Opus 4.5, Haiku and older Sonnet pins use their defaults | `--effort max` for supported current models |
 | `copilot` | 7 levels (`none` through `max`) for an explicit model; `auto` delegates to Copilot | `--reasoning-effort max` for an explicit model; omitted for `auto` |

@@ -54,7 +54,7 @@ from .base import (
 logger = logging.getLogger(__name__)
 
 
-# Fallback catalog (grok 1.0.70, 2026-12-07).
+# Fallback catalog (grok 1.0.70, 2026-12-14).
 _COMMON_EFFORT_LEVELS = ("low", "medium", "high")
 _FALLBACK_MODEL_SPECS = (
     ("grok-4.7", (*_COMMON_EFFORT_LEVELS, "xhigh"), 500_000),

@@ -27,8 +27,9 @@ logger = logging.getLogger(__name__)
 
 
 _COMMON_EFFORT_LEVELS = ("low", "medium", "high", "xhigh")
-# Fallback catalog (codex-cli 0.171.0, 2026-12-07).
+# Fallback catalog (codex-cli 0.177.3, 2026-12-14).
 _FALLBACK_MODEL_SPECS = (
+    ("gpt-6.3-astra", (*_COMMON_EFFORT_LEVELS, "max", "ultra", "persistent"), 272_000),
     ("gpt-6.2-sol", (*_COMMON_EFFORT_LEVELS, "max", "ultra"), 500_000),
     ("gpt-6.2-astra", (*_COMMON_EFFORT_LEVELS, "max", "ultra"), 272_000),
     ("gpt-6.1-terra", (*_COMMON_EFFORT_LEVELS, "max", "ultra"), 500_000),
@@ -176,7 +177,7 @@ class CodexBackend(Backend):
         "high": "gpt-6.1-sol",
     }
     common_effort_levels = _COMMON_EFFORT_LEVELS
-    effort_levels = (*common_effort_levels, "max", "ultra")
+    effort_levels = (*common_effort_levels, "max", "ultra", "persistent")
 
     def __init__(self) -> None:
         self._cached_model_catalog: (
