@@ -1377,9 +1377,11 @@ Windows redirects their output through a non-UTF-8 locale.
 The default HTTP result budget is 4,000 characters. Plugin code can declare
 `max_result_chars` as a positive integer; the dispatcher limits it to 65,536
 characters. Call arguments cannot raise this budget. Shipped Git plugins retain
-their own 12,000-character results, and `http_request` allows 16,384 characters
-for its advertised body preview plus response metadata. Plugins still bound
-their own output and explicitly mark any omitted content.
+their own 12,000-character results, `http_request` allows 16,384 characters for
+its advertised body preview plus response metadata, and `calculator` allows up
+to 50,002 characters (matching its 50,000-digit integer cap plus formatting
+headroom). Plugins still bound their own output and explicitly mark any omitted
+content.
 
 Plugin template:
 
@@ -1939,9 +1941,9 @@ requested files. A free read slot starts the next file immediately while
 results retain request order. Each truncated file retains its `char_offset`
 cursor within its assigned budget; use it with `read_file` and the same
 `offset`/`limit` to retrieve the remainder. Complete files and batches have no truncation marker. The
-dispatcher retains up to 32,768 characters for builtin `read_file`, `glob`, and
-`grep`, 32,768 for `web_fetch` (including its URL/title), and 65,536 for
-`read_files`. Discovery pages preserve complete matches
+dispatcher retains up to 32,768 characters for builtin `read_file`, `list_dir`,
+`tree`, `glob`, `grep`, and `web_fetch` (including its URL/title), and 65,536
+for `read_files`, `list_skills`, and `read_skill`. Discovery pages preserve complete matches
 and return the exact next `offset` when more results remain; offsets count
 matches in deterministic directory traversal order. Repeat the same search
 with that offset, or restart at zero if files change. Exact result limits do
@@ -2193,7 +2195,13 @@ Cozter/
 ├── supervision.py        progress-aware hang observation, diagnosis, and recovery
 ├── requirements.txt      Python runtime dependencies installed into .venv
 ├── py.typed              marks the package as typed for downstream checkers
+├── mypy.ini              mypy config (3.11+, excludes tests/ and backends_bot.*)
 ├── pyproject.toml        Ruff E4/E7/E9/F lint contract
+├── .gitlab-ci.yml        canonical GitLab CI pipeline (Python 3.11 and 3.12)
+├── .github/              GitHub Actions CI mirror (workflows/ci.yml)
+├── .gitignore            excludes runtime state, logs, skill bridges, and caches
+├── run_cozter.ps1        Windows Task Scheduler supervisor launcher
+├── README.md             repository guide, architecture, and source inventory
 ├── .config/              runtime config dir; only config.example.json is tracked
 ├── backends_bot/         chat surfaces and shared fenced-Markdown formatting
 ├── agent.py              orchestrator: builds prompt, runs backend, streams events and attachments
@@ -2679,11 +2687,12 @@ Do not commit these runtime artifacts:
 - `.cozter/` — sessions, workspace settings, colony memory, schedules,
   uploads, and generated images; this directory can appear at the repo
   root when Cozter is used on its own checkout
-- `.log/` - rotating runtime logs, diagnostics dumps, and crash reports
+- `.log/` and root `*.log` - rotating runtime logs, diagnostics dumps, crash reports, and local check logs
 - `.venv/`, `__pycache__/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`,
   coverage output, and build artifacts
-- Local assistant/editor directories, such as `.claude/`, unless you
-  intentionally add shared project settings
+- Local assistant/editor directories, such as `.agents/` and `.claude/`
+  (including ignored `cozter-*/` skill bridges), unless you intentionally add
+  shared project settings
 
 The shipped `.gitignore` keeps Cozter runtime files and common Python
 artifacts out of normal commits while still tracking
@@ -2954,7 +2963,10 @@ $cozterCheckPython = ".\.venv\Scripts\python.exe"
 ```
 
 Repeat the gates with a separate Python 3.12 environment and
-`--python-version 3.12` for its mypy invocation. The import check must resolve
+`--python-version 3.12` for its mypy invocation. A parity checkout without a
+local `.venv/` can point `$cozterCheckPython` directly at the installed Python
+3.11 and 3.12 executables (with `requirements.txt`, `ruff`, and `mypy`
+installed) for the same checks. The import check must resolve
 inside `C:\workstation\cozter` for this example; Windows may preserve different
 letter casing in the printed path.
 Python 3.14 can be checked with a third environment and
