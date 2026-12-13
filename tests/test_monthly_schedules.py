@@ -38,7 +38,7 @@ class ScheduleDayTests(unittest.TestCase):
 
     def test_labels_explain_recurrence_and_preserve_input_order(self) -> None:
         for value, label in (
-            (list(schedules.DAY_ABBREV), "Daily"),
+            (list(schedules.DAY_ABBREVIATIONS), "Daily"),
             (["wed", "mon", "wed"], "Weekly: wed, mon"),
             ([15, "1", 15], "Monthly: 15, 1"),
             ([15, "mon", "wed", 1], "Weekly: mon, wed; Monthly: 15, 1"),

@@ -57,7 +57,7 @@ _BOLD_OPEN = ""
 _BOLD_CLOSE = ""
 
 
-def _bold_sub(match: re.Match) -> str:
+def _replace_bold_match(match: re.Match) -> str:
     """Wrap group(1) in bold placeholders (module-level for perf)."""
     return _BOLD_OPEN + match.group(1) + _BOLD_CLOSE
 
@@ -88,17 +88,17 @@ def _mrkdwn_line(line: str) -> str:
 def _mrkdwn_prose(line: str) -> str:
     line = escape_html_entities(line)
     bold_open, bold_close = _BOLD_OPEN, _BOLD_CLOSE
-    bold_sub = _bold_sub
+    replace_bold = _replace_bold_match
     if bold_open in line or bold_close in line:
         bold_open = unused_format_marker(line, bold_open)
         bold_close = unused_format_marker(line, bold_close)
 
-        def collision_safe_bold_sub(match: re.Match) -> str:
+        def collision_safe_replace_bold(match: re.Match) -> str:
             return bold_open + match.group(1) + bold_close
 
-        bold_sub = collision_safe_bold_sub
+        replace_bold = collision_safe_replace_bold
 
-    line = render_headings_and_bold(line, bold_sub)
+    line = render_headings_and_bold(line, replace_bold)
     if "*" in line:
         line = ITALIC_STAR_RE.sub(r"_\1_", line)
     if "~~" in line:

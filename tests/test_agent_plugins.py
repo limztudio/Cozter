@@ -87,9 +87,9 @@ class CurrentTimeToolTests(unittest.TestCase):
 class NotesToolTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tool = NotesTool()
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.workspace = self._tmp.name
+        self._temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp_dir.cleanup)
+        self.workspace = self._temp_dir.name
 
     def invoke(self, action: str, text: str | None = None) -> str:
         args: dict[str, str] = {"action": action}
@@ -137,9 +137,9 @@ class GitInfoToolTests(unittest.TestCase):
         if not GitInfoToolTests._git_available():
             self.skipTest("git not available")
         self.tool = GitInfoTool()
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.workspace = self._tmp.name
+        self._temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp_dir.cleanup)
+        self.workspace = self._temp_dir.name
         self._git("init", "-q")
         self._git("config", "user.email", "test@example.com")
         self._git("config", "user.name", "Cozter Tests")
@@ -244,9 +244,9 @@ class _GitRepoTestCase(unittest.TestCase):
             self.skipTest("git not available")
         assert self.tool_class is not None
         self.tool = self.tool_class()
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.workspace = self._tmp.name
+        self._temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp_dir.cleanup)
+        self.workspace = self._temp_dir.name
         subprocess.run(
             ["git", "-C", self.workspace, "init", "-q", "--initial-branch=master"],
             check=True,

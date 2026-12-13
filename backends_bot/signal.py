@@ -394,7 +394,7 @@ class SignalBot(BotPlatform):
             return
         params: dict[str, Any] = {
             "groupId": group_id,
-            "editTimestamp": _timestamp_rpc_param(handle.message_id),
+            "editTimestamp": _timestamp_rpc_parameter(handle.message_id),
             "message": message,
         }
         _add_signal_text_styles(params, styles)
@@ -406,7 +406,7 @@ class SignalBot(BotPlatform):
             "remoteDelete",
             {
                 "groupId": group_id,
-                "targetTimestamp": _timestamp_rpc_param(handle.message_id),
+                "targetTimestamp": _timestamp_rpc_parameter(handle.message_id),
             },
         )
 
@@ -1366,17 +1366,17 @@ def _md_to_signal_body_and_spans(
     """Convert common Markdown to Signal text plus code-point spans."""
     parts: list[str] = []
     spans: list[tuple[int, int, str]] = []
-    pos = 0
+    cursor = 0
 
     def append(value: str) -> None:
-        nonlocal pos
+        nonlocal cursor
         if not value:
             return
         parts.append(value)
-        pos += len(value)
+        cursor += len(value)
 
     def add_span(start: int, style: str) -> None:
-        length = pos - start
+        length = cursor - start
         if length > 0:
             spans.append((start, length, style))
 
@@ -1409,7 +1409,7 @@ def _md_to_signal_body_and_spans(
                 offset += 1
                 continue
 
-            start = pos
+            start = cursor
             content = inline_source[offset + len(open_marker):close_at]
             if parse_nested:
                 parse_inline(content)
@@ -1425,7 +1425,7 @@ def _md_to_signal_body_and_spans(
         if need_newline:
             append("\n")
         need_newline = True
-        start = pos
+        start = cursor
         if style == _SIGNAL_STYLE_MONOSPACE:
             append(line)
         else:
@@ -1795,7 +1795,7 @@ def _extract_timestamp_from_value(value: Any) -> str | None:
     return None
 
 
-def _timestamp_rpc_param(value: str) -> int:
+def _timestamp_rpc_parameter(value: str) -> int:
     try:
         return int(str(value).strip())
     except (TypeError, ValueError, OverflowError) as exc:

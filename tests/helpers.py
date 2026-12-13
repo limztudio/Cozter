@@ -152,10 +152,10 @@ async def create_python_script_process(script: str) -> asyncio.subprocess.Proces
     )
 
 
-def path_matches_glob(rel_path: str, pattern: str) -> bool:
+def path_matches_glob(relative_path: str, pattern: str) -> bool:
     """Apply the discovery matcher to a path in test reference scans."""
     return _match_glob_parts(
-        _glob_segments(pattern or "**/*"), _glob_segments(rel_path),
+        _glob_segments(pattern or "**/*"), _glob_segments(relative_path),
     )
 
 

@@ -411,9 +411,9 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
         original_delete = self.bot._delete_ephemeral_session
         admission_lock = self.bot._ensure_dispatch_admission_lock("owner")
 
-        async def check_lock_order(ws_path, session_id):
+        async def check_lock_order(workspace_path, session_id):
             self.assertFalse(admission_lock.locked())
-            return await original_delete(ws_path, session_id)
+            return await original_delete(workspace_path, session_id)
 
         with mock.patch.object(self.bot, "_delete_ephemeral_session", side_effect=check_lock_order) as deleted:
             await self.bot._cancel_user_work("owner")

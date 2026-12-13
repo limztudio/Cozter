@@ -147,7 +147,9 @@ class _WindowsApi:
                 ("name", ctypes.c_wchar * 260),
             ]
 
-        self.FileTime, self.IoCounters, self.ProcessEntry = FileTime, IoCounters, ProcessEntry
+        self.file_time, self.io_counters, self.process_entry = (
+            FileTime, IoCounters, ProcessEntry,
+        )
         kernel = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
         handle, dword, boolean = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int
         kernel.CreateToolhelp32Snapshot.argtypes = [dword, dword]
@@ -184,7 +186,7 @@ def _windows_process_table() -> tuple[dict[int, tuple[int, str]], list[str]]:
     table: dict[int, tuple[int, str]] = {}
     errors: list[str] = []
     try:
-        entry = windows_api.ProcessEntry()
+        entry = windows_api.process_entry()
         entry.size = ctypes.sizeof(entry)
         present = windows_api.kernel.Process32FirstW(snapshot, ctypes.byref(entry))
         while present:
@@ -213,13 +215,13 @@ def _windows_sample(pid: int) -> tuple[ProcessSample | None, str]:
             raise OSError("Process state unavailable")
         if code.value != 259:  # STILL_ACTIVE
             return None, ""
-        created, exited, kernel, user = (windows_api.FileTime() for _ in range(4))
+        created, exited, kernel, user = (windows_api.file_time() for _ in range(4))
         if not windows_api.kernel.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)):
             raise OSError("Process creation identity unavailable")
         started = (created.high << 32) | created.low
         cpu = (((kernel.high << 32) | kernel.low) + ((user.high << 32) | user.low)) / 10_000_000
         identity = ProcessIdentity(pid, f"windows:{started}")
-        counters = windows_api.IoCounters()
+        counters = windows_api.io_counters()
         if not windows_api.kernel.GetProcessIoCounters(handle, ctypes.byref(counters)):
             return ProcessSample(identity, -1, "", cpu, None, None, None, None), f"I/O counters unavailable for PID {pid}"
         return ProcessSample(identity, -1, "", cpu, counters.read_bytes, counters.write_bytes,

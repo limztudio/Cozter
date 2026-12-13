@@ -210,10 +210,10 @@ class GitOpsTool(AgentTool):
             flag = "-D" if args.get("force") is True else "-d"
             return base + ["branch", flag, branch]
         if action == "branch-rename":
-            old = _require_ref(args.get("branch"), what="branch")
-            new = _require_ref(args.get("new_branch"), what="new_branch")
+            old_branch = _require_ref(args.get("branch"), what="branch")
+            new_branch = _require_ref(args.get("new_branch"), what="new_branch")
             flag = "-M" if args.get("force") is True else "-m"
-            return base + ["branch", flag, old, new]
+            return base + ["branch", flag, old_branch, new_branch]
         if action == "stash-push":
             argv = base + ["stash", "push"]
             message = args.get("message")

@@ -25,8 +25,8 @@ class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
         started = asyncio.Event()
         release = asyncio.Event()
         tasks = []
-        execution_refs = []
-        budget_refs = []
+        execution_references = []
+        budget_references = []
         foreground = []
         maintenance = []
         probe = contextvars.ContextVar("maintenance_fixture", default="default")
@@ -47,8 +47,8 @@ class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(budget)
             self.assertEqual(execution.execution_id, "durable-job")
             self.assertEqual(probe.get(), "foreground")
-            execution_refs.append(weakref.ref(execution))
-            budget_refs.append(weakref.ref(budget))
+            execution_references.append(weakref.ref(execution))
+            budget_references.append(weakref.ref(budget))
             async with execution_state.backend_scope(_MaintenanceContextBackend.name, "worker-model", "full", 50) as record:
                 self.assertIs(execution_state.current_run(), record)
                 await record.save(native_session_id="saved-provider-session")
@@ -112,8 +112,8 @@ class MaintenanceContextTests(unittest.IsolatedAsyncioTestCase):
                         await asyncio.sleep(0)
                         gc.collect()
                         # Maintenance stays blocked while heavy foreground objects are freed.
-                        self.assertTrue(all(reference() is None for reference in execution_refs))
-                        self.assertTrue(all(reference() is None for reference in budget_refs))
+                        self.assertTrue(all(reference() is None for reference in execution_references))
+                        self.assertTrue(all(reference() is None for reference in budget_references))
                         release.set()
                         await asyncio.gather(*tasks)
                     finally:

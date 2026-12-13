@@ -650,7 +650,7 @@ def extract_attachment_sources(text: str, workspace_path: str) -> tuple[str, lis
     paths: list[str] = []
     seen_sources: set[str] = set()
 
-    def _sub(capture: str) -> None:
+    def _record_attachment(capture: str) -> None:
         relative_path = capture.strip()
         if not relative_path:
             return
@@ -663,7 +663,7 @@ def extract_attachment_sources(text: str, workspace_path: str) -> tuple[str, lis
         seen_sources.add(source_path)
         paths.append(source_path)
 
-    cleaned = _remove_protocol_markers(text, _iter_attachment_markers(text), _sub)
+    cleaned = _remove_protocol_markers(text, _iter_attachment_markers(text), _record_attachment)
     return _collapse_extra_blank_lines(cleaned), paths
 
 
@@ -713,7 +713,7 @@ def extract_detached_task_requests(text: str) -> tuple[str, list[str]]:
         return "", []
     prompts: list[str] = []
 
-    def _take(capture: str) -> None:
+    def _record_detached_task(capture: str) -> None:
         prompt = capture.strip()
         if len(prompt) > _MAX_DETACHED_TASK_PROMPT_CHARS:
             logger.warning("Ignoring oversized detached task request")
@@ -723,7 +723,7 @@ def extract_detached_task_requests(text: str) -> tuple[str, list[str]]:
             else:
                 logger.warning("Ignoring excess detached task request")
 
-    cleaned = _remove_protocol_markers(text, _iter_detached_task_markers(text), _take)
+    cleaned = _remove_protocol_markers(text, _iter_detached_task_markers(text), _record_detached_task)
     return _collapse_extra_blank_lines(cleaned), prompts
 
 
@@ -3158,23 +3158,23 @@ async def _run_flexible(
 
     await save_progress()
 
-    def retain_report(index: int, sub_result: AgentResult) -> None:
+    def retain_report(index: int, worker_result: AgentResult) -> None:
         if budget is None:
             return
-        report, _ = extract_await(sub_result.text)
+        report, _ = extract_await(worker_result.text)
         report, _ = _split_attach_markers(report)
-        if sub_result.error:
-            report += f"\n\n(the agent then failed: {sub_result.error})"
+        if worker_result.error:
+            report += f"\n\n(the agent then failed: {worker_result.error})"
         scope = _checkpoint_scope(queue[index].instruction, request)
         budget.reports.append((scope, flexible.truncate_report(report)))
-        if (scope in budget.pending and flexible.parse_lease(sub_result.text) is None
-                and flexible.parse_escalation(sub_result.text) is None
-                and not sub_result.continuation_reason
-                and not (owner_mode and flexible.parse_followups(sub_result.text))):
+        if (scope in budget.pending and flexible.parse_lease(worker_result.text) is None
+                and flexible.parse_escalation(worker_result.text) is None
+                and not worker_result.continuation_reason
+                and not (owner_mode and flexible.parse_followups(worker_result.text))):
             budget.pending.remove(scope)
-        if sub_result.error and "tool budget exhausted" in sub_result.error.casefold():
+        if worker_result.error and "tool budget exhausted" in worker_result.error.casefold():
             budget.pending.insert(0, scope)
-            raise _TurnBudgetExhaustedError(sub_result.error)
+            raise _TurnBudgetExhaustedError(worker_result.error)
 
     def can_inspect(index: int) -> bool:
         task = queue[index]
@@ -3203,13 +3203,13 @@ async def _run_flexible(
             completed_read_scopes.clear()
         cached = worker_outputs.get(str(index))
         if cached is not None and cached.get("complete"):
-            sub_result = decode_output(cached)
+            worker_result = decode_output(cached)
             if budget is not None:
-                budget.capture(sub_result, workspace_path, account_usage=False)
+                budget.capture(worker_result, workspace_path, account_usage=False)
             if str(index) not in retained_worker_reports:
-                retain_report(index, sub_result)
+                retain_report(index, worker_result)
                 retained_worker_reports.add(str(index))
-            return sub_result, False
+            return worker_result, False
         restored_outputs.discard(str(index))
         if budget is not None:
             budget.claim_worker()
@@ -3367,7 +3367,7 @@ async def _run_flexible(
             )
         with (execution_state.worker_scope(scope),
               http_continuation_scope(bootstrap_prompt if http_resume else None)):
-            sub_result, restarting = await _run_with_stage_timing(_drive_backend(
+            worker_result, restarting = await _run_with_stage_timing(_drive_backend(
                 backend, workspace_path, worker_prompt,
                 model, worker_approval, effort=tier_efforts[task.tier], on_event=on_event,
                 # A parallel wave has ONE inject watcher; it stops every sibling.
@@ -3381,16 +3381,16 @@ async def _run_flexible(
                 native_logged_request=resumed_owner_request,
             ), "flexible_worker", backend_name, model,
                 worker_index=index + 1, worker_count=total, worker_tier=task.tier)
-        if sub_result.continuation_reason == "prerequisite":
+        if worker_result.continuation_reason == "prerequisite":
             if budget is not None:
-                budget.capture(sub_result, workspace_path)
-            _accumulate_usage(usage_totals, sub_result.usage)
-            _accumulate_usage(usage_audit, sub_result.usage)
-            worker_outputs[str(index)] = encode_output(sub_result, text=True)
+                budget.capture(worker_result, workspace_path)
+            _accumulate_usage(usage_totals, worker_result.usage)
+            _accumulate_usage(usage_audit, worker_result.usage)
+            worker_outputs[str(index)] = encode_output(worker_result, text=True)
             await save_progress()
-            raise _NativeRecoveryDeferredError(sub_result)
+            raise _NativeRecoveryDeferredError(worker_result)
         if budget is not None:
-            budget.capture(sub_result, workspace_path)
+            budget.capture(worker_result, workspace_path)
         if not restarting:
             lease_delivery[delivery_key] = lease_rounds.get(str(index), 0)
             supplied_through = max(
@@ -3398,11 +3398,11 @@ async def _run_flexible(
                 default=0,
             )
             owner_delivery[delivery_key] = max(owner_delivery.get(delivery_key, 0), supplied_through)
-            worker_outputs[str(index)] = encode_output(sub_result, text=True)
+            worker_outputs[str(index)] = encode_output(worker_result, text=True)
             if owner_mode:
                 worker_outputs[str(index)]["owner_obligation_ids"] = sorted(supplied_ids)
             try:
-                retain_report(index, sub_result)
+                retain_report(index, worker_result)
                 retained_worker_reports.add(str(index))
             except _TurnBudgetExhaustedError:
                 await save_progress()
@@ -3410,7 +3410,7 @@ async def _run_flexible(
             if parallel:
                 # Parallel readers save separately so one cancel never drops another's work.
                 await save_progress()
-        return sub_result, restarting
+        return worker_result, restarting
 
     def hold_text(details: str) -> str:
         return "PARTIAL: " + details + "\nThe current task and its dependent work remain unfinished."
@@ -3622,7 +3622,7 @@ async def _run_flexible(
             exc.result.usage = usage_totals or None
             return exc.result, False
         # Merge in plan order.
-        for sub_result, restarting in values:
+        for worker_result, restarting in values:
             task = queue[done]
             tier_backend_name, tier_model = tiers[task.tier]
             target = (tier_backend_name, tier_model)
@@ -3639,33 +3639,33 @@ async def _run_flexible(
                 result.error = cached_output["terminal_error"]
                 result.completion_verified = False
                 if owner_mode and result.error == _OWNER_REPEAT_ERROR:
-                    details = _owner_repeat_details(owner_obligations.get(str(done), []), sub_result.text)
+                    details = _owner_repeat_details(owner_obligations.get(str(done), []), worker_result.text)
                     append_text_result(result, hold_text(details))
                 elif not result.text:
                     append_text_result(result, cached_output.get("terminal_text", "PARTIAL: the current task remains unfinished."))
                 return result, False
             result.events.extend(
-                event for event in sub_result.events if event.kind != "text"
+                event for event in worker_result.events if event.kind != "text"
             )
-            for task_ref in sub_result.detached_tasks:
+            for task_ref in worker_result.detached_tasks:
                 if task_ref not in result.detached_tasks:
                     result.detached_tasks.append(task_ref)
             if not cached_output.get("usage_processed"):
                 if str(done) not in restored_outputs:
-                    _accumulate_usage(usage_totals, sub_result.usage)
-                _accumulate_usage(usage_audit, sub_result.usage)
+                    _accumulate_usage(usage_totals, worker_result.usage)
+                _accumulate_usage(usage_audit, worker_result.usage)
                 cached_output["usage_processed"] = True
 
-            if sub_result.error:
-                worker_errors.append(sub_result.error)
-                if _account_provider_unavailable(sub_result.error):
-                    unavailable_models[target] = sub_result.error
+            if worker_result.error:
+                worker_errors.append(worker_result.error)
+                if _account_provider_unavailable(worker_result.error):
+                    unavailable_models[target] = worker_result.error
                 logger.warning(
                     "Flexible sub-task %d/%d (%s/%s) failed: %s",
-                    done + 1, total, tier_backend_name, tier_model, sub_result.error,
+                    done + 1, total, tier_backend_name, tier_model, worker_result.error,
                 )
 
-            report, worker_awaiting = extract_await(sub_result.text)
+            report, worker_awaiting = extract_await(worker_result.text)
             worker_awaiting = worker_awaiting or worker_outputs.get(str(done), {}).get("awaiting", False)
             report, markers = _split_attach_markers(report)
             markers.extend(worker_outputs.get(str(done), {}).get("attach_markers", []))
@@ -3682,7 +3682,7 @@ async def _run_flexible(
                 if reported_followups:
                     owner_obligations[str(done)] = obligations
                 new_work: list[str] = []
-                if not sub_result.error and not worker_awaiting and not sub_result.detached_tasks:
+                if not worker_result.error and not worker_awaiting and not worker_result.detached_tasks:
                     work = _restore_completed_work(cached_output.get("completed_work", []))
                     remaining = MAX_COMPLETED_WORK - len(owner_completed_work)
                     new_work = sorted(work - owner_completed_work)[:remaining]
@@ -3716,22 +3716,22 @@ async def _run_flexible(
                         existing["repeats"] = min(_OWNER_REPEAT_LIMIT, existing["repeats"] + 1)
                 cached_output["owner_followups_processed"] = True
 
-            if owner_mode and sub_result.continuation_reason:
+            if owner_mode and worker_result.continuation_reason:
                 await save_progress()
-                carry_forward_turn_output(result, sub_result, workspace_path)
-                sub_result.usage = usage_totals or None
-                return sub_result, False
+                carry_forward_turn_output(result, worker_result, workspace_path)
+                worker_result.usage = usage_totals or None
+                return worker_result, False
 
             lease = flexible.restore_lease(cached_output.get("lease"))
-            if sub_result.detached_tasks and (lease is not None or cached_output.get("escalation")
+            if worker_result.detached_tasks and (lease is not None or cached_output.get("escalation")
                                               or owner_mode and reported_followups):
                 return await hold_current(
                     "Flexible helper handoff has unsettled background work.",
                     "The worker requested another tier while background work was still active. "
                     "Its task and background references are saved before any dependent work runs.",
                 )
-            if (lease is not None and not sub_result.error and not sub_result.continuation_reason
-                    and not worker_awaiting and not sub_result.detached_tasks):
+            if (lease is not None and not worker_result.error and not worker_result.continuation_reason
+                    and not worker_awaiting and not worker_result.detached_tasks):
                 key = str(done)
                 add_budget_pending(task.instruction)
                 if "lease_round" not in cached_output:
@@ -3773,9 +3773,9 @@ async def _run_flexible(
                 break
 
             escalation = flexible.restore_escalation(worker_outputs.get(str(done), {}).get("escalation"))
-            if (escalation is not None and not sub_result.error
-                    and not sub_result.continuation_reason and not worker_awaiting
-                    and not sub_result.detached_tasks):
+            if (escalation is not None and not worker_result.error
+                    and not worker_result.continuation_reason and not worker_awaiting
+                    and not worker_result.detached_tasks):
                 next_tier = flexible.next_tier(task.tier)
                 add_budget_pending(task.instruction)
                 if next_tier is None:
@@ -3804,9 +3804,9 @@ async def _run_flexible(
                 await status(f"flexible: continuing task {done + 1}/{total} on {next_tier} with saved evidence")
                 break
 
-            if (owner_mode and reported_followups and not sub_result.error
-                    and not sub_result.continuation_reason and not worker_awaiting
-                    and not sub_result.detached_tasks):
+            if (owner_mode and reported_followups and not worker_result.error
+                    and not worker_result.continuation_reason and not worker_awaiting
+                    and not worker_result.detached_tasks):
                 obligations = owner_obligations.get(str(done), [])
                 if any(not item["resolved"] and item["repeats"] >= _OWNER_REPEAT_LIMIT for item in obligations):
                     return await hold_current(
@@ -3838,11 +3838,11 @@ async def _run_flexible(
                 report = (
                     f"(no output: {tier_backend_name}/{tier_model} ended the"
                     " sub-task without a reply"
-                    + (f" - {sub_result.error}" if sub_result.error else "")
+                    + (f" - {worker_result.error}" if worker_result.error else "")
                     + ")"
                 )
-            elif sub_result.error:
-                report += f"\n\n(the agent then failed: {sub_result.error})"
+            elif worker_result.error:
+                report += f"\n\n(the agent then failed: {worker_result.error})"
             reports.append(report)
 
             if worker_awaiting:
@@ -3857,7 +3857,7 @@ async def _run_flexible(
                 await save_progress()
 
             if owner_mode:
-                if not sub_result.error and not worker_awaiting:
+                if not worker_result.error and not worker_awaiting:
                     obligations = owner_obligations.get(str(done), [])
                     supplied = set(cached_output.get(
                         "owner_obligation_ids", [item["id"] for item in obligations],
@@ -3886,7 +3886,7 @@ async def _run_flexible(
                 for extra in interim_followups.get(str(done), [])
             )
             # Only skip reads still queued or duplicated here; repairs may re-check.
-            if can_inspect(done) and not sub_result.error and not worker_awaiting:
+            if can_inspect(done) and not worker_result.error and not worker_awaiting:
                 completed_read_scopes.add(flexible.task_identity(task))
             known_scopes = set(completed_read_scopes)
             for pending in queue[done + 1:] + unrun_followups:

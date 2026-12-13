@@ -148,7 +148,7 @@ class BackgroundLaunchCancellationTests(unittest.IsolatedAsyncioTestCase):
         self.backend.stop_detached_task = mock.AsyncMock(return_value=True)
         self.enterContext(mock.patch.object(bot_base.backends_agent, "get_backend", return_value=self.backend))
         self.launch = agent.DetachedTaskLaunch("claude_code", "fixture-task", "fixture-session")
-        self.ctx = self.bot.make_context("user", "chat", command="bg", args="run checks")
+        self.context = self.bot.make_context("user", "chat", command="bg", args="run checks")
 
     async def test_stop_cancels_a_launch_without_overwriting_foreground_tracking(self):
         entered = asyncio.Event()
@@ -164,7 +164,7 @@ class BackgroundLaunchCancellationTests(unittest.IsolatedAsyncioTestCase):
         foreground = asyncio.create_task(asyncio.Event().wait())
         self.bot._running_tasks["user"] = foreground
         with mock.patch.object(agent, "launch_detached", side_effect=launch):
-            command = asyncio.create_task(self.bot.cmd_background(self.ctx))
+            command = asyncio.create_task(self.bot.cmd_background(self.context))
             await asyncio.wait_for(entered.wait(), 1)
             self.assertIs(self.bot._running_tasks["user"], foreground)
             self.assertTrue(self.bot.has_active_turns())
@@ -188,7 +188,7 @@ class BackgroundLaunchCancellationTests(unittest.IsolatedAsyncioTestCase):
 
         self.backend.get_detached_task_status.side_effect = validate
         with mock.patch.object(agent, "launch_detached", return_value=self.launch):
-            command = asyncio.create_task(self.bot.cmd_background(self.ctx))
+            command = asyncio.create_task(self.bot.cmd_background(self.context))
             await asyncio.wait_for(entered.wait(), 1)
             self.assertTrue(self.bot.has_active_turns())
             self.assertEqual(await asyncio.wait_for(self.bot._cancel_user_work("user"), 1), (False, True))
@@ -237,13 +237,13 @@ class BackgroundLaunchCancellationTests(unittest.IsolatedAsyncioTestCase):
         self.backend.get_detached_task_status.side_effect = validate
         self.backend.stop_detached_task.side_effect = stop
         with mock.patch.object(agent, "launch_detached", return_value=self.launch) as launch:
-            original = asyncio.create_task(self.bot.cmd_background(self.ctx))
+            original = asyncio.create_task(self.bot.cmd_background(self.context))
             cancellation = None
             try:
                 await asyncio.wait_for(validating.wait(), 1)
                 cancellation = asyncio.create_task(self.bot._cancel_user_work("user"))
                 await asyncio.wait_for(stopping.wait(), 1)
-                await asyncio.wait_for(self.bot.cmd_background(self.ctx), 1)
+                await asyncio.wait_for(self.bot.cmd_background(self.context), 1)
                 launch.assert_awaited_once()
                 self.assertIn("Cancellation is still finishing", self.bot.send_text.await_args.args[1])
                 release.set()
@@ -267,7 +267,7 @@ class BackgroundLaunchCancellationTests(unittest.IsolatedAsyncioTestCase):
         with (mock.patch.object(agent, "launch_detached", return_value=self.launch),
               mock.patch.object(self.bot, "_register_detached_task", side_effect=OSError("disk full")),
               self.assertLogs(bot_base.logger, "ERROR")):
-            command = asyncio.create_task(self.bot.cmd_background(self.ctx))
+            command = asyncio.create_task(self.bot.cmd_background(self.context))
             try:
                 await asyncio.wait_for(acknowledging.wait(), 1)
                 await asyncio.wait_for(self.bot._cancel_user_work("user"), 1)

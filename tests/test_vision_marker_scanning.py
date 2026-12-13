@@ -47,7 +47,7 @@ class VisionMarkerScanningTests(unittest.TestCase):
         ]
         for prompt in cases:
             with self.subTest(prompt=prompt):
-                self.assertEqual(list(base._attachment_saved_relpaths(prompt)), legacy_paths(prompt))
+                self.assertEqual(list(base._attachment_saved_relative_paths(prompt)), legacy_paths(prompt))
 
     def test_deterministic_malformed_and_nested_fixtures_match_legacy(self):
         randomizer = random.Random(913)
@@ -58,7 +58,7 @@ class VisionMarkerScanningTests(unittest.TestCase):
         ]
         for _ in range(12_000):
             prompt = "".join(randomizer.choices(pieces, k=randomizer.randrange(1, 28)))
-            self.assertEqual(list(base._attachment_saved_relpaths(prompt)), legacy_paths(prompt), prompt)
+            self.assertEqual(list(base._attachment_saved_relative_paths(prompt)), legacy_paths(prompt), prompt)
 
     def test_large_unclosed_and_overlapping_prefixes_are_skipped(self):
         for prompt in (
@@ -67,14 +67,14 @@ class VisionMarkerScanningTests(unittest.TestCase):
             "[" * 100_000 + "\nattachment saved to:x]",
         ):
             with self.subTest(length=len(prompt)):
-                self.assertEqual(list(base._attachment_saved_relpaths(prompt)), [])
+                self.assertEqual(list(base._attachment_saved_relative_paths(prompt)), [])
 
     def test_large_valid_tail_and_repeated_keywords_keep_last_capture(self):
         path = "x" + " " * 100_000 + "y.png"
-        self.assertEqual(list(base._attachment_saved_relpaths(
+        self.assertEqual(list(base._attachment_saved_relative_paths(
             "[attachment saved to:" + path + "]",
         )), [path])
-        self.assertEqual(list(base._attachment_saved_relpaths(
+        self.assertEqual(list(base._attachment_saved_relative_paths(
             "[attachment saved to:x " * 20_000 + "photo.png]",
         )), ["x photo.png"])
 

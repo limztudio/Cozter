@@ -30,8 +30,8 @@ _RETRY_DELAY_SECONDS = 0.5
 
 _MAX_ANCHORS_SCANNED = 200
 # Sponsored markers live on /l/; results lack them.
-_AD_PARAMS = frozenset({"ad_provider", "ad_domain", "ad_tool"})
-_DDG_HOST_SUFFIX = "duckduckgo.com"
+_ADVERTISEMENT_PARAMS = frozenset({"ad_provider", "ad_domain", "ad_tool"})
+_DUCKDUCKGO_HOST_SUFFIX = "duckduckgo.com"
 
 
 class WebSearchTool(AgentTool):
@@ -157,7 +157,7 @@ def _parse_results(body: str, max_results: int) -> list[str]:
         title = html_to_text(contents)
         if not title:
             continue
-        url = _ddg_unwrap_url(raw_href)
+        url = _unwrap_duckduckgo_url(raw_href)
         if not url or url in seen:
             continue
         seen.add(url)
@@ -180,7 +180,7 @@ def _should_filter_result_url(raw_href: str) -> bool:
         query = urllib.parse.parse_qs(parsed.query)
     except ValueError:
         return True
-    if _AD_PARAMS.intersection(query):
+    if _ADVERTISEMENT_PARAMS.intersection(query):
         return True
     if parsed.scheme == "" and parsed.netloc == "" and parsed.path == "":
         return True
@@ -196,12 +196,12 @@ def _should_filter_result_url(raw_href: str) -> bool:
     if not target_host or target_url.scheme not in ("", "http", "https"):
         return True
     return (
-        target_host == _DDG_HOST_SUFFIX
-        or target_host.endswith("." + _DDG_HOST_SUFFIX)
+        target_host == _DUCKDUCKGO_HOST_SUFFIX
+        or target_host.endswith("." + _DUCKDUCKGO_HOST_SUFFIX)
     )
 
 
-def _ddg_unwrap_url(url: str) -> str:
+def _unwrap_duckduckgo_url(url: str) -> str:
     parsed = urllib.parse.urlparse(url)
     query_params = urllib.parse.parse_qs(parsed.query)
     unwrapped = query_params.get("uddg")

@@ -13,7 +13,7 @@ Each ``<schedule_dict>``:
 
 import logging
 import uuid
-from datetime import datetime, time as dt_time
+from datetime import datetime, time as time_of_day
 from typing import TypeAlias
 
 from . import workspace as workspace_module
@@ -33,13 +33,13 @@ logger = logging.getLogger(__name__)
 
 SCHEDULES_FILE = "schedules.json"
 
-DAY_ABBREV: tuple[str, ...] = (
+DAY_ABBREVIATIONS: tuple[str, ...] = (
     "mon", "tue", "wed", "thu", "fri", "sat", "sun",
 )
 ScheduleDay: TypeAlias = str | int
 _DAY_NAMES = dict(zip(
     ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"),
-    DAY_ABBREV,
+    DAY_ABBREVIATIONS,
 ))
 
 
@@ -189,7 +189,7 @@ def _parse_day(value: object) -> ScheduleDay | None:
         return number if number is not None and 1 <= number <= 31 else None
     if "/" in value:
         return _parse_year_day(value)
-    if value in DAY_ABBREV:
+    if value in DAY_ABBREVIATIONS:
         return value
     return _DAY_NAMES.get(value)
 
@@ -223,7 +223,7 @@ def parse_days(text: object) -> list[ScheduleDay]:
         return []
     text = text.strip().lower()
     if text == "all":
-        return list(DAY_ABBREV)
+        return list(DAY_ABBREVIATIONS)
     parts = [part.strip() for part in text.split(",") if part.strip()]
     if not parts:
         return []
@@ -239,10 +239,10 @@ def parse_days(text: object) -> list[ScheduleDay]:
 def format_days(value: object) -> str:
     """Describe persisted schedule days without confusing dates and weekdays."""
     days = normalize_days(value)
-    weekdays = [day for day in days if isinstance(day, str) and day in DAY_ABBREV]
+    weekdays = [day for day in days if isinstance(day, str) and day in DAY_ABBREVIATIONS]
     monthdays = [str(day) for day in days if isinstance(day, int)]
-    yeardays = [day for day in days if isinstance(day, str) and day not in DAY_ABBREV]
-    if len(weekdays) == len(DAY_ABBREV) and not monthdays and not yeardays:
+    yeardays = [day for day in days if isinstance(day, str) and day not in DAY_ABBREVIATIONS]
+    if len(weekdays) == len(DAY_ABBREVIATIONS) and not monthdays and not yeardays:
         return "Daily"
     labels = []
     if weekdays:
@@ -304,15 +304,15 @@ def most_recent_slot(schedule: dict, now: datetime) -> datetime | None:
     if parsed is None:
         return None
     hour, minute = map(int, parsed.split(":"))
-    target = dt_time(hour, minute)
+    target = time_of_day(hour, minute)
     days = normalize_days(schedule.get("days", []))
     if not days:
         return None
     latest: datetime | None = None
     for day in days:
         candidate: datetime | None
-        if isinstance(day, str) and day in DAY_ABBREV:
-            offset = (now.weekday() - DAY_ABBREV.index(day)) % 7
+        if isinstance(day, str) and day in DAY_ABBREVIATIONS:
+            offset = (now.weekday() - DAY_ABBREVIATIONS.index(day)) % 7
             ordinal = now.toordinal() - offset
             if ordinal < 1:
                 continue

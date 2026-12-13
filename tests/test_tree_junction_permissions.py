@@ -92,16 +92,16 @@ class TreeJunctionPermissionTests(unittest.IsolatedAsyncioTestCase):
             outside = parent / "outside"
             outside.mkdir()
             (outside / "external.txt").touch()
-            selected_subdir = workspace / "selected"
-            selected_subdir.mkdir()
+            selected_subdirectory = workspace / "selected"
+            selected_subdirectory.mkdir()
             links = []
             try:
                 for link, target in (
                     (parent / "workspace-alias", workspace),
                     (workspace / "inside-alias", source),
                     (workspace / "outside-alias", outside),
-                    (selected_subdir / "sibling-alias", source),
-                    (selected_subdir / "outside-alias", outside),
+                    (selected_subdirectory / "sibling-alias", source),
+                    (selected_subdirectory / "outside-alias", outside),
                 ):
                     result = subprocess.run(
                         ["cmd.exe", "/c", "mklink", "/J", str(link), str(target)],

@@ -129,7 +129,7 @@ async def generate(
     recent_reserve = context_budget // 2
 
     parts: list[str] = []
-    parts_len = 0  # joined length of parts (newline between items)
+    parts_length = 0  # joined length of parts (newline between items)
     summary = data.get("summary")
     if isinstance(summary, str) and summary:
         summary_text = summary
@@ -159,11 +159,11 @@ async def generate(
                 clipped = summary_text
             summary_block = f"{summary_prefix}{clipped}\n"
             parts.append(summary_block)
-            parts_len += (1 if parts_len else 0) + len(summary_block)
+            parts_length += (1 if parts_length else 0) + len(summary_block)
     parts.append("Recent messages:")
-    parts_len += (1 if parts_len else 0) + len("Recent messages:")
+    parts_length += (1 if parts_length else 0) + len("Recent messages:")
 
-    message_budget = max(0, context_budget - parts_len - 1)
+    message_budget = max(0, context_budget - parts_length - 1)
     message_lines = session.take_recent_messages(
         data.get("messages", []), message_budget,
     )

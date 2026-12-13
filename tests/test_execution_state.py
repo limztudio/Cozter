@@ -16,9 +16,9 @@ from Cozter.backends_agent.codex import CodexBackend
 
 class ExecutionStateTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.workspace = self.temp.name
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.workspace = self.temp_dir.name
 
     async def test_persists_across_attempts_and_context_is_cleared(self):
         async with execution_state.execution_scope(self.workspace, "queue-a", "original"):

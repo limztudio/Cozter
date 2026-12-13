@@ -110,10 +110,10 @@ def extract_model_ids(payload: object) -> tuple[str, ...]:
     if not isinstance(data, list):
         return ()
 
-    ids: list[str] = []
+    model_ids: list[str] = []
     seen: set[str] = set()
     for entry in data:
-        if len(ids) >= _MAX_MODEL_IDS:
+        if len(model_ids) >= _MAX_MODEL_IDS:
             break
         if not isinstance(entry, dict):
             continue
@@ -127,8 +127,8 @@ def extract_model_ids(payload: object) -> tuple[str, ...]:
             and model_id not in seen
         ):
             seen.add(model_id)
-            ids.append(model_id)
-    return tuple(ids)
+            model_ids.append(model_id)
+    return tuple(model_ids)
 
 
 def fetch_model_ids(

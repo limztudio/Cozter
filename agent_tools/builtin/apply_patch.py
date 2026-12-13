@@ -491,10 +491,10 @@ def _apply_hunks(lines: list[str], hunks: list[_Hunk]) -> list[str] | str:
     result = list(lines)
     line_offset = 0
     for hunk_number, hunk in enumerate(hunks, 1):
-        pos = _locate(result, hunk, line_offset=line_offset)
-        if pos is None:
+        match_index = _locate(result, hunk, line_offset=line_offset)
+        if match_index is None:
             return f"hunk {hunk_number} did not apply (context not found)"
-        result[pos:pos + len(hunk.old)] = hunk.new
+        result[match_index:match_index + len(hunk.old)] = hunk.new
         line_offset += len(hunk.new) - len(hunk.old)
     return result
 

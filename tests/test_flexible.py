@@ -450,7 +450,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         async def missing_merge(
-            _backend, _ws_path, _prompt, _model, **kwargs,
+            _backend, _workspace_path, _prompt, _model, **kwargs,
         ):
             self.internal.append(kwargs["label"])
             if kwargs["label"] == "Flexible planner":
@@ -890,7 +890,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
 
         with tempfile.TemporaryDirectory() as workspace_path:
             workspace.ensure_cozter_dir(workspace_path)
-            inject_q: asyncio.Queue[str] = asyncio.Queue()
+            inject_queue: asyncio.Queue[str] = asyncio.Queue()
             injected: list[str] = []
             with mock.patch.object(
                 agent, "run_internal_backend", blocked_planner,
@@ -900,10 +900,10 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
                     approval="auto", effort=0, collaborative=False,
                     summary_backend_name="codex",
                     summary_model="gpt-5.6-luna", on_event=None,
-                    inject_queue=inject_q, injected=injected,
+                    inject_queue=inject_queue, injected=injected,
                 ))
                 await asyncio.wait_for(planner_started.wait(), timeout=1)
-                inject_q.put_nowait("include the new requirement")
+                inject_queue.put_nowait("include the new requirement")
                 _, restarting = await asyncio.wait_for(turn, timeout=1)
 
         self.assertTrue(restarting)
@@ -926,7 +926,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
 
         with tempfile.TemporaryDirectory() as workspace_path:
             workspace.ensure_cozter_dir(workspace_path)
-            inject_q: asyncio.Queue[str] = asyncio.Queue()
+            inject_queue: asyncio.Queue[str] = asyncio.Queue()
             injected: list[str] = []
             with mock.patch.object(
                 agent, "run_internal_backend", planner_then_blocked_merge,
@@ -936,10 +936,10 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
                     approval="auto", effort=0, collaborative=False,
                     summary_backend_name="codex",
                     summary_model="gpt-5.6-luna", on_event=None,
-                    inject_queue=inject_q, injected=injected,
+                    inject_queue=inject_queue, injected=injected,
                 ))
                 await asyncio.wait_for(merge_started.wait(), timeout=1)
-                inject_q.put_nowait("also include the new requirement")
+                inject_queue.put_nowait("also include the new requirement")
                 _, restarting = await asyncio.wait_for(turn, timeout=1)
 
         self.assertTrue(restarting)
@@ -947,15 +947,15 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_inject_wins_over_a_simultaneous_internal_failure(self) -> None:
         """A failed abandoned planner/merge must not suppress an inject."""
-        inject_q: asyncio.Queue[str] = asyncio.Queue()
-        inject_q.put_nowait("include the new requirement")
+        inject_queue: asyncio.Queue[str] = asyncio.Queue()
+        inject_queue.put_nowait("include the new requirement")
         injected: list[str] = []
 
         async def failing_call() -> str:
             raise RuntimeError("planner connection dropped")
 
         text, restarting = await agent._run_with_inject_watch(
-            failing_call(), inject_q, injected,
+            failing_call(), inject_queue, injected,
         )
 
         self.assertIsNone(text)
@@ -966,7 +966,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         """An inject that arrives after a failed call must not be dropped."""
-        inject_q: asyncio.Queue[str] = asyncio.Queue()
+        inject_queue: asyncio.Queue[str] = asyncio.Queue()
         injected: list[str] = []
         original_take = agent._take_pending_injections
 
@@ -981,7 +981,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
             agent, "_take_pending_injections", take_after_putting,
         ):
             text, restarting = await agent._run_with_inject_watch(
-                failing_call(), inject_q, injected,
+                failing_call(), inject_queue, injected,
             )
 
         self.assertIsNone(text)
@@ -999,7 +999,7 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
 
         with tempfile.TemporaryDirectory() as workspace_path:
             workspace.ensure_cozter_dir(workspace_path)
-            inject_q = ClosingQueue()
+            inject_queue = ClosingQueue()
             with mock.patch.object(
                 agent, "run_internal_backend", self._fake_internal,
             ), mock.patch.object(agent, "_drive_backend", self._fake_drive):
@@ -1008,11 +1008,11 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
                     approval="auto", effort=0, collaborative=False,
                     summary_backend_name="codex",
                     summary_model="gpt-5.6-luna", on_event=None,
-                    inject_queue=inject_q, injected=[],
+                    inject_queue=inject_queue, injected=[],
                 )
 
         self.assertFalse(restarting)
-        self.assertTrue(inject_q.closed)
+        self.assertTrue(inject_queue.closed)
 
 
 class PlanCapacityTests(unittest.TestCase):
@@ -1317,7 +1317,7 @@ class JudgeLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(verdict.should_continue)
 
     async def _run_judge_turn(
-        self, prompt: str, drive_func, judge_func,
+        self, prompt: str, drive_fn, judge_fn,
     ) -> AgentResult:
         with tempfile.TemporaryDirectory() as workspace_path:
             from Cozter import session
@@ -1336,8 +1336,8 @@ class JudgeLoopTests(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(
                     agent.backends_agent, "get_backend", return_value=backend,
                 ),
-                mock.patch.object(agent, "_drive_backend", drive_func),
-                mock.patch.object(agent, "_judge_draft", judge_func),
+                mock.patch.object(agent, "_drive_backend", drive_fn),
+                mock.patch.object(agent, "_judge_draft", judge_fn),
                 mock.patch.object(
                     agent.compaction, "maybe_compact",
                     new_callable=mock.AsyncMock,

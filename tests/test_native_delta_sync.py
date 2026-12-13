@@ -13,7 +13,7 @@ from Cozter.backends_agent import claude_code, codex, copilot
 from Cozter.tests import test_native_session_turns as native_turns
 
 
-_REAL_DRIVE = agent._drive_backend_impl
+_REAL_DRIVE_BACKEND = agent._drive_backend_impl
 CASES = native_turns.CASES
 
 
@@ -21,7 +21,7 @@ class NativeDeltaSyncMixin(native_turns.NativeSessionTurnsMixin):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         # Keep real driver, parsers, and disk writes; mock only spawn and streams.
-        self.enterContext(mock.patch.object(agent, "_drive_backend_impl", new=_REAL_DRIVE))
+        self.enterContext(mock.patch.object(agent, "_drive_backend_impl", new=_REAL_DRIVE_BACKEND))
         self.enterContext(mock.patch.object(agent, "iter_process_json_events", side_effect=self._events))
         self.enterContext(mock.patch.object(agent, "drain_text_stream", new=mock.AsyncMock(return_value="")))
         self.enterContext(mock.patch.object(agent, "wait_for_process_exit", new=mock.AsyncMock()))
@@ -246,14 +246,14 @@ class NativeDeltaSyncTests(NativeDeltaSyncMixin, unittest.IsolatedAsyncioTestCas
                 original_id = self.launches[-1]["native_id"]
                 start = len(self.launches)
                 self.mode = "stderr-missing-session"
-                stderr_msg = (
+                stderr_message = (
                     f"Error: thread/resume: thread/resume failed: no rollout found for thread id {original_id} (code -32600)"
                     if module is codex else
                     f"Error: No session, task, or name matched '{original_id}'.\nTo resume: copilot --resume=<id>"
                     if module is copilot else
                     f"No conversation found with session ID: {original_id}"
                 )
-                with mock.patch.object(agent, "finish_process_stderr", new=mock.AsyncMock(return_value=stderr_msg)):
+                with mock.patch.object(agent, "finish_process_stderr", new=mock.AsyncMock(return_value=stderr_message)):
                     result = await self._turn(backend_class.name, "RECOVERED-AFTER-STDERR-MISSING", session_id=session_id)
                 self.assertFalse(result.error)
                 launches = self.launches[start:]

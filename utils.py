@@ -284,11 +284,11 @@ def fsync_directory(path: str) -> None:
     if os.name == "nt":
         return
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    directory_fd = os.open(path, flags)
+    directory_descriptor = os.open(path, flags)
     try:
-        os.fsync(directory_fd)
+        os.fsync(directory_descriptor)
     finally:
-        os.close(directory_fd)
+        os.close(directory_descriptor)
 
 
 async def await_cancelled(task: Awaitable[object]) -> None:
@@ -299,15 +299,15 @@ async def await_cancelled(task: Awaitable[object]) -> None:
 
 @contextlib.contextmanager
 def contextvar_scope(
-    var: ContextVar[_ContextValue],
+    context_var: ContextVar[_ContextValue],
     value: _ContextValue,
 ) -> Iterator[None]:
-    """Set *var* for one block and always reset it."""
-    token = var.set(value)
+    """Set *context_var* for one block and always reset it."""
+    token = context_var.set(value)
     try:
         yield
     finally:
-        var.reset(token)
+        context_var.reset(token)
 
 
 async def _wait_task_done(task: asyncio.Task[Any]) -> asyncio.CancelledError | None:
@@ -566,7 +566,7 @@ def terminate_process_group(process: asyncio.subprocess.Process) -> None:
         process.kill()
 
 
-def close_subprocess_pipe(process: object, pipe_fd: int) -> None:
+def close_subprocess_pipe(process: object, pipe_descriptor: int) -> None:
     """Best-effort close one captured subprocess pipe transport.
 
     ``StreamReader`` has no public close operation.  This is only used after
@@ -580,16 +580,16 @@ def close_subprocess_pipe(process: object, pipe_fd: int) -> None:
     if not callable(get_pipe_transport):
         return
     with contextlib.suppress(Exception):
-        pipe_transport = get_pipe_transport(pipe_fd)
+        pipe_transport = get_pipe_transport(pipe_descriptor)
         if pipe_transport is not None:
             pipe_transport.close()
 
 
 async def abandon_subprocess_stream_task(
-    process: object, pipe_fd: int, task: asyncio.Task,
+    process: object, pipe_descriptor: int, task: asyncio.Task,
 ) -> None:
     """Close an abandoned stream, cancel its reader, and await its exit."""
-    close_subprocess_pipe(process, pipe_fd)
+    close_subprocess_pipe(process, pipe_descriptor)
     task.cancel()
     await await_cancelled(task)
 
@@ -1346,13 +1346,13 @@ def text_chunk_ranges(text: str, limit: int) -> list[tuple[int, int]]:
         return [(0, len(text))]
     ranges: list[tuple[int, int]] = []
     start = 0
-    text_len = len(text)
-    while text_len - start > limit:
+    text_length = len(text)
+    while text_length - start > limit:
         split_at = text.rfind("\n", start, start + limit)
         end = split_at + 1 if split_at >= 0 else start + limit
         ranges.append((start, end))
         start = end
-    ranges.append((start, text_len))
+    ranges.append((start, text_length))
     return ranges
 
 

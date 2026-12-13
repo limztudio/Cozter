@@ -33,8 +33,8 @@ from ..base import (
     truncate_with_marker,
 )
 
-_SESSIONS_RELPATH = ".cozter/sessions"
-_COLONY_RELPATH = ".cozter/colony.json"
+_SESSIONS_RELATIVE_PATH = ".cozter/sessions"
+_COLONY_RELATIVE_PATH = ".cozter/colony.json"
 _ACTIONS = ("search", "list", "read")
 
 _MATCH_LIMIT_DEFAULT = 8
@@ -180,7 +180,7 @@ def _load_session_file(path: str, session_id: str, *, capture_signature: bool = 
 
 def _colony_items(workspace: str) -> list[str]:
     try:
-        path = resolve_inside_workspace(workspace, _COLONY_RELPATH)
+        path = resolve_inside_workspace(workspace, _COLONY_RELATIVE_PATH)
     except ValueError:
         return []
     try:
@@ -198,7 +198,7 @@ def _colony_items(workspace: str) -> list[str]:
 
 def _sessions_dir(workspace: str) -> str | None:
     try:
-        return resolve_inside_workspace(workspace, _SESSIONS_RELPATH)
+        return resolve_inside_workspace(workspace, _SESSIONS_RELATIVE_PATH)
     except ValueError:
         return None
 
@@ -210,9 +210,9 @@ def _session_label(data: dict) -> str:
     return label + "]"
 
 
-def _excerpt(text: str, index: int, needle_len: int) -> str:
+def _excerpt(text: str, index: int, needle_length: int) -> str:
     start = max(0, index - _EXCERPT_CONTEXT)
-    end = min(len(text), index + needle_len + _EXCERPT_CHARS)
+    end = min(len(text), index + needle_length + _EXCERPT_CHARS)
     prefix = "…" if start else ""
     suffix = "…" if end < len(text) else ""
     snippet = " ".join(text[start:end].split())

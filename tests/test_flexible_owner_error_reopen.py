@@ -222,11 +222,11 @@ class FlexibleOwnerErrorReopenTests(unittest.IsolatedAsyncioTestCase):
                     "id": json_digest([scope, 0]), "scope": scope, "generation": 0,
                     "instruction": instance, "repeats": 0, "resolved": True,
                 })
-            unresolved_inst = "Still unresolved obligation"
-            unresolved_scope = json_digest(flexible.instruction_identity(unresolved_inst))
+            unresolved_instruction = "Still unresolved obligation"
+            unresolved_scope = json_digest(flexible.instruction_identity(unresolved_instruction))
             rows.append({
                 "id": json_digest([unresolved_scope, 0]), "scope": unresolved_scope, "generation": 0,
-                "instruction": unresolved_inst, "repeats": 1, "resolved": False,
+                "instruction": unresolved_instruction, "repeats": 1, "resolved": False,
             })
             await saved.save(owner_obligations={"0": rows}, owner_delivery={"0:low": 140})
 
@@ -238,7 +238,7 @@ class FlexibleOwnerErrorReopenTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(resolved_kept), agent._MAX_RETAINED_RESOLVED_OBLIGATIONS)
             self.assertEqual(resolved_kept[0]["instruction"], "Resolved obligation 22")
             self.assertEqual(resolved_kept[-1]["instruction"], "Resolved obligation 149")
-            self.assertEqual([row["instruction"] for row in unresolved_kept], [unresolved_inst, "New judge obligation"])
+            self.assertEqual([row["instruction"] for row in unresolved_kept], [unresolved_instruction, "New judge obligation"])
             # 22 dropped rows before delivery frontier 140 -> 140 - 22 = 118.
             self.assertEqual(delivery, 118)
             self.assertLessEqual(delivery, len(kept))

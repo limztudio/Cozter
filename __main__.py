@@ -168,8 +168,8 @@ def _running_in_venv() -> bool:
 def _venv_python() -> str:
     venv_dir = os.path.join(os.path.dirname(__file__), ".venv")
     bin_dir = "Scripts" if os.name == "nt" else "bin"
-    exe = "python.exe" if os.name == "nt" else "python"
-    return os.path.join(venv_dir, bin_dir, exe)
+    executable = "python.exe" if os.name == "nt" else "python"
+    return os.path.join(venv_dir, bin_dir, executable)
 
 
 def _ensure_venv_and_reexec() -> None:
@@ -212,7 +212,7 @@ def _ensure_venv_and_reexec() -> None:
 _ensure_venv_and_reexec()
 
 
-def _install_deps() -> None:
+def _install_dependencies() -> None:
     """Repair missing or version-incompatible declared runtime dependencies.
 
     ``pip install -r`` is deliberately not run on every daemon start: pip may
@@ -240,7 +240,7 @@ def _install_deps() -> None:
     )
 
 
-_install_deps()
+_install_dependencies()
 
 import asyncio  # noqa: E402
 import logging  # noqa: E402

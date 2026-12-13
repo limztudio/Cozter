@@ -13,7 +13,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import math
-import operator as op
+import operator
 from collections.abc import Callable
 from typing import Any, ClassVar
 
@@ -100,18 +100,18 @@ def _guarded_factorial(value: Any) -> int:
 
 
 _BIN_OPS: dict[type[ast.operator], Callable[[Any, Any], Any]] = {
-    ast.Add: op.add,
-    ast.Sub: op.sub,
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
     ast.Mult: _guarded_multiply,
-    ast.Div: op.truediv,
-    ast.FloorDiv: op.floordiv,
-    ast.Mod: op.mod,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
     ast.Pow: _guarded_pow,
 }
 
 _UNARY_OPS: dict[type[ast.unaryop], Callable[[Any], Any]] = {
-    ast.UAdd: op.pos,
-    ast.USub: op.neg,
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
 }
 
 _FUNCTIONS: dict[str, Callable[..., Any]] = {

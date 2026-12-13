@@ -136,8 +136,8 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
                 return "", "", [make_tool_call("write", "write_file")]
             raise asyncio.CancelledError
 
-        with tempfile.TemporaryDirectory() as temp:
-            output = Path(temp) / "output.txt"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "output.txt"
 
             async def write_once(*args):
                 self.assertFalse(output.exists())
@@ -149,12 +149,12 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(openai_agent.tools, "execute_tool", side_effect=write_once),
             ):
                 with self.assertRaises(asyncio.CancelledError):
-                    async with execution_state.execution_scope(temp, "queued-job", "request"):
+                    async with execution_state.execution_scope(temp_dir, "queued-job", "request"):
                         async with execution_state.backend_scope(OfflineHttpBackend.name, "model-a", "full", 50):
-                            await self._run(workspace=temp)
+                            await self._run(workspace=temp_dir)
 
             self.assertEqual(output.read_text(encoding="utf-8"), "saved once")
-            self.assertEqual(len(list((Path(temp) / ".cozter" / "executions").rglob("state.json"))), 1)
+            self.assertEqual(len(list((Path(temp_dir) / ".cozter" / "executions").rglob("state.json"))), 1)
             requests = []
 
             async def resume_stream(*args, **kwargs):
@@ -165,9 +165,9 @@ class HttpExecutionContinuationTests(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(openai_agent, "_stream_completion", side_effect=resume_stream),
                 mock.patch.object(openai_agent.tools, "execute_tool", new_callable=mock.AsyncMock) as tool,
             ):
-                async with execution_state.execution_scope(temp, "queued-job", "request plus accepted guidance"):
+                async with execution_state.execution_scope(temp_dir, "queued-job", "request plus accepted guidance"):
                     async with execution_state.backend_scope(OfflineHttpBackend.name, "model-a", "full", 50):
-                        await self._run(workspace=temp, prompt="Continue and verify the existing output.")
+                        await self._run(workspace=temp_dir, prompt="Continue and verify the existing output.")
             tool.assert_not_awaited()
             self.assertTrue(any(message.get("content") == "wrote output.txt"
                                 for message in requests[0]["messages"]))

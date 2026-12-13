@@ -777,12 +777,12 @@ def _run_tool_fixture(stream, execute_tool, backend=None) -> EventCaptureProcess
 
 class OpenAIToolLimitTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._orig_stream = openai_agent._stream_completion
-        self._orig_execute = openai_agent.tools.execute_tool
+        self._original_stream = openai_agent._stream_completion
+        self._original_execute = openai_agent.tools.execute_tool
 
     def tearDown(self) -> None:
-        openai_agent._stream_completion = self._orig_stream
-        openai_agent.tools.execute_tool = self._orig_execute
+        openai_agent._stream_completion = self._original_stream
+        openai_agent.tools.execute_tool = self._original_execute
 
     def test_auto_continue_keeps_tools_enabled_after_limit(self) -> None:
         calls: list[dict] = []

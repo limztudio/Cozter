@@ -12,8 +12,8 @@ from unittest import mock
 from Cozter import execution_state, session, workspace
 
 
-_SID = "01a126fa-e54a-7753-8078-3e31ff8fc962"
-_OTHER_SID = "f53ba06b-a880-4e59-93ea-bd623b0b922b"
+_SESSION_ID = "01a126fa-e54a-7753-8078-3e31ff8fc962"
+_OTHER_SESSION_ID = "f53ba06b-a880-4e59-93ea-bd623b0b922b"
 _SETTINGS = ("codex", "chosen", "full", 100)
 
 
@@ -37,34 +37,34 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
         async with self.scope() as (execution, state):
             for values in (
                 {},
-                {"native_session_id": _SID},
+                {"native_session_id": _SESSION_ID},
                 {"native_session_id": "latest", "native_tools_started": True,
                  "native_prompt_ledger": {"session_id": "latest"}},
-                {"native_session_id": _SID, "native_tools_started": True,
-                 "native_prompt_ledger": {"session_id": _OTHER_SID}},
-                {"native_session_id": _SID, "native_tools_started": False,
-                 "native_prompt_ledger": {"session_id": _SID}},
+                {"native_session_id": _SESSION_ID, "native_tools_started": True,
+                 "native_prompt_ledger": {"session_id": _OTHER_SESSION_ID}},
+                {"native_session_id": _SESSION_ID, "native_tools_started": False,
+                 "native_prompt_ledger": {"session_id": _SESSION_ID}},
             ):
                 await state.save(**values)
                 self.assertFalse(execution.remember_native_request(state, "not accepted"))
                 self.assertEqual(execution.native_request_deliveries(), [])
-            await state.save(native_session_id=_SID, native_tools_started=True,
-                             native_prompt_ledger={"session_id": _SID})
+            await state.save(native_session_id=_SESSION_ID, native_tools_started=True,
+                             native_prompt_ledger={"session_id": _SESSION_ID})
             self.assertTrue(execution.remember_native_request(state, "accepted request"))
             self.assertEqual(execution.native_request_deliveries(), [
-                (state, _SID, frozenset({"accepted request"})),
+                (state, _SESSION_ID, frozenset({"accepted request"})),
             ])
             with self.assertRaisesRegex(ValueError, "must be a string"):
                 execution.remember_native_request(state, False)
 
     async def test_native_request_registry_keeps_exact_bodies_in_memory_only(self) -> None:
         async with self.scope() as (execution, state):
-            await state.save(native_session_id=_SID, native_tools_started=True,
-                             native_prompt_ledger={"session_id": _SID})
+            await state.save(native_session_id=_SESSION_ID, native_tools_started=True,
+                             native_prompt_ledger={"session_id": _SESSION_ID})
             bodies = {"unique request marker\n", "unique request marker", "  exact body  "}
             for body in (*bodies, "unique request marker"):
                 self.assertTrue(execution.remember_native_request(state, body))
-            self.assertEqual(execution.native_request_deliveries(), [(state, _SID, frozenset(bodies))])
+            self.assertEqual(execution.native_request_deliveries(), [(state, _SESSION_ID, frozenset(bodies))])
             await execution.flush()
             for path in Path(self.workspace_path, ".cozter").rglob("state.json"):
                 text = path.read_text(encoding="utf-8")
@@ -76,18 +76,18 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_replacement_native_uuid_cannot_inherit_accepted_request_bodies(self) -> None:
         async with self.scope() as (execution, state):
-            await state.save(native_session_id=_SID, native_tools_started=True,
-                             native_prompt_ledger={"session_id": _SID})
+            await state.save(native_session_id=_SESSION_ID, native_tools_started=True,
+                             native_prompt_ledger={"session_id": _SESSION_ID})
             execution.remember_native_request(state, "old session request")
-            await state.save(native_session_id=_OTHER_SID)
+            await state.save(native_session_id=_OTHER_SESSION_ID)
             self.assertEqual(execution.native_request_deliveries(), [])
             self.assertFalse(execution.remember_native_request(state, "unacknowledged replacement"))
-            await state.save(native_prompt_ledger={"session_id": _OTHER_SID})
+            await state.save(native_prompt_ledger={"session_id": _OTHER_SESSION_ID})
             self.assertTrue(execution.remember_native_request(state, "replacement request"))
             self.assertEqual(execution.native_request_deliveries(), [
-                (state, _OTHER_SID, frozenset({"replacement request"})),
+                (state, _OTHER_SESSION_ID, frozenset({"replacement request"})),
             ])
-            await state.save(native_session_id=_SID, native_prompt_ledger={"session_id": _SID})
+            await state.save(native_session_id=_SESSION_ID, native_prompt_ledger={"session_id": _SESSION_ID})
             self.assertEqual(execution.native_request_deliveries(), [])
 
     async def test_native_request_registry_is_per_job_and_per_record_for_parallel_workers(self) -> None:
@@ -99,7 +99,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
                     async with execution_state.backend_scope(
                         *_SETTINGS, native=True, native_worker=f"flexible:reader:{index}",
                     ) as state:
-                        native_id = (_SID, _OTHER_SID)[index]
+                        native_id = (_SESSION_ID, _OTHER_SESSION_ID)[index]
                         await state.save(native_session_id=native_id, native_tools_started=True,
                                          native_prompt_ledger={"session_id": native_id})
                         execution.remember_native_request(state, f"reader-{index} exact request")
@@ -107,13 +107,13 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
 
             records = await asyncio.gather(worker(0), worker(1))
             self.assertCountEqual(execution.native_request_deliveries(), [
-                (records[0], _SID, frozenset({"reader-0 exact request"})),
-                (records[1], _OTHER_SID, frozenset({"reader-1 exact request"})),
+                (records[0], _SESSION_ID, frozenset({"reader-0 exact request"})),
+                (records[1], _OTHER_SESSION_ID, frozenset({"reader-1 exact request"})),
             ])
             async with self.scope("two", worker="flexible:other", native_worker="flexible:reader:0") as (
                 other_execution, other_state,
             ):
-                self.assertEqual(other_state.get("native_session_id"), _SID)
+                self.assertEqual(other_state.get("native_session_id"), _SESSION_ID)
                 self.assertEqual(other_execution.native_request_deliveries(), [])
                 with self.assertRaisesRegex(ValueError, "another execution"):
                     other_execution.remember_native_request(records[0], "foreign request")
@@ -124,8 +124,8 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_deleted_native_session_is_excluded_from_request_receipts(self) -> None:
         async with self.scope() as (execution, state):
-            await state.save(native_session_id=_SID, native_tools_started=True,
-                             native_prompt_ledger={"session_id": _SID})
+            await state.save(native_session_id=_SESSION_ID, native_tools_started=True,
+                             native_prompt_ledger={"session_id": _SESSION_ID})
             self.assertTrue(execution.remember_native_request(state, "accepted before deletion"))
             directory = state.path.parents[1]
             execution_state.discard_native_conversation(self.workspace_path, "conversation")
@@ -136,10 +136,10 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
     async def test_response_hashes_cannot_cross_uuid_ledger_lifetime_or_execution(self) -> None:
         response = "UNIQUE-NATIVE-RESPONSE-MARKER\nexact trailing space "
         async with self.scope() as (execution, state):
-            await state.save(native_session_id=_SID, native_tools_started=True,
-                             native_prompt_ledger={"session_id": _OTHER_SID})
+            await state.save(native_session_id=_SESSION_ID, native_tools_started=True,
+                             native_prompt_ledger={"session_id": _OTHER_SESSION_ID})
             self.assertFalse(execution.remember_native_response(state, response))
-            await state.save(native_prompt_ledger={"session_id": _SID}, native_tools_started=False)
+            await state.save(native_prompt_ledger={"session_id": _SESSION_ID}, native_tools_started=False)
             self.assertFalse(execution.remember_native_response(state, response))
             await state.save(native_tools_started=True)
             self.assertTrue(execution.remember_native_response(state, response))
@@ -155,14 +155,14 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(ValueError, "another execution"):
                     other.native_response_is_known(state, response)
 
-            await state.save(native_session_id=_OTHER_SID)
+            await state.save(native_session_id=_OTHER_SESSION_ID)
             self.assertFalse(execution.native_response_is_known(state, response))
-            await state.save(native_session_id=_SID, native_prompt_ledger={"session_id": _SID})
+            await state.save(native_session_id=_SESSION_ID, native_prompt_ledger={"session_id": _SESSION_ID})
             self.assertFalse(execution.native_response_is_known(state, response))
             self.assertTrue(execution.remember_native_response(state, response))
-            await state.save(native_prompt_ledger={"session_id": _OTHER_SID})
+            await state.save(native_prompt_ledger={"session_id": _OTHER_SESSION_ID})
             self.assertFalse(execution.native_response_is_known(state, response))
-            await state.save(native_prompt_ledger={"session_id": _SID})
+            await state.save(native_prompt_ledger={"session_id": _SESSION_ID})
             self.assertFalse(execution.native_response_is_known(state, response))
             self.assertTrue(execution.remember_native_response(state, response))
 
@@ -175,14 +175,14 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_changed_flexible_tasks_reuse_main_lane_without_changing_job_keys(self) -> None:
         async with self.scope("direct") as (_, direct):
-            await direct.save(native_session_id=_SID, native_prompt_ledger={"direct": "seen"})
+            await direct.save(native_session_id=_SESSION_ID, native_prompt_ledger={"direct": "seen"})
             original = direct.path
         for index, worker in enumerate(("flexible:build-one", "flexible:fix-two")):
             async with self.scope(
                 f"worker-{index}", worker=worker, native_worker="main",
             ) as (execution, state):
                 self.assertEqual(state.path, original)
-                self.assertEqual(state.get("native_session_id"), _SID)
+                self.assertEqual(state.get("native_session_id"), _SESSION_ID)
                 self.assertEqual(state.get("native_prompt_ledger"), {"direct": "seen"})
                 job = await execution.record({
                     "backend": "codex", "model": "chosen", "approval": "full",
@@ -196,7 +196,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_existing_lane_pin_keeps_its_exact_path_and_home_after_requested_lane_changes(self) -> None:
         async with self.scope("pinned", worker="flexible:task", native_worker="main") as (_, state):
-            await state.save(native_session_id=_SID)
+            await state.save(native_session_id=_SESSION_ID)
             original = state.path
             home = state.directory / "copilot-home"
             home.mkdir()
@@ -205,7 +205,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             "pinned", worker="flexible:task", native_worker="flexible:reader:2",
         ) as (_, state):
             self.assertEqual(state.path, original)
-            self.assertEqual(state.get("native_session_id"), _SID)
+            self.assertEqual(state.get("native_session_id"), _SESSION_ID)
             self.assertEqual((state.directory / "copilot-home" / "proof").read_text(), "session-owned")
         async with self.scope(
             "new-reader", worker="flexible:different", native_worker="flexible:reader:2",
@@ -215,7 +215,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
     async def test_legacy_generation_pin_retains_detailed_worker_identity(self) -> None:
         worker = "flexible:legacy-task"
         async with self.scope("legacy", worker=worker) as (execution, state):
-            await state.save(native_session_id=_SID)
+            await state.save(native_session_id=_SESSION_ID)
             original = state.path
             job = await execution.record({
                 "backend": "codex", "model": "chosen", "approval": "full",
@@ -226,14 +226,14 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
         data["values"].pop("native_worker")
         job_path.write_text(json.dumps(data), encoding="utf-8")
         async with self.scope("direct") as (_, state):
-            await state.save(native_session_id=_OTHER_SID)
+            await state.save(native_session_id=_OTHER_SESSION_ID)
             direct_path = state.path
         async with self.scope("legacy", worker=worker, native_worker="main") as (_, state):
             self.assertEqual(state.path, original)
-            self.assertEqual(state.get("native_session_id"), _SID)
+            self.assertEqual(state.get("native_session_id"), _SESSION_ID)
         async with self.scope("new", worker="flexible:new-task", native_worker="main") as (_, state):
             self.assertEqual(state.path, direct_path)
-            self.assertEqual(state.get("native_session_id"), _OTHER_SID)
+            self.assertEqual(state.get("native_session_id"), _OTHER_SESSION_ID)
 
     async def test_cached_generation_refreshes_after_another_execution_updates_the_lane(self) -> None:
         async with execution_state.execution_scope(self.workspace_path, "older", "request"):
@@ -242,7 +242,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
                 async with execution_state.backend_scope(
                     *_SETTINGS, native=True, native_worker="main",
                 ) as old:
-                    await old.save(native_session_id=_SID, native_prompt_ledger={"first": "seen"})
+                    await old.save(native_session_id=_SESSION_ID, native_prompt_ledger={"first": "seen"})
                 async with self.scope("newer", native_worker="main") as (_, newer):
                     self.assertEqual(newer.path, old.path)
                     await newer.save(native_prompt_ledger={"first": "seen", "newer": "seen"})
@@ -262,7 +262,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
         async def first():
             async with self.scope("one", worker="flexible:first", native_worker="main") as (_, state):
                 selected.append(state.path)
-                state.set(native_session_id=_SID, delivered="first")
+                state.set(native_session_id=_SESSION_ID, delivered="first")
                 first_entered.set()
                 await release.wait()
 
@@ -270,7 +270,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             second_attempted.set()
             async with self.scope("two", worker="flexible:second", native_worker="main") as (_, state):
                 selected.append(state.path)
-                self.assertEqual(state.get("native_session_id"), _SID)
+                self.assertEqual(state.get("native_session_id"), _SESSION_ID)
                 self.assertEqual(state.get("delivered"), "first")
                 second_entered.set()
 
@@ -296,7 +296,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
                 native_worker=f"flexible:reader:{index}",
             ) as (_, state):
                 selected.append(state.path)
-                await state.save(native_session_id=(_SID, _OTHER_SID)[index])
+                await state.save(native_session_id=(_SESSION_ID, _OTHER_SESSION_ID)[index])
                 entered[index].set()
                 await asyncio.wait_for(entered[1 - index].wait(), 2)
 
@@ -312,11 +312,11 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             async with self.scope("same-job", worker="flexible:same", native_worker=lane) as (_, state):
                 selected.append(state.path)
                 if ready is not None:
-                    await state.save(native_session_id=_SID)
+                    await state.save(native_session_id=_SESSION_ID)
                     ready.set()
                     await release.wait()
                 else:
-                    self.assertEqual(state.get("native_session_id"), _SID)
+                    self.assertEqual(state.get("native_session_id"), _SESSION_ID)
 
         first = asyncio.create_task(worker("main", first_entered))
         await first_entered.wait()
@@ -335,7 +335,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
 
         async def holder():
             async with self.scope("holder", native_worker="main") as (_, state):
-                await state.save(native_session_id=_SID)
+                await state.save(native_session_id=_SESSION_ID)
                 entered.set()
                 await release.wait()
 
@@ -355,7 +355,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             release.set()
             await owner
         async with self.scope("following", worker="flexible:later", native_worker="main") as (_, state):
-            self.assertEqual(state.get("native_session_id"), _SID)
+            self.assertEqual(state.get("native_session_id"), _SESSION_ID)
 
     async def test_native_lane_names_and_saved_lane_pins_are_validated(self) -> None:
         for value in ("", " ", " main", True, 1):
@@ -375,7 +375,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
     async def test_new_job_reuses_exact_confirmed_conversation_generation(self) -> None:
         async with self.scope("first") as (execution, state):
             self.assertEqual(state.execution.namespace, "native_sessions")
-            await state.save(native_session_id=_SID, native_prompt={"delivered": "hash"})
+            await state.save(native_session_id=_SESSION_ID, native_prompt={"delivered": "hash"})
             path = state.path
             generation = state.get("native_record_id")
             job_record = await execution.record({
@@ -387,13 +387,13 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
         async with self.scope("second") as (_, state):
             self.assertEqual(state.path, path)
             self.assertEqual(state.get("native_record_id"), generation)
-            self.assertEqual(state.get("native_session_id"), _SID)
+            self.assertEqual(state.get("native_session_id"), _SESSION_ID)
             self.assertEqual(state.get("native_prompt"), {"delivered": "hash"})
 
     async def test_job_cleanup_preserves_native_home_but_conversation_cleanup_removes_it(self) -> None:
         async with self.scope("completed") as (_, state):
-            await state.save(native_session_id=_SID)
-            home = state.directory / "copilot-home" / "session-state" / _SID
+            await state.save(native_session_id=_SESSION_ID)
+            home = state.directory / "copilot-home" / "session-state" / _SESSION_ID
             home.mkdir(parents=True)
             (home / "events.jsonl").write_text("native transcript", encoding="utf-8")
             native_path = state.path
@@ -402,14 +402,14 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(home.is_dir())
         async with self.scope("following") as (_, state):
             self.assertEqual(state.path, native_path)
-            self.assertEqual(state.get("native_session_id"), _SID)
+            self.assertEqual(state.get("native_session_id"), _SESSION_ID)
         execution_state.discard_native_conversation(self.workspace_path, "conversation")
         self.assertFalse(native_path.exists())
         self.assertFalse(home.exists())
 
     async def test_temporary_jobs_keep_conversation_state_after_private_job_cleanup(self) -> None:
         async with self.scope(None) as (execution, state):
-            await state.save(native_session_id=_SID)
+            await state.save(native_session_id=_SESSION_ID)
             native_path = state.path
             job_path = Path(workspace.workspace_state_path(
                 self.workspace_path, "executions", execution.directory_id,
@@ -418,7 +418,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(native_path.exists())
         async with self.scope(None) as (_, state):
             self.assertEqual(state.path, native_path)
-            self.assertEqual(state.get("native_session_id"), _SID)
+            self.assertEqual(state.get("native_session_id"), _SESSION_ID)
 
     async def test_unconfirmed_generation_is_pinned_to_its_job_but_not_reused_by_new_jobs(self) -> None:
         async with self.scope("first") as (_, state):
@@ -436,18 +436,18 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             older = state.get("native_record_id")
         async with self.scope("newer") as (_, state):
             newer = state.get("native_record_id")
-            await state.save(native_session_id=_OTHER_SID)
+            await state.save(native_session_id=_OTHER_SESSION_ID)
         self.assertNotEqual(older, newer)
         async with self.scope("older") as (_, state):
             self.assertEqual(state.get("native_record_id"), older)
-            await state.save(native_session_id=_SID)
+            await state.save(native_session_id=_SESSION_ID)
         async with self.scope("following") as (_, state):
             self.assertEqual(state.get("native_record_id"), newer)
-            self.assertEqual(state.get("native_session_id"), _OTHER_SID)
+            self.assertEqual(state.get("native_session_id"), _OTHER_SESSION_ID)
 
     async def test_backend_policy_worker_conversation_and_workspace_boundaries_remain_isolated(self) -> None:
         async with self.scope("seed") as (_, state):
-            await state.save(native_session_id=_SID)
+            await state.save(native_session_id=_SESSION_ID)
         settings = (
             ("claude_code", "chosen", "full", 100),
             ("codex", "other", "full", 100),
@@ -464,31 +464,31 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             async with self.scope("variant", workspace_path=other) as (_, state):
                 self.assertIsNone(state.get("native_session_id"))
         async with self.scope("same-conversation") as (_, state):
-            self.assertEqual(state.get("native_session_id"), _SID)
+            self.assertEqual(state.get("native_session_id"), _SESSION_ID)
 
     async def test_flexible_receipts_keep_each_native_lane_and_do_not_outlive_the_job(self) -> None:
         async with self.scope() as (execution, main):
-            await main.save(native_session_id=_SID, native_tools_started=True,
-                            native_prompt_ledger={"session_id": _SID})
+            await main.save(native_session_id=_SESSION_ID, native_tools_started=True,
+                            native_prompt_ledger={"session_id": _SESSION_ID})
             execution.remember_native_request(main, "Owner request")
             execution.remember_native_response(main, "Owner response")
             with execution_state.worker_scope("flexible:role"):
                 async with execution_state.backend_scope(*_SETTINGS, native=True) as worker:
                     self.assertIsNot(worker, main)
-                    await worker.save(native_session_id=_OTHER_SID, native_tools_started=True,
-                                      native_prompt_ledger={"session_id": _OTHER_SID})
+                    await worker.save(native_session_id=_OTHER_SESSION_ID, native_tools_started=True,
+                                      native_prompt_ledger={"session_id": _OTHER_SESSION_ID})
                     execution.remember_native_request(worker, "Helper request")
                     execution.remember_native_response(worker, "Helper response")
             self.assertCountEqual(execution.native_request_deliveries(), [
-                (main, _SID, frozenset({"Owner request"})),
-                (worker, _OTHER_SID, frozenset({"Helper request"})),
+                (main, _SESSION_ID, frozenset({"Owner request"})),
+                (worker, _OTHER_SESSION_ID, frozenset({"Helper request"})),
             ])
             self.assertTrue(execution.native_response_is_known(main, "Owner response"))
             self.assertTrue(execution.native_response_is_known(worker, "Helper response"))
             self.assertFalse(execution.native_response_is_known(main, "Helper response"))
             self.assertFalse(execution.native_response_is_known(worker, "Owner response"))
         async with self.scope("next", worker="flexible:role") as (execution, worker):
-            self.assertEqual(worker.get("native_session_id"), _OTHER_SID)
+            self.assertEqual(worker.get("native_session_id"), _OTHER_SESSION_ID)
             self.assertEqual(execution.native_request_deliveries(), [])
             self.assertFalse(execution.native_response_is_known(worker, "Helper response"))
 
@@ -500,7 +500,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             async with execution_state.backend_scope(*_SETTINGS, native=True) as native:
                 self.assertIsNone(native.get("history"))
                 self.assertIsNone(native.get("completed_workers"))
-                await native.save(native_session_id=_SID)
+                await native.save(native_session_id=_SESSION_ID)
             async with execution_state.backend_scope(*_SETTINGS) as same_job:
                 self.assertEqual(same_job.get("history"), ["private HTTP evidence"])
                 self.assertIsNone(same_job.get("native_session_id"))
@@ -511,13 +511,13 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
     async def test_existing_unfinished_native_job_stays_in_its_original_home(self) -> None:
         async with execution_state.execution_scope(self.workspace_path, "old-job", "request"):
             async with execution_state.backend_scope(*_SETTINGS) as state:
-                await state.save(native_session_id=_SID)
+                await state.save(native_session_id=_SESSION_ID)
                 original = state.path
                 home = state.directory / "copilot-home"
                 home.mkdir()
         async with self.scope("old-job") as (_, state):
             self.assertEqual(state.path, original)
-            self.assertEqual(state.get("native_session_id"), _SID)
+            self.assertEqual(state.get("native_session_id"), _SESSION_ID)
             self.assertTrue(home.is_dir())
             self.assertEqual(state.execution.namespace, "executions")
 
@@ -544,7 +544,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_conversation_head_is_not_treated_as_a_new_conversation(self) -> None:
         async with self.scope("first") as (execution, state):
-            await state.save(native_session_id=_SID)
+            await state.save(native_session_id=_SESSION_ID)
             conversation = execution.conversation
             head = await conversation.record({"native_head": {
                 "backend": "codex", "model": "chosen", "approval": "full",
@@ -560,10 +560,10 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_conversation_cleanup_preserves_other_sessions_and_job_evidence(self) -> None:
         async with self.scope("one", "first") as (_, state):
-            await state.save(native_session_id=_SID)
+            await state.save(native_session_id=_SESSION_ID)
             first = state.path
         async with self.scope("two", "second") as (execution, state):
-            await state.save(native_session_id=_OTHER_SID)
+            await state.save(native_session_id=_OTHER_SESSION_ID)
             second = state.path
             job = await execution_state.record("plan")
             await job.save(done=True)
@@ -579,7 +579,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(error=type(error).__name__):
                 session_id = session.create_session(self.workspace_path)["id"]
                 async with self.scope(job=session_id, conversation=session_id) as (_, state):
-                    await state.save(native_session_id=_SID)
+                    await state.save(native_session_id=_SESSION_ID)
                     native_path = state.path
                 with (
                     mock.patch.object(execution_state, "discard_native_conversation", side_effect=error),
@@ -596,7 +596,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
     async def test_public_session_delete_attempts_native_cleanup_when_file_is_absent(self) -> None:
         session_id = session.create_session(self.workspace_path)["id"]
         async with self.scope(conversation=session_id) as (_, state):
-            await state.save(native_session_id=_SID)
+            await state.save(native_session_id=_SESSION_ID)
             native_path = state.path
         Path(workspace.workspace_state_path(
             self.workspace_path, "sessions", f"{session_id}.json",
@@ -613,7 +613,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
         session_id = session.create_session(self.workspace_path)["id"]
         async with self.scope(conversation=session_id) as (_, state):
             directory = state.path.parents[1]
-            state.set(native_session_id=_SID, native_prompt_ledger={"pending": "hash"})
+            state.set(native_session_id=_SESSION_ID, native_prompt_ledger={"pending": "hash"})
             self.assertTrue(session.delete_session(self.workspace_path, session_id))
             await state.flush()
             self.assertFalse(directory.exists())
@@ -635,7 +635,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             path = state.path
             directory = path.parents[1]
             with mock.patch.object(execution_state, "_write_snapshot", delayed):
-                state.set(native_session_id=_SID)
+                state.set(native_session_id=_SESSION_ID)
                 self.assertTrue(await asyncio.to_thread(entered.wait, 2))
                 cleanup = asyncio.create_task(asyncio.to_thread(
                     execution_state.discard_native_conversation, self.workspace_path, "conversation",
@@ -655,7 +655,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
 
         async def worker():
             async with self.scope("cancelled") as (_, state):
-                state.set(native_session_id=_SID, delivered={"section": "hash"})
+                state.set(native_session_id=_SESSION_ID, delivered={"section": "hash"})
                 ready.set()
                 await asyncio.Event().wait()
 
@@ -666,7 +666,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
             await task
         self.assertIsNone(execution_state.current_run())
         async with self.scope("next") as (_, state):
-            self.assertEqual(state.get("native_session_id"), _SID)
+            self.assertEqual(state.get("native_session_id"), _SESSION_ID)
             self.assertEqual(state.get("delivered"), {"section": "hash"})
 
     async def test_repeated_cancellation_settles_inflight_native_write_and_head(self) -> None:
@@ -683,7 +683,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
         async def worker():
             async with self.scope("cancelled") as (_, state):
                 with mock.patch.object(execution_state, "_write_snapshot", delayed):
-                    state.set(native_session_id=_SID)
+                    state.set(native_session_id=_SESSION_ID)
                     await asyncio.Event().wait()
 
         task = asyncio.create_task(worker())
@@ -698,7 +698,7 @@ class NativeConversationStateTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await task
         async with self.scope("next") as (_, state):
-            self.assertEqual(state.get("native_session_id"), _SID)
+            self.assertEqual(state.get("native_session_id"), _SESSION_ID)
 
     async def test_namespaces_bindings_and_cleanup_paths_are_validated(self) -> None:
         with self.assertRaisesRegex(ValueError, "namespace"):

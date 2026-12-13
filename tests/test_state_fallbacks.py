@@ -640,7 +640,7 @@ class ScheduleParserTests(unittest.TestCase):
             ) as file_handle:
                 json.dump({
                     "u1": [{
-                        "days": list(schedules.DAY_ABBREV),
+                        "days": list(schedules.DAY_ABBREVIATIONS),
                         "time": "00:00",
                         "command": "run",
                         "created": "2000-01-01T00:00:00",
@@ -675,7 +675,7 @@ class ScheduleParserTests(unittest.TestCase):
                     "u1": [
                         {
                             "id": "numeric-created",
-                            "days": list(schedules.DAY_ABBREV),
+                            "days": list(schedules.DAY_ABBREVIATIONS),
                             "time": "00:00",
                             "created": 0,
                             "chat_id": "u1",
@@ -684,7 +684,7 @@ class ScheduleParserTests(unittest.TestCase):
                         },
                         {
                             "id": "string-created",
-                            "days": list(schedules.DAY_ABBREV),
+                            "days": list(schedules.DAY_ABBREVIATIONS),
                             "time": "00:00",
                             "created": "2000-01-01T00:00:00",
                             "chat_id": "u1",
@@ -720,7 +720,7 @@ class ScheduleParserTests(unittest.TestCase):
             os.makedirs(os.path.join(workspace_path, ".cozter"))
             schedule = {
                 "id": "cancelled",
-                "days": list(schedules.DAY_ABBREV),
+                "days": list(schedules.DAY_ABBREVIATIONS),
                 "time": "00:00",
                 "command": "must-not-run",
                 "created": "2000-01-01T00:00:00",
@@ -1427,7 +1427,7 @@ class RuntimeInputValidationTests(unittest.TestCase):
 
     def test_duckduckgo_empty_redirect_is_retained_and_internal_url_is_filtered(self) -> None:
         self.assertEqual(
-            web_search_module._ddg_unwrap_url("https://example.com/?uddg="),
+            web_search_module._unwrap_duckduckgo_url("https://example.com/?uddg="),
             "https://example.com/?uddg=",
         )
         self.assertEqual(

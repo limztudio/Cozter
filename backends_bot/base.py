@@ -2553,16 +2553,16 @@ class BotPlatform(ABC):
             if 0 <= index < len(sessions) and isinstance(sessions[index], dict):
                 return sessions[index]
             return None
-        low = choice.lower()
+        lowered_choice = choice.lower()
         named = [
             session for session in sessions
             if isinstance(session, dict) and isinstance(session.get("name"), str)
         ]
         for named_session in named:
-            if named_session["name"].lower() == low:
+            if named_session["name"].lower() == lowered_choice:
                 return named_session
         for named_session in named:
-            if low and low in named_session["name"].lower():
+            if lowered_choice and lowered_choice in named_session["name"].lower():
                 return named_session
         return None
 
@@ -5518,18 +5518,18 @@ class BotPlatform(ABC):
         if tail is not None and tail.done():
             tail = None
 
-        async def _send_one(abs_path: str) -> None:
+        async def _send_one(file_path: str) -> None:
             try:
-                await self.send_file(chat_id, abs_path)
+                await self.send_file(chat_id, file_path)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 logger.warning(
-                    "Failed to send attachment %s: %s", abs_path, exc,
+                    "Failed to send attachment %s: %s", file_path, exc,
                 )
                 await self._send_text_best_effort(
                     chat_id,
-                    f"Failed to attach {os.path.basename(abs_path)}: {exc}",
+                    f"Failed to attach {os.path.basename(file_path)}: {exc}",
                 )
 
         async def _run() -> None:
@@ -5646,14 +5646,14 @@ class BotPlatform(ABC):
                 return
             if source_path in sent_sources:
                 return
-            abs_path = agent.prepare_attachment_path(path, workspace_path)
-            if abs_path is None:
+            attachment_path = agent.prepare_attachment_path(path, workspace_path)
+            if attachment_path is None:
                 logger.warning(
                     "Failed to prepare attachment for sending: %s", path,
                 )
                 return
             sent_sources.add(source_path)
-            pending_uploads.append(abs_path)
+            pending_uploads.append(attachment_path)
 
         for event in result.events:
             if event.kind == "attachment":

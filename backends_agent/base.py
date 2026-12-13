@@ -287,7 +287,7 @@ class ProcessResourceMap:
 
 
 VISION_MAX_IMAGE_BYTES = 4 * 1024 * 1024
-VISION_MIME_BY_EXT = {
+VISION_MIME_TYPES_BY_EXTENSION = {
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".png": "image/png",
@@ -299,7 +299,7 @@ VISION_MAX_IMAGES_PER_TURN = 4
 _ATTACHMENT_SAVED_WORD_RE = re.compile("attachment saved to:", re.IGNORECASE)
 
 
-def _attachment_saved_relpaths(prompt: str) -> Iterator[str]:
+def _attachment_saved_relative_paths(prompt: str) -> Iterator[str]:
     """Yield inbound attachment marker paths without regex rescans.
 
     A marker cannot cross its first closing bracket. Within that window,
@@ -368,11 +368,11 @@ def attachment_image_paths(
         root = os.path.realpath(workspace_path)
     except OSError:
         return []
-    for relative_path in _attachment_saved_relpaths(prompt):
+    for relative_path in _attachment_saved_relative_paths(prompt):
         if not relative_path or relative_path in seen:
             continue
         seen.add(relative_path)
-        if os.path.splitext(relative_path)[1].lower() not in VISION_MIME_BY_EXT:
+        if os.path.splitext(relative_path)[1].lower() not in VISION_MIME_TYPES_BY_EXTENSION:
             continue
         try:
             candidate = os.path.realpath(os.path.join(workspace_path, relative_path))
@@ -400,7 +400,7 @@ def vision_image_url_parts(image_paths: list[str]) -> list[dict]:
     for path in image_paths:
         if not isinstance(path, str) or not path:
             continue
-        mime = VISION_MIME_BY_EXT.get(os.path.splitext(path)[1].lower())
+        mime = VISION_MIME_TYPES_BY_EXTENSION.get(os.path.splitext(path)[1].lower())
         if mime is None:
             continue
         try:

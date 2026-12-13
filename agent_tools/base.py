@@ -897,7 +897,7 @@ def write_text_after_edit(path: str, text: str, *, uses_crlf: bool) -> None:
         original_mode = None
     file_descriptor, temp_path = tempfile.mkstemp(dir=parent, suffix=".tmp")
     try:
-        _write_text_to_fd(file_descriptor, text)
+        _write_text_to_descriptor(file_descriptor, text)
         if original_mode is not None:
             os.chmod(temp_path, original_mode)
         os.replace(temp_path, path)
@@ -928,7 +928,7 @@ def create_text_file_atomically(
     parent = os.path.dirname(path) or "."
     file_descriptor, temp_path = _new_text_temp_file(parent)
     try:
-        _write_text_to_fd(file_descriptor, text)
+        _write_text_to_descriptor(file_descriptor, text)
         return _publish_new_file_no_clobber(temp_path, path)
     finally:
         # Target holds the inode; unlink is safe.
@@ -936,7 +936,7 @@ def create_text_file_atomically(
             os.unlink(temp_path)
 
 
-def _write_text_to_fd(file_descriptor: int, text: str) -> None:
+def _write_text_to_descriptor(file_descriptor: int, text: str) -> None:
     """Write and flush UTF-8 text to an owned temporary-file descriptor.
 
     Lone surrogates (valid JSON, unencodable UTF-8) surface as OSError so
@@ -1078,7 +1078,7 @@ def _copy_to_exclusive_new_path(
                 output.write(chunk)
             output.flush()
             if preserve_metadata:
-                _copy_file_metadata_to_fd(temp_path, output.fileno())
+                _copy_file_metadata_to_descriptor(temp_path, output.fileno())
             os.fsync(output.fileno())
         return True
     except BaseException:
@@ -1090,7 +1090,7 @@ def _copy_to_exclusive_new_path(
         raise
 
 
-def _copy_file_metadata_to_fd(source_path: str, target_fd: int) -> None:
+def _copy_file_metadata_to_descriptor(source_path: str, target_descriptor: int) -> None:
     """Best-effort copy of standard file metadata through an open target fd.
 
     Fd-based ops avoid re-opening the reserved destination by name (racing
@@ -1100,11 +1100,11 @@ def _copy_file_metadata_to_fd(source_path: str, target_fd: int) -> None:
     fchmod = getattr(os, "fchmod", None)
     try:
         if fchmod is not None:
-            fchmod(target_fd, stat.S_IMODE(source_stat.st_mode))
+            fchmod(target_descriptor, stat.S_IMODE(source_stat.st_mode))
         # Skip fd metadata calls unsupported on Windows so target stays private.
         if os.utime in os.supports_fd:
             os.utime(
-                target_fd,
+                target_descriptor,
                 ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns),
             )
     except (AttributeError, OSError):

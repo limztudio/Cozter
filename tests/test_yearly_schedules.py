@@ -39,12 +39,12 @@ class YearlyDayTests(unittest.TestCase):
         )
 
     def test_yearly_rule_prevents_daily_only_label(self) -> None:
-        days: list[str | int] = [*schedules.DAY_ABBREV, "12/25"]
+        days: list[str | int] = [*schedules.DAY_ABBREVIATIONS, "12/25"]
         self.assertEqual(
             schedules.format_days(days),
             "Weekly: mon, tue, wed, thu, fri, sat, sun; Yearly: 12/25",
         )
-        self.assertEqual(schedules.format_days(list(schedules.DAY_ABBREV)), "Daily")
+        self.assertEqual(schedules.format_days(list(schedules.DAY_ABBREVIATIONS)), "Daily")
 
     def test_impossible_yearly_rules_have_invalid_label(self) -> None:
         self.assertEqual(schedules.format_days(["02/30", "04/31"]), "?")

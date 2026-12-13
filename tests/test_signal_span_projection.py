@@ -25,7 +25,7 @@ class SignalSpanProjectionTests(unittest.TestCase):
 
         def project(value, selected, start, end):
             visits.append(len(selected))
-            self.assertTrue(all(pos < end and pos + length > start for pos, length, _ in selected))
+            self.assertTrue(all(span_start < end and span_start + length > start for span_start, length, _ in selected))
             return original(value, selected, start, end)
 
         with (

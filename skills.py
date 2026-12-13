@@ -61,7 +61,7 @@ def _within(path: Path, root: Path) -> bool:
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 _FRONTMATTER_FIELD_RE = re.compile(r"(name|description)\s*:\s*(.*)")
 _HEADING_RE = re.compile(r"^#{1,6}\s+\S")
-_BRIDGE_RELPATH_RE = re.compile(
+_BRIDGE_RELATIVE_PATH_RE = re.compile(
     r"\.(?:agents|claude)/skills/cozter-[a-z0-9-]+/SKILL\.md",
 )
 
@@ -304,11 +304,11 @@ def discover(workspace_path: str) -> SkillCatalog:
                 for path in manifests:
                     add(path, root, source)
                 continue
-            subdirs = [path for path in paths if path.is_dir()]
-            if depth >= MAX_NATIVE_DEPTH and subdirs:
+            subdirectories = [path for path in paths if path.is_dir()]
+            if depth >= MAX_NATIVE_DEPTH and subdirectories:
                 warn(f"Native skill depth limit reached at {directory}; nested sources omitted.")
             elif depth < MAX_NATIVE_DEPTH:
-                pending.extend((path, depth + 1) for path in reversed(subdirs))
+                pending.extend((path, depth + 1) for path in reversed(subdirectories))
     if scanned > MAX_SCAN_ENTRIES or len(entries) >= MAX_SKILLS:
         warn("Skill discovery was bounded; the catalog may omit sources beyond its limits.")
     return SkillCatalog(str(base), tuple(entries), tuple(warnings))
@@ -385,9 +385,9 @@ def catalog_prompt(catalog: SkillCatalog, *, cli: bool = False) -> str:
     return "\n".join(lines)
 
 
-def _integer(value: int, name: str, low: int, high: int | None = None) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or value < low or high is not None and value > high:
-        raise ValueError(f"{name} must be an integer in {low}..{high if high is not None else 'unbounded'}")
+def _integer(value: int, name: str, minimum: int, maximum: int | None = None) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum or maximum is not None and value > maximum:
+        raise ValueError(f"{name} must be an integer in {minimum}..{maximum if maximum is not None else 'unbounded'}")
 
 
 def list_skills(workspace_path: str, *, offset: int = 0, max_results: int = 50) -> str:
@@ -395,27 +395,27 @@ def list_skills(workspace_path: str, *, offset: int = 0, max_results: int = 50) 
     _integer(max_results, "max_results", 1, 200)
     catalog = discover(workspace_path)
     warnings: list[str] = []
-    warnings_len = 2
+    warnings_length = 2
     for warning in catalog.warnings:
-        added_len = len(json.dumps(warning, ensure_ascii=False)) + (2 if warnings else 0)
-        if warnings_len + added_len > 12_000:
+        added_length = len(json.dumps(warning, ensure_ascii=False)) + (2 if warnings else 0)
+        if warnings_length + added_length > 12_000:
             break
         warnings.append(warning)
-        warnings_len += added_len
+        warnings_length += added_length
     if len(warnings) < len(catalog.warnings):
         warnings.append(f"{len(catalog.warnings) - len(warnings)} further warnings omitted.")
     rows: list[dict] = []
     result = {"catalog_revision": _catalog_revision(catalog), "total": len(catalog.entries),
               "offset": offset, "skills": rows, "next_offset": None, "warnings": warnings}
-    result_len = len(json.dumps(result, ensure_ascii=False, indent=2))
+    result_length = len(json.dumps(result, ensure_ascii=False, indent=2))
     for skill in catalog.entries[offset:offset + max_results]:
         row = _row(skill, path=True)
         row_json = json.dumps(row, ensure_ascii=False, indent=2)
-        added_len = len(row_json) + 4 * (row_json.count("\n") + 1) + (4 if not rows else 2)
-        if result_len + added_len > MAX_RESPONSE_CHARS - 100:
+        added_length = len(row_json) + 4 * (row_json.count("\n") + 1) + (4 if not rows else 2)
+        if result_length + added_length > MAX_RESPONSE_CHARS - 100:
             break
         rows.append(row)
-        result_len += added_len
+        result_length += added_length
     end = offset + len(rows)
     result["next_offset"] = end if end < len(catalog.entries) else None
     return json.dumps(result, ensure_ascii=False, indent=2)
@@ -535,7 +535,7 @@ def _sync_bridges(catalog: SkillCatalog) -> SkillCatalog:
         kept: dict[str, str] = {}
         for relative in dict.fromkeys([*desired, *old]):
             try:
-                if not isinstance(relative, str) or not _BRIDGE_RELPATH_RE.fullmatch(relative):
+                if not isinstance(relative, str) or not _BRIDGE_RELATIVE_PATH_RE.fullmatch(relative):
                     raise ValueError("manifest contains an invalid bridge path")
                 target = _target(base, relative)
                 try:

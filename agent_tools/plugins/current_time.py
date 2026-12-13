@@ -21,11 +21,11 @@ class CurrentTimeTool(AgentTool):
 
     async def run(self, workspace_path: str, args: dict) -> str:
         del workspace_path
-        tz_name = args.get("timezone")
-        if tz_name:
-            if not isinstance(tz_name, str):
-                return f"Invalid timezone {tz_name!r}: must be a string"
-            normalized = tz_name.strip()
+        timezone_name = args.get("timezone")
+        if timezone_name:
+            if not isinstance(timezone_name, str):
+                return f"Invalid timezone {timezone_name!r}: must be a string"
+            normalized = timezone_name.strip()
             if not normalized:
                 return datetime.now().isoformat()
             try:
@@ -34,7 +34,7 @@ class CurrentTimeTool(AgentTool):
                 from zoneinfo import ZoneInfo
                 return datetime.now(ZoneInfo(normalized)).isoformat()
             except Exception as exc:
-                return f"Invalid timezone {tz_name!r}: {exc}"
+                return f"Invalid timezone {timezone_name!r}: {exc}"
         return datetime.now().isoformat()
 
 

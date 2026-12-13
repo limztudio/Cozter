@@ -294,7 +294,7 @@ def install_requirements() -> None:
         logger.info("Requirements unchanged since startup; skipping pip install.")
         return
     logger.info("Installing updated requirements...")
-    pip = subprocess.run(
+    install_result = subprocess.run(
         [sys.executable, "-m", "pip", "install", "-r", REQUIREMENTS_PATH],
         stdin=subprocess.DEVNULL,
         cwd=MODULE_ROOT,
@@ -302,8 +302,8 @@ def install_requirements() -> None:
         text=True,
         check=False,
     )
-    if pip.returncode != 0:
-        logger.error("pip install failed: %s", pip.stderr.strip())
+    if install_result.returncode != 0:
+        logger.error("pip install failed: %s", install_result.stderr.strip())
         raise RuntimeError("pip install failed")
     logger.info("Requirements installed.")
 

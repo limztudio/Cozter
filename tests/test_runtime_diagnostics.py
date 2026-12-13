@@ -25,14 +25,14 @@ from unittest import mock
 def load_main_module():
     """Import ``Cozter.__main__`` with the import-time pip install disabled."""
     # Checkout must win over the live install on sys.path.
-    workspace_pkg_parent = os.path.dirname(
+    workspace_package_parent = os.path.dirname(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     )
     sys.path = [
         entry for entry in sys.path
-        if os.path.abspath(entry) != os.path.abspath(workspace_pkg_parent)
+        if os.path.abspath(entry) != os.path.abspath(workspace_package_parent)
     ]
-    sys.path.insert(0, workspace_pkg_parent)
+    sys.path.insert(0, workspace_package_parent)
 
     with (
         mock.patch.object(subprocess, "check_call", return_value=0),
@@ -110,7 +110,7 @@ class VenvBootstrapTests(unittest.TestCase):
             ),
             mock.patch.object(main.subprocess, "check_call") as install,
         ):
-            main._install_deps()
+            main._install_dependencies()
 
         install.assert_called_once()
         args, kwargs = install.call_args
@@ -120,16 +120,16 @@ class VenvBootstrapTests(unittest.TestCase):
     def test_dependency_check_detects_an_outdated_declared_version(self) -> None:
         main = load_main_module()
         with tempfile.TemporaryDirectory() as temp_dir:
-            req_path = os.path.join(temp_dir, "requirements.txt")
-            with open(req_path, "w", encoding="utf-8") as req_file:
-                req_file.write("aiohttp>=3.14.3,<4\n")
+            requirements_path = os.path.join(temp_dir, "requirements.txt")
+            with open(requirements_path, "w", encoding="utf-8") as requirements_file:
+                requirements_file.write("aiohttp>=3.14.3,<4\n")
             with (
                 mock.patch.object(main, "find_spec", return_value=object()),
                 mock.patch.object(
                     main, "distribution_version", return_value="3.14.1",
                 ),
             ):
-                issues = main._runtime_dependency_issues(req_path)
+                issues = main._runtime_dependency_issues(requirements_path)
 
         self.assertEqual(
             issues, ["aiohttp 3.14.1 does not satisfy <4,>=3.14.3"],
@@ -176,12 +176,12 @@ class VenvBootstrapTests(unittest.TestCase):
 
 class DumpRuntimeDiagnosticsTests(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.mkdtemp()
+        self._temp_dir = tempfile.mkdtemp()
         self._main = load_main_module()
-        self._orig_log_dir = self._main.LOG_DIR
-        self._orig_dump_file = self._main._dump_file
+        self._original_log_dir = self._main.LOG_DIR
+        self._original_dump_file = self._main._dump_file
         self._faulthandler_was_enabled = faulthandler.is_enabled()
-        self._main.LOG_DIR = self._tmp
+        self._main.LOG_DIR = self._temp_dir
         self._main._dump_file = None
 
     def tearDown(self):
@@ -191,13 +191,13 @@ class DumpRuntimeDiagnosticsTests(unittest.TestCase):
         if self._main._dump_file is not None:
             with contextlib.suppress(Exception):
                 self._main._dump_file.close()
-        self._main.LOG_DIR = self._orig_log_dir
-        self._main._dump_file = self._orig_dump_file
-        shutil.rmtree(self._tmp, ignore_errors=True)
+        self._main.LOG_DIR = self._original_log_dir
+        self._main._dump_file = self._original_dump_file
+        shutil.rmtree(self._temp_dir, ignore_errors=True)
 
     def _read_dump(self) -> str:
         with open(
-            os.path.join(self._tmp, "diagnostics.log"), encoding="utf-8",
+            os.path.join(self._temp_dir, "diagnostics.log"), encoding="utf-8",
         ) as file_handle:
             return file_handle.read()
 
@@ -219,14 +219,14 @@ class DumpRuntimeDiagnosticsTests(unittest.TestCase):
         # Seed cap+5 stale crash files; newest write must prune back to cap.
         for index in range(cap + 5):
             with open(
-                os.path.join(self._tmp, f"crash_20261009_0{index:05d}.log"),
+                os.path.join(self._temp_dir, f"crash_20261009_0{index:05d}.log"),
                 "w", encoding="utf-8",
             ) as seed:
                 seed.write("stale\n")
         crash_path = self._main.log_crash(RuntimeError("unit-test-boom"))
         self.assertTrue(os.path.isfile(crash_path))
         remaining = sorted(
-            name for name in os.listdir(self._tmp)
+            name for name in os.listdir(self._temp_dir)
             if name.startswith("crash_") and name.endswith(".log")
         )
         self.assertEqual(len(remaining), cap)

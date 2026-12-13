@@ -355,9 +355,9 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
                     result.text += text
                     result.events.append(ChatEvent(kind="text", content=text))
                 step_index = step.get("step_index")
-                prev_index = getattr(result, "_antigravity_step_index", None)
+                previous_index = getattr(result, "_antigravity_step_index", None)
                 if (getattr(result, "_antigravity_response_done", False)
-                        or (step_index is not None and prev_index is not None and step_index != prev_index)):
+                        or (step_index is not None and previous_index is not None and step_index != previous_index)):
                     step_has_text = False
                 else:
                     step_has_text = getattr(result, "_antigravity_step_has_text", False)

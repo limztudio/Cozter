@@ -38,9 +38,9 @@ class _CommandBot(OfflineBot):
 
 class BotCommandTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.workspace_path = self._tmp.name
-        self._orig_state = workspace.WORKSPACE_STATE_PATH
+        self._temp_dir = tempfile.TemporaryDirectory()
+        self.workspace_path = self._temp_dir.name
+        self._original_state = workspace.WORKSPACE_STATE_PATH
         workspace.WORKSPACE_STATE_PATH = os.path.join(self.workspace_path, "state.json")
         self.bot = _CommandBot()
         self.enterContext(mock.patch.object(workspace, "CONFIG_DIR", self.workspace_path))
@@ -48,8 +48,8 @@ class BotCommandTests(unittest.TestCase):
         workspace.select_workspace(self.user_id, self.workspace_path, self.bot.platform_id)
 
     def tearDown(self) -> None:
-        workspace.WORKSPACE_STATE_PATH = self._orig_state
-        self._tmp.cleanup()
+        workspace.WORKSPACE_STATE_PATH = self._original_state
+        self._temp_dir.cleanup()
 
     def _context(self, text: str = "", args: str = "") -> BotContext:
         return self.bot.make_context(
@@ -162,7 +162,7 @@ class BotCommandTests(unittest.TestCase):
     def test_scheduler_rechecks_edited_time_after_waiting_for_workspace_lock(self) -> None:
         async def run(updated_time: str, expected_slot: str | None) -> None:
             schedules._save_all(self.workspace_path, {self.user_id: [{
-                "id": "edited", "platform_id": self.bot.platform_id, "days": list(schedules.DAY_ABBREV),
+                "id": "edited", "platform_id": self.bot.platform_id, "days": list(schedules.DAY_ABBREVIATIONS),
                 "time": "08:30", "created": "2026-10-12T08:00:00",
                 "chat_id": "c1", "command": "run",
             }]})

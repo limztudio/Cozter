@@ -239,10 +239,10 @@ def _oversized_first_message_prefix(
         {"role": first.get("role"), "content": ""}, cap=None,
     )
     if budget <= len(_OVERSIZED_MESSAGE_MARKER):
-        marker_len = 1
+        marker_length = 1
     else:
-        marker_len = len(_OVERSIZED_MESSAGE_MARKER)
-    content_chars = budget - len(prefix) - marker_len
+        marker_length = len(_OVERSIZED_MESSAGE_MARKER)
+    content_chars = budget - len(prefix) - marker_length
     return content, max(0, content_chars)
 
 
@@ -443,16 +443,16 @@ async def _maybe_compact_under_maintenance_lock(
             session_id, covered_count, keep_recent,
         )
     # Reject suspiciously short summaries (compare against truncated stored).
-    min_len = (
+    minimum_length = (
         100
         if len(existing_summary) > _previous_summary_budget()
         else max(100, len(existing_summary) // 2)
     )
-    if len(new_summary) < min_len:
+    if len(new_summary) < minimum_length:
         logger.error(
             "Compaction summary too short (%d chars, min %d) "
             "for session %s - keeping existing",
-            len(new_summary), min_len, session_id,
+            len(new_summary), minimum_length, session_id,
         )
         return
     if existing_summary:

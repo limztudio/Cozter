@@ -24,10 +24,10 @@ class TruncateWithMarkerTests(unittest.TestCase):
 
 class ReadFilesTests(unittest.IsolatedAsyncioTestCase):
     async def test_single_file_at_its_budget_does_not_claim_remainder(self):
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory() as temp_dir:
             content = "x" * read_files._MAX_FILE_CHARS
-            (Path(temp) / "a.txt").write_text(content, encoding="utf-8")
-            result = await read_files.ReadFilesTool().run(temp, {"files": [{"path": "a.txt"}]})
+            (Path(temp_dir) / "a.txt").write_text(content, encoding="utf-8")
+            result = await read_files.ReadFilesTool().run(temp_dir, {"files": [{"path": "a.txt"}]})
         self.assertEqual(result, "=== a.txt ===\n" + content)
         self.assertNotIn("truncated", result)
 
@@ -53,8 +53,8 @@ class ReadFilesTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("truncated batch", result)
 
     async def test_workspace_escape_stays_blocked_in_auto_mode(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
             (root / "workspace").mkdir()
             (root / "secret.txt").write_text("private contents", encoding="utf-8")
             with tool_permission_scope("auto"):

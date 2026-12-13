@@ -578,11 +578,11 @@ class UploadLimitPlatformTests(unittest.IsolatedAsyncioTestCase):
             )
 
         async def fake_download(
-            tg_file: object, local_path: str, _max_upload_bytes: int,
+            telegram_file: object, local_path: str, _max_upload_bytes: int,
         ) -> None:
             write_bytes_atomically(
                 local_path,
-                str(cast(Any, tg_file).file_id).encode(),
+                str(cast(Any, telegram_file).file_id).encode(),
             )
 
         bot.dispatch_file = mock.AsyncMock(

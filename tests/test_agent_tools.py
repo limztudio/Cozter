@@ -665,13 +665,13 @@ class PluginLoadingTests(unittest.TestCase):
             failed_plugins.append(agent_tools.AgentTool.registry[-1])
             raise RuntimeError("simulated plugin import failure")
 
-        mod_info = SimpleNamespace(name="broken")
+        module_info = SimpleNamespace(name="broken")
         try:
             with (
                 mock.patch.object(
                     agent_tools.pkgutil,
                     "iter_modules",
-                    return_value=[mod_info],
+                    return_value=[module_info],
                 ),
                 mock.patch.object(
                     agent_tools.importlib,

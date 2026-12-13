@@ -35,7 +35,7 @@ from ..base import (
 from ..owned_worker import run_owned_worker
 from ...utils import clip_status_value
 
-_NOTES_RELPATH = ".cozter/notes.md"
+_NOTES_RELATIVE_PATH = ".cozter/notes.md"
 
 _NOTES_MAX_BYTES = 64 * 1024
 _NOTES_KEEP_BYTES = 32 * 1024
@@ -72,7 +72,7 @@ class NotesTool(AgentTool):
                 else resolve_inside_workspace
             )
             target = resolver(
-                workspace_path, _NOTES_RELPATH,
+                workspace_path, _NOTES_RELATIVE_PATH,
             )
         except ValueError as exc:
             return f"Error: {exc}"

@@ -735,10 +735,10 @@ class ClaudeDetachedTaskTests(unittest.IsolatedAsyncioTestCase):
 
 class DetachedTaskLedgerTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self._cleanup)
         self.old_config_dir = workspace.CONFIG_DIR
-        workspace.CONFIG_DIR = os.path.join(self.temp.name, "config")
+        workspace.CONFIG_DIR = os.path.join(self.temp_dir.name, "config")
         self.bot = _DetachedBot()
         self.backend = _DetachedBackend()
         self.backend_patch = mock.patch.object(
@@ -749,7 +749,7 @@ class DetachedTaskLedgerTests(unittest.IsolatedAsyncioTestCase):
 
     def _cleanup(self) -> None:
         workspace.CONFIG_DIR = self.old_config_dir
-        self.temp.cleanup()
+        self.temp_dir.cleanup()
 
     async def _register(self) -> None:
         tracked = await self.bot._register_detached_task(

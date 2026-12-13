@@ -11,10 +11,10 @@ from Cozter.backends_agent import copilot
 
 class NativeSkillLaunchTests(unittest.IsolatedAsyncioTestCase):
     async def test_private_home_keeps_existing_and_personal_skill_search_roots(self):
-        with tempfile.TemporaryDirectory() as temp:
-            home = Path(temp, "personal")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            home = Path(temp_dir, "personal")
             (home / "skills").mkdir(parents=True)
-            existing = Path(temp, "extra skills")
+            existing = Path(temp_dir, "extra skills")
             existing.mkdir()
             process = mock.Mock()
             backend = copilot.CopilotBackend()
@@ -23,7 +23,7 @@ class NativeSkillLaunchTests(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(copilot, "executable_command", return_value=["copilot"]),
                 mock.patch.object(copilot, "create_prompt_subprocess", new=mock.AsyncMock(return_value=process)) as launch,
             ):
-                await backend.launch(temp, "offline task", "fixture-model", "full")
+                await backend.launch(temp_dir, "offline task", "fixture-model", "full")
                 environment = launch.call_args.kwargs["env"]
                 self.assertNotEqual(environment["COPILOT_HOME"], str(home))
                 self.assertEqual(environment["COPILOT_SKILLS_DIRS"].split(","), [str(existing), str(home / "skills")])
@@ -32,10 +32,10 @@ class NativeSkillLaunchTests(unittest.IsolatedAsyncioTestCase):
                 await backend.cleanup_process(process)
 
     def test_personal_skill_directory_is_not_duplicated(self):
-        with tempfile.TemporaryDirectory() as temp:
-            skills_dir = Path(temp, "skills")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            skills_dir = Path(temp_dir, "skills")
             skills_dir.mkdir()
-            with mock.patch.dict(os.environ, {"COPILOT_HOME": temp}):
+            with mock.patch.dict(os.environ, {"COPILOT_HOME": temp_dir}):
                 environment = {"COPILOT_SKILLS_DIRS": str(skills_dir)}
                 copilot._preserve_personal_skill_roots(environment)
                 self.assertEqual(environment["COPILOT_SKILLS_DIRS"], str(skills_dir))
@@ -43,14 +43,14 @@ class NativeSkillLaunchTests(unittest.IsolatedAsyncioTestCase):
     def test_native_copilot_home_refreshes_config_and_settings_across_launches(self):
         from types import SimpleNamespace
 
-        with tempfile.TemporaryDirectory() as temp:
-            source_home = Path(temp, "personal")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_home = Path(temp_dir, "personal")
             source_home.mkdir()
             (source_home / "config.json").write_text('{"theme":"dark"}', encoding="utf-8")
             (source_home / "settings.json").write_text('{"skillDirectories":["/skills/one"]}', encoding="utf-8")
-            exec_dir = Path(temp, "execution")
-            exec_dir.mkdir()
-            record = SimpleNamespace(directory=exec_dir)
+            execution_dir = Path(temp_dir, "execution")
+            execution_dir.mkdir()
+            record = SimpleNamespace(directory=execution_dir)
 
             with mock.patch.dict(os.environ, {"COPILOT_HOME": str(source_home)}):
                 native_home = Path(copilot._native_copilot_home(record))

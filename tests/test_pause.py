@@ -25,9 +25,9 @@ class _PauseBot(OfflineBot):
 
 class PauseCommandTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.workspace_path = self._tmp.name
-        self._orig_state = workspace.WORKSPACE_STATE_PATH
+        self._temp_dir = tempfile.TemporaryDirectory()
+        self.workspace_path = self._temp_dir.name
+        self._original_state = workspace.WORKSPACE_STATE_PATH
         workspace.WORKSPACE_STATE_PATH = os.path.join(self.workspace_path, "state.json")
         self.bot = _PauseBot()
         self._config = mock.patch.object(workspace, "CONFIG_DIR", self.workspace_path)
@@ -37,8 +37,8 @@ class PauseCommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self) -> None:
         self._config.stop()
-        workspace.WORKSPACE_STATE_PATH = self._orig_state
-        self._tmp.cleanup()
+        workspace.WORKSPACE_STATE_PATH = self._original_state
+        self._temp_dir.cleanup()
 
     def _context(self, *, command=None, args="", text=""):
         return self.bot.make_context(

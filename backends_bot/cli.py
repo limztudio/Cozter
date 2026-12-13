@@ -249,9 +249,9 @@ def _enable_ansi() -> None:
     try:
         import ctypes
         kernel32 = ctypes.windll.kernel32
-        std_output_handle = -11
+        standard_output_handle = -11
         enable_virtual_terminal_processing = 0x0004
-        handle = kernel32.GetStdHandle(std_output_handle)
+        handle = kernel32.GetStdHandle(standard_output_handle)
         mode = ctypes.c_uint32()
         if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
             _ansi_enabled = False

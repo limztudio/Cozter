@@ -318,9 +318,9 @@ class WorkspaceSkillsTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(prompt), skills.MAX_CATALOG_CHARS)
         self.assertIn("Showing", prompt)
         self.assertIn("list_skills(offset=", prompt)
-        cli = skills.catalog_prompt(catalog, cli=True)
-        self.assertIn("python -m Cozter.agent_tools.builtin.list_skills", cli)
-        self.assertNotIn("Use list_skills(offset=", cli)
+        catalog_text = skills.catalog_prompt(catalog, cli=True)
+        self.assertIn("python -m Cozter.agent_tools.builtin.list_skills", catalog_text)
+        self.assertNotIn("Use list_skills(offset=", catalog_text)
         found = []
         offset = 0
         while True:
