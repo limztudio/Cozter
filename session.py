@@ -21,6 +21,7 @@ from .utils import (
     load_json_object,
     normalize_string_list,
     read_bytes_digest,
+    save_cached_json_object,
     save_json_object,
     stat_mtime_size,
     take_recent_lines,
@@ -88,9 +89,10 @@ _LAST_SESSION_CACHE: dict[str, JsonCacheEntry] = {}
 
 
 def _save_last_session_map(workspace: str, data: dict) -> None:
-    path = _last_session_path(workspace)
-    save_json_object(path, data)
-    _LAST_SESSION_CACHE.pop(path, None)
+    save_cached_json_object(
+        _last_session_path(workspace), data, _LAST_SESSION_CACHE,
+        save_fn=save_json_object,
+    )
 
 
 def get_last_session(workspace: str, user_id: int | str) -> str | None:

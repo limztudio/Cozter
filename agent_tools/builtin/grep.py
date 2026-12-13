@@ -10,6 +10,7 @@ import stat
 from typing import Any
 
 from ... import supervision
+from ...utils import clip_text
 from ..base import (
     AgentTool,
     coerce_int_arg,
@@ -154,12 +155,7 @@ class GrepTool(AgentTool):
                     if skipped < offset:
                         skipped += 1
                         continue
-                    display_line = line
-                    if len(line) > _GREP_MAX_LINE_CHARS:
-                        display_line = (
-                            line[:_GREP_MAX_LINE_CHARS - len("… [line clipped]")]
-                            + "… [line clipped]"
-                        )
+                    display_line = clip_text(line, _GREP_MAX_LINE_CHARS, "… [line clipped]")
                     results.append(f"{relative_path}:{lineno}: {display_line}")
                     if len(results) >= max_results:
                         return results

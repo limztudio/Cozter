@@ -14,7 +14,7 @@ import sys
 import tempfile
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager, suppress
 from contextvars import ContextVar
 from typing import Any, ClassVar
@@ -24,7 +24,13 @@ import re
 import socket
 import urllib.parse
 
-from ..utils import clip_status_value, close_subprocess_pipe, contextvar_scope, is_path_within
+from ..utils import (
+    clip_status_value,
+    clip_text,
+    close_subprocess_pipe,
+    contextvar_scope,
+    is_path_within,
+)
 from . import _http_types
 
 _MAX_FETCH_BYTES = 5 * 1024 * 1024
@@ -321,6 +327,36 @@ def require_nonempty_string_arg(
     return value.strip() if strip else value, None
 
 
+def validate_url_arg(
+    args: dict,
+    *,
+    validator: Callable[[str], str | None] | None = None,
+) -> tuple[str | None, str | None]:
+    """Validate a required public HTTP(S) URL argument."""
+    url, error = require_nonempty_string_arg(args, "url", strip=True)
+    if error:
+        return None, error
+    assert url is not None
+    validation_error = (validator or validate_public_url)(url)
+    if validation_error:
+        return None, validation_error
+    return url, None
+
+
+def next_public_redirect_url(
+    base_url: str,
+    location: str,
+    *,
+    validator: Callable[[str], str | None] | None = None,
+) -> tuple[str | None, str | None]:
+    """Resolve and validate one redirect hop before following it."""
+    next_url = urllib.parse.urljoin(base_url, location)
+    validation_error = (validator or validate_public_url)(next_url)
+    if validation_error:
+        return None, validation_error
+    return next_url, None
+
+
 def ensure_parent_dir(path: str) -> None:
     """Create the containing directory for *path*, if any."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -459,12 +495,7 @@ def summarize_path(action: str, args: dict, default: str = "?") -> str:
 def truncate_with_marker(text: str, max_chars: int, hint: str) -> str:
     """Clip *text* to *max_chars* with a visible PARTIAL + remainder marker.
 
-    One shared implementation for the tool-preview truncation blocks in
-    ``agent_tools/__init__``, ``builtin/web_fetch``, shared git output,
-    ``plugins/http_request``, and ``plugins/memory`` so their wording and
-    edge behavior (tiny budgets that fit only the ellipsis) cannot drift
-    apart. *hint* is per-tool paging advice, e.g.
-    ``"use read_file offset/limit ..."``.
+    Shared by tool preview clippers so wording and tiny-budget handling match.
     """
     if len(text) <= max_chars:
         return text
@@ -473,12 +504,7 @@ def truncate_with_marker(text: str, max_chars: int, hint: str) -> str:
         " never treat this preview as full content;"
         " say PARTIAL + remainder when coverage is unclear]"
     )
-    if max_chars <= len(suffix):
-        return (
-            text[:max(0, max_chars - 1)] + "…"
-            if max_chars > 1 else "…"[:max_chars]
-        )
-    return text[:max_chars - len(suffix)] + suffix
+    return clip_text(text, max_chars, suffix)
 
 
 def summarize_path_pair(action: str, args: dict) -> str:
@@ -496,15 +522,7 @@ def summarize_arg(
     max_chars: int = 200,
     default: str = "",
 ) -> str:
-    value = args.get(key, default)
-    if not isinstance(value, str):
-        value = str(value)
-    if len(value) <= max_chars:
-        return f"{action}: {value}"
-    marker = "… [clipped]"
-    if max_chars <= len(marker):
-        return f"{action}: {value[:max(0, max_chars - 1)]}…" if max_chars > 1 else f"{action}: {'…'[:max_chars]}"
-    return f"{action}: {value[:max_chars - len(marker)]}{marker}"
+    return f"{action}: {clip_status_value(args.get(key, default), max_chars)}"
 
 
 def iter_workspace_files(
@@ -1529,7 +1547,7 @@ async def open_public_http_session() -> AsyncIterator[_http_types.ClientSession]
 
 
 _HTML_RAW_TEXT_TAGS = frozenset({"script", "style"})
-_HTML_TAG_WHITESPACE = frozenset(" \t\n\r\f")
+HTML_TAG_WHITESPACE = frozenset(" \t\n\r\f")
 
 
 def _is_html_tag_start(value: str, index: int) -> bool:
@@ -1599,7 +1617,7 @@ def _scan_html_markup(
     name_start = marker
     while (
         marker < length
-        and value[marker] not in _HTML_TAG_WHITESPACE
+        and value[marker] not in HTML_TAG_WHITESPACE
         and value[marker] not in "/>"
     ):
         marker += 1
@@ -1610,7 +1628,7 @@ def _scan_html_markup(
         return None
 
     before_end = markup_end - 2
-    while before_end >= marker and value[before_end] in _HTML_TAG_WHITESPACE:
+    while before_end >= marker and value[before_end] in HTML_TAG_WHITESPACE:
         before_end -= 1
     is_self_closing = not is_end_tag and value[before_end] == "/"
     return tag, is_end_tag, is_self_closing, markup_end
@@ -1633,7 +1651,7 @@ def _skip_html_raw_text(value: str, index: int, tag: str) -> int:
             name_end = close_index + tag_length + 2
             if (
                 name_end == length
-                or value[name_end] in _HTML_TAG_WHITESPACE
+                or value[name_end] in HTML_TAG_WHITESPACE
                 or value[name_end] in "/>"
             ):
                 end = scan_html_tag_end(value, name_end)

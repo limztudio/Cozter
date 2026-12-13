@@ -30,13 +30,17 @@ from . import backends_agent, session
 from . import workspace as workspace_module
 from .agent_tools.owned_worker import run_owned_worker
 from .utils import (
+    JsonCacheEntry,
+    clip_text,
     create_background_task,
     extract_marker_block,
+    load_cached_json_object,
     load_json_object,
     normalize_string_list,
     parse_bullets,
     read_bytes_digest,
     run_internal_backend,
+    save_cached_json_object,
     save_json_object,
     stat_mtime_size,
 )
@@ -66,42 +70,36 @@ def _normalize_compact_count(value: object) -> int:
     return max(0, value)
 
 
-_COLONY_CACHE: dict[str, tuple[int | None, int | None, str, dict]] = {}
+_COLONY_CACHE: dict[str, JsonCacheEntry] = {}
 
 
-def _load(workspace: str) -> dict:
-    path = _path(workspace)
-    mtime_ns, size = stat_mtime_size(path)
-    cached = _COLONY_CACHE.get(path)
-    snapshot = read_bytes_digest(path)
-    if (cached is not None and cached[0] == mtime_ns and cached[1] == size
-            and snapshot is not None and snapshot[1] == cached[2]):
-        result = dict(cached[3])
-        result["items"] = list(cached[3]["items"])
-        return result
-    data = load_json_object(path, "colony file", logger,
-                            raw=snapshot[0] if snapshot is not None else None)
-    items = data.get("items")
-    cleaned = normalize_string_list(items)
-    cleaned, dropped = _cap_to_newest(cleaned)
+def _load_normalized_colony_object(
+    path: str, label: str, log: logging.Logger | None, *, raw: bytes | None = None,
+) -> dict:
+    data = load_json_object(path, label, log, raw=raw)
+    cleaned, dropped = _cap_to_newest(normalize_string_list(data.get("items")))
     if dropped:
         logger.warning(
             "Colony exceeds cap (%d); dropping %d oldest item(s)",
             COLONY_CAP, dropped,
         )
     data["items"] = cleaned
-    data["compact_count"] = _normalize_compact_count(
-        data.get("compact_count", 0)
-    )
-    if snapshot is not None and mtime_ns is not None:
-        cached_entry = dict(data)
-        cached_entry["items"] = list(cleaned)
-        _COLONY_CACHE[path] = (
-            mtime_ns, size, snapshot[1], cached_entry,
-        )
-    else:
-        _COLONY_CACHE.pop(path, None)
+    data["compact_count"] = _normalize_compact_count(data.get("compact_count", 0))
     return data
+
+
+def _load(workspace: str) -> dict:
+    return load_cached_json_object(
+        _path(workspace), "colony file", logger, _COLONY_CACHE,
+        stat_fn=stat_mtime_size, digest_fn=read_bytes_digest,
+        load_fn=_load_normalized_colony_object,
+    )
+
+
+def _save(workspace: str, data: dict) -> None:
+    save_cached_json_object(
+        _path(workspace), data, _COLONY_CACHE, save_fn=save_json_object,
+    )
 
 
 def get_items(workspace: str) -> list[str]:
@@ -117,9 +115,7 @@ def set_items(workspace: str, items: list[str]) -> None:
             COLONY_CAP, dropped,
         )
     data["items"] = cleaned
-    path = _path(workspace)
-    save_json_object(path, data)
-    _COLONY_CACHE.pop(path, None)
+    _save(workspace, data)
 
 
 def get_compact_count(workspace: str) -> int:
@@ -136,9 +132,7 @@ def bump_compact_count(workspace: str) -> int:
     data["compact_count"] = _normalize_compact_count(
         data.get("compact_count", 0)
     ) + 1
-    path = _path(workspace)
-    save_json_object(path, data)
-    _COLONY_CACHE.pop(path, None)
+    _save(workspace, data)
     return data["compact_count"]
 
 
@@ -274,18 +268,7 @@ def _session_block_with_coverage(
     if name_budget < 1:
         return "", False
     # Titles are hints only: clip them.
-    rendered_name = name[:min(name_budget, 2_000)]
-    if len(name) > len(rendered_name):
-        marker = "… [name clipped]"
-        if len(rendered_name) <= len(marker):
-            rendered_name = (
-                rendered_name[:max(0, len(rendered_name) - 1)] + "…"
-                if rendered_name else "…"
-            )
-        else:
-            rendered_name = (
-                rendered_name[:len(rendered_name) - len(marker)] + marker
-            )
+    rendered_name = clip_text(name, min(name_budget, 2_000), "… [name clipped]")
     prefix = f"Session: {rendered_name}{header_suffix}"
     # Reserve the body's trailing newline too.
     item_budget = max(0, budget - len(prefix) - len(closing) - 1)
@@ -306,19 +289,7 @@ def _session_block_with_coverage(
         if item_lines:
             body = "\n".join(item_lines) + "\n" + note
         else:
-            suffix = "… [preview]"
-            if item_budget <= 0:
-                body = ""
-            elif item_budget <= len(suffix):
-                body = (
-                    note[:item_budget - 1] + "…"
-                    if item_budget > 1
-                    else "…"[:item_budget]
-                )
-            elif item_budget < len(note):
-                body = note[:item_budget - len(suffix)] + suffix
-            else:
-                body = note
+            body = clip_text(note, item_budget, "… [preview]")
     return prefix + (body + "\n" if body else "") + closing, not truncated
 
 

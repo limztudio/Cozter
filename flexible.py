@@ -370,8 +370,14 @@ DRAFT_OMISSION_MARKER = (
 )
 
 
-def _clip_excerpt_middle(text: str, limit: int, marker: str) -> str:
-    """Retain both ends of an excerpt around its omission marker."""
+def _bounded_middle_excerpt(text: str, limit: int, marker: str) -> str:
+    """Keep text ends around *marker* within *limit* characters."""
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    if limit <= len(marker):
+        return "…" + text[-(limit - 1):] if limit > 1 else "…"
     remaining = limit - len(marker)
     head = remaining // 2
     tail = remaining - head
@@ -380,20 +386,12 @@ def _clip_excerpt_middle(text: str, limit: int, marker: str) -> str:
 
 def bounded_draft_excerpt(text: str, *, limit: int = _DRAFT_MAX_CHARS) -> str:
     """Keep a draft's opening and final evidence without adding new work."""
-    if limit <= 0:
-        return ""
-    if len(text) <= limit:
-        return text
-    if limit <= len(DRAFT_OMISSION_MARKER):
-        return "…" + text[-(limit - 1):] if limit > 1 else "…"
-    return _clip_excerpt_middle(text, limit, DRAFT_OMISSION_MARKER)
+    return _bounded_middle_excerpt(text, limit, DRAFT_OMISSION_MARKER)
 
 
 def truncate_report(text: str) -> str:
     """Bound a report while retaining its opening and final evidence."""
-    if len(text) <= _REPORT_MAX_CHARS:
-        return text
-    return _clip_excerpt_middle(text, _REPORT_MAX_CHARS, REPORT_TRUNCATION_MARKER)
+    return _bounded_middle_excerpt(text, _REPORT_MAX_CHARS, REPORT_TRUNCATION_MARKER)
 
 
 @dataclass(frozen=True)
@@ -914,6 +912,28 @@ def _render_plan(plan: Plan, *, current: int | None = None) -> str:
     return "\n".join(lines)
 
 
+def _deduped_report_body(
+    text: str,
+    prior_texts: list[str],
+    *,
+    empty: str = "",
+) -> tuple[str, str]:
+    """Return ``(excerpt, rendered_body)``, deduplicating identical long reports."""
+    excerpt = truncate_report(text) if text else (empty or truncate_report(text))
+    duplicate = next(
+        (
+            earlier + 1 for earlier, retained in enumerate(prior_texts)
+            if len(excerpt) >= 128 and text and text == retained
+        ),
+        None,
+    )
+    body = (
+        f"Same evidence as report {duplicate} above (identical report)."
+        if duplicate is not None else excerpt
+    )
+    return excerpt, body
+
+
 def build_subtask_sections(
     context: str, plan: Plan, index: int, results: list[str],
     *, previous_draft: str | None = None,
@@ -956,15 +976,9 @@ def build_subtask_sections(
     if results:
         parts = ["\nEarlier reports:"]
         for result_index, text in enumerate(results):
-            excerpt = truncate_report(text)
-            duplicate = next((earlier + 1 for earlier, retained in enumerate(results[:result_index])
-                              if len(excerpt) >= 128 and text == retained), None)
+            excerpt, body = _deduped_report_body(text, results[:result_index])
             retained_reports.append(excerpt)
-            parts.append(
-                f"\n--- report {result_index + 1} ---\n"
-                + (f"Same evidence as report {duplicate} above (identical report)."
-                   if duplicate is not None else excerpt)
-            )
+            parts.append(f"\n--- report {result_index + 1} ---\n{body}")
         sections["earlier_reports"] = "\n".join(parts)
 
     if previous_draft:
@@ -1094,12 +1108,9 @@ def build_merge_prompt(
             if task is not None
             else f"\n--- {report_index + 1} [unknown]: (no sub-task){tag} ---\n"
         )
-        excerpt = truncate_report(text) if text else "(no report)"
-        duplicate = next((earlier + 1 for earlier, retained in enumerate(retained_reports)
-                          if len(excerpt) >= 128 and text and text == retained), None)
+        _, body = _deduped_report_body(text, retained_reports, empty="(no report)")
         retained_reports.append(text)
-        parts.append(header + (f"Same evidence as report {duplicate} above (identical report)."
-                               if duplicate is not None else excerpt))
+        parts.append(header + body)
     parts.append("\n--- end ---\n\nWrite the user's reply.")
     return "\n".join(parts)
 

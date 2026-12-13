@@ -46,6 +46,8 @@ from .utils import (
     drain_text_stream,
     finish_process_stderr,
     has_managed_process_group,
+    clip_status_value,
+    clip_text,
     image_header_extension,
     is_path_within,
     iter_process_json_events,
@@ -1139,17 +1141,7 @@ _PLANNER_OMISSION_MARKER = (
 
 def _truncate_context_text(text: str, limit: int) -> str:
     """Return *text* clipped to *limit* characters with a clear marker."""
-    if limit <= 0:
-        return ""
-    if len(text) <= limit:
-        return text
-    if limit <= len(_CONTEXT_TRUNCATION_MARKER):
-        if limit <= 1:
-            return "…"[:limit]
-        return text[:limit - 1] + "…"
-    return text[:limit - len(_CONTEXT_TRUNCATION_MARKER)] + (
-        _CONTEXT_TRUNCATION_MARKER
-    )
+    return clip_text(text, limit, _CONTEXT_TRUNCATION_MARKER)
 
 
 def _bounded_context_block(
@@ -2916,8 +2908,7 @@ async def _run_flexible(
     logger.info(
         "Flexible plan: %s",
         ", ".join(
-            f"[{subtask.tier}] {subtask.instruction[:60 - len('… [clipped]')]}… [clipped]"
-            if len(subtask.instruction) > 60 else f"[{subtask.tier}] {subtask.instruction}"
+            f"[{subtask.tier}] {clip_status_value(subtask.instruction, 60)}"
             for subtask in plan.subtasks
         ),
     )

@@ -22,13 +22,14 @@ from ..base import (
     REDIRECT_STATUSES as _REDIRECT_STATUSES,
     AgentTool,
     coerce_int_arg,
+    next_public_redirect_url,
     object_parameters,
     open_public_http_session,
     read_bounded_text,
-    require_nonempty_string_arg,
     summarize_arg,
     truncate_with_marker,
     validate_public_url,
+    validate_url_arg,
     with_fetch_cap_marker,
 )
 
@@ -140,11 +141,10 @@ async def _request_following_redirects(
                         "Error: too many redirects (more than"
                         f" {_MAX_REDIRECTS})",
                     )
-                next_url = urllib.parse.urljoin(
-                    str(response.url), location,
+                next_url, validation_error = next_public_redirect_url(
+                    str(response.url), location, validator=validate_public_url,
                 )
-                validation_error = validate_public_url(next_url)
-                if validation_error:
+                if validation_error or next_url is None:
                     raise _RequestRefusedError(validation_error)
                 if _url_origin(str(response.url)) != _url_origin(next_url):
                     current_headers = {
@@ -203,13 +203,10 @@ class HttpRequestTool(AgentTool):
 
     async def run(self, workspace_path: str, args: dict) -> str:
         del workspace_path
-        url, error = require_nonempty_string_arg(args, "url", strip=True)
+        url, error = validate_url_arg(args, validator=validate_public_url)
         if error:
             return error
         assert url is not None
-        validation_error = validate_public_url(url)
-        if validation_error:
-            return validation_error
 
         method = args.get("method") or "GET"
         if not isinstance(method, str) or method.upper() not in _METHODS:

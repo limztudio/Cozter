@@ -16,6 +16,7 @@ from .utils import (
     load_cached_json_object,
     load_json_object,
     read_bytes_digest,
+    save_cached_json_object,
     save_json_object,
     stat_mtime_size,
 )
@@ -122,8 +123,9 @@ def _load_all() -> dict:
 
 
 def _save_all(data: dict) -> None:
-    save_json_object(WORKSPACE_STATE_PATH, data)
-    _STATE_CACHE.pop(WORKSPACE_STATE_PATH, None)
+    save_cached_json_object(
+        WORKSPACE_STATE_PATH, data, _STATE_CACHE, save_fn=save_json_object,
+    )
 
 
 def _get_user(user_id: int | str) -> dict:
@@ -322,9 +324,10 @@ def _load_settings(workspace_path: str) -> dict:
 
 
 def _save_settings(workspace_path: str, settings: dict) -> None:
-    path = _settings_path(workspace_path)
-    save_json_object(path, settings)
-    _SETTINGS_CACHE.pop(path, None)
+    save_cached_json_object(
+        _settings_path(workspace_path), settings, _SETTINGS_CACHE,
+        save_fn=save_json_object,
+    )
 
 
 def _set_setting(workspace_path: str, key: str, value: object) -> None:

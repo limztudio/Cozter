@@ -28,7 +28,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from typing import Any
 
@@ -38,7 +38,10 @@ from .. import agent_tools as tools, config as config_module, supervision
 from ..agent_tools.base import public_http_pool_scope
 from ..agent_tools.builtin.bash import shell_context
 from ..execution_state import current_run
-from ..utils import clip_status_value, contextvar_scope, iter_bounded_lines, validate_json_nesting
+from ..utils import (
+    cancel_and_settle, clip_status_value, contextvar_scope, iter_bounded_lines,
+    validate_json_nesting,
+)
 from ._http_process import HttpAgentProcess, http_error_translator
 from ._http_context import (
     ContextLengthError, ContextProjectionError, context_budget, context_error, payload_bytes, project_payload,
@@ -1386,17 +1389,8 @@ def _parse_retry_after(value: str | None) -> float | None:
 
 async def _cancel_generation_request(request: asyncio.Task) -> None:
     """Settle a request's connection cleanup despite repeated owner cancellation."""
-    if not request.done() and not request.cancelling():
-        request.cancel()
-    while not request.done():
-        try:
-            await asyncio.wait((request,))
-        except asyncio.CancelledError:
-            continue
-    try:
-        request.result()
-    except BaseException:
-        pass
+    with suppress(BaseException):
+        await cancel_and_settle(request, reraise_cancel=False)
 
 
 async def _stream_completion(

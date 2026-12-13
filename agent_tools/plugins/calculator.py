@@ -47,10 +47,12 @@ def _bounded_integer(value: Any) -> Any:
 
 
 def _guarded_multiply(left: Any, right: Any) -> Any:
-    if isinstance(left, int) and isinstance(right, int) and left and right:
-        # Fail fast on bit length before building a huge integer product.
-        if left.bit_length() + right.bit_length() - 1 > _MAX_INTEGER_BITS:
-            raise _CalculationError(
+    # Fail fast on bit length before building a huge integer product.
+    if (
+        isinstance(left, int) and isinstance(right, int) and left and right
+        and left.bit_length() + right.bit_length() - 1 > _MAX_INTEGER_BITS
+    ):
+        raise _CalculationError(
                 f"intermediate result would exceed {_MAX_RESULT_DIGITS:,} digits;"
                 " reduce the operands",
             )

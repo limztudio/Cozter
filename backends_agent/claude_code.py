@@ -34,7 +34,8 @@ from .base import (
     apply_terminal_result_event, attachment_image_paths,
     executable_command,
     extract_messages_style_agent_text,
-    record_error_event, track_messages_stream_session, truncate_status_text,
+    record_error_event, save_native_launch_state, track_messages_stream_session,
+    truncate_status_text,
 )
 from ..utils import (
     clip_status_value, close_subprocess_pipe, is_path_within,
@@ -237,11 +238,6 @@ def _claude_home() -> str:
     return os.path.join(os.path.expanduser("~"), ".claude")
 
 
-def _workspace_contains(workspace_path: str, candidate: object) -> bool:
-    """Return whether a provider-reported directory belongs to this workspace."""
-    return is_path_within(candidate, workspace_path)
-
-
 def _local_background_state(
     workspace_path: str, task_id: str,
 ) -> dict | None:
@@ -257,8 +253,8 @@ def _local_background_state(
         state = json.loads(raw_state)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
-    if not isinstance(state, dict) or not _workspace_contains(
-        workspace_path, state.get("cwd"),
+    if not isinstance(state, dict) or not is_path_within(
+        state.get("cwd"), workspace_path,
     ):
         return None
     return state
@@ -629,10 +625,7 @@ class ClaudeCodeBackend(Backend):
             command.append("--no-session-persistence")
         elif native_id is not None:
             command += ["--resume", native_id]
-        if record is not None:
-            await record.save(native_session_id=native_id, native_resume_supported=True,
-                              native_resume_attempted=native_id is not None,
-                              native_tools_started=False, native_resume_unavailable=False)
+        await save_native_launch_state(record, native_id)
         self.append_launch_options(command, model, effort, approval)
 
         if self.supports_vision and not compaction:
@@ -729,7 +722,7 @@ class ClaudeCodeBackend(Backend):
                 or item.get("id") != task_id
             ):
                 continue
-            if not _workspace_contains(workspace_path, item.get("cwd")):
+            if not is_path_within(item.get("cwd"), workspace_path):
                 logger.warning(
                     "Claude Code task %s belongs to a different workspace",
                     task_id,

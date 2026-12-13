@@ -5,7 +5,7 @@ user message, or creates a new one when no session is a good fit.
 import logging
 
 from . import backends_agent, session
-from .utils import run_internal_backend
+from .utils import clip_text, run_internal_backend
 
 logger = logging.getLogger(__name__)
 
@@ -27,14 +27,7 @@ ROUTER_PROMPT_PREVIEW_CHARS = 600
 
 def _truncate_router_text(text: str, limit: int) -> str:
     """Keep one router field/block within *limit* characters."""
-    if len(text) <= limit:
-        return text
-    if limit <= 1:
-        return "…"[:limit]
-    marker = "… [truncated preview]"
-    if limit <= len(marker):
-        return text[:limit - 1] + "…"
-    return text[:limit - len(marker)] + marker
+    return clip_text(text, limit, "… [truncated preview]")
 
 
 def _build_session_block(data: dict) -> str:
@@ -87,16 +80,9 @@ def _build_router_prompt(
 ) -> str:
     """Assemble the router prompt body. Caller prepends ROUTER_PROMPT."""
     parts: list[str] = ["User message:"]
-    preview = prompt.strip()
-    if len(preview) > ROUTER_PROMPT_PREVIEW_CHARS:
-        marker = "… [message preview truncated]"
-        if len(marker) >= ROUTER_PROMPT_PREVIEW_CHARS:
-            preview = preview[:max(0, ROUTER_PROMPT_PREVIEW_CHARS - 1)] + "…"
-        else:
-            preview = (
-                preview[:ROUTER_PROMPT_PREVIEW_CHARS - len(marker)]
-                + marker
-            )
+    preview = clip_text(
+        prompt.strip(), ROUTER_PROMPT_PREVIEW_CHARS, "… [message preview truncated]",
+    )
     parts.append(preview)
     parts.append("")
     shown_total = total_sessions if total_sessions is not None else len(sessions_data)

@@ -64,6 +64,10 @@ def _working_tree_dirty() -> bool:
     return bool(result.stdout.strip())
 
 
+def _upstream_ref() -> str:
+    return _git_str("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+
+
 def _local_ahead_of_upstream() -> bool:
     """True when automatic pulling is unsafe for the current checkout.
 
@@ -73,15 +77,7 @@ def _local_ahead_of_upstream() -> bool:
     is also not a deploy target, so skip it instead of issuing a bare
     ``git pull`` that fails on every update interval.
     """
-    try:
-        upstream_result = _git(
-            "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}",
-        )
-    except OSError:
-        return True
-    if upstream_result.returncode != 0:
-        return True
-    upstream = upstream_result.stdout.strip()
+    upstream = _upstream_ref()
     if not upstream:
         return True
     try:
@@ -171,12 +167,7 @@ def _remote_update_available() -> bool:
             logger.debug("Skipping auto-pull: %s", skip)
             return False
 
-        upstream_result = _git(
-            "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}",
-        )
-        if upstream_result.returncode != 0:
-            return False
-        upstream = upstream_result.stdout.strip()
+        upstream = _upstream_ref()
         if not upstream:
             return False
         behind_result = _git("rev-list", "--count", f"HEAD..{upstream}")

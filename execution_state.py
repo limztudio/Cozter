@@ -61,16 +61,18 @@ def _conversation_lifetime(workspace_path: str, session_id: str) -> _Conversatio
         return lifetime
 
 
-def _session_id(value: str) -> str:
+def _require_nonempty_name(value: object, message: str) -> str:
     if not isinstance(value, str) or not value or value != value.strip():
-        raise ValueError("native conversation requires a nonempty session id")
+        raise ValueError(message)
     return value
+
+
+def _session_id(value: str) -> str:
+    return _require_nonempty_name(value, "native conversation requires a nonempty session id")
 
 
 def _worker_lane(value: object) -> str:
-    if not isinstance(value, str) or not value or value != value.strip():
-        raise ValueError("native worker lane requires a nonempty name")
-    return value
+    return _require_nonempty_name(value, "native worker lane requires a nonempty name")
 
 
 def _backend_lock(execution: "Execution", identity: object) -> asyncio.Lock:
@@ -269,14 +271,14 @@ class ExecutionRecord:
                 def write() -> None:
                     lifetime = self.execution._lifetime
                     if lifetime is None:
-                        self.directory
+                        _ = self.directory
                         _write_snapshot(str(self.path), snapshot)
                     else:
                         # Share lock with delete so queued writes cannot restore a deleted record.
                         with lifetime.lock:
                             if lifetime.discarded:
                                 return
-                            self.directory
+                            _ = self.directory
                             _write_snapshot(str(self.path), snapshot)
 
                 await asyncio.to_thread(write)

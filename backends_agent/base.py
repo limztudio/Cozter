@@ -12,11 +12,12 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from typing import Literal, TypedDict
+from typing import Any, Literal, TypedDict
 
 from ..execution_state import record_missing_native_session
 from ..utils import (
     clip_status_value,
+    clip_text,
     json_digest,
 )
 
@@ -760,35 +761,26 @@ def apply_terminal_result_event(
 _TRUNCATED_PREVIEW_SUFFIX = "… [truncated preview — say PARTIAL + remainder]"
 
 
-def _validated_status_limit(limit: object) -> int:
-    """Validate a status-preview limit as an int, mapping junk to 0.
-
-    Rejects bools, non-integral floats, and non-int types (all would
-    raise TypeError in slicing/comparison); integral floats convert
-    cleanly. Negative values pass through to the existing tight-budget
-    path below, which renders them as an empty cut marker.
-    """
-    if isinstance(limit, bool):
-        return 0
-    if isinstance(limit, float):
-        return int(limit) if limit.is_integer() else 0
-    if isinstance(limit, int):
-        return limit
-    return 0
-
-
 def truncate_status_text(text: object, *, limit: int = 200) -> str:
     """Return a clipped preview for status events."""
-    value = text if isinstance(text, str) else str(text)
-    limit = _validated_status_limit(limit)
-    if len(value) <= limit:
-        return value
-    if limit <= len(_TRUNCATED_PREVIEW_SUFFIX):
-        if limit <= 1:
-            return "…"[:limit]
-        return value[:limit - 1] + "…"
-    return value[:limit - len(_TRUNCATED_PREVIEW_SUFFIX)] + (
-        _TRUNCATED_PREVIEW_SUFFIX
+    return clip_text(text, limit, _TRUNCATED_PREVIEW_SUFFIX, validate_budget=True)
+
+
+async def save_native_launch_state(
+    record: Any,
+    native_id: str | None,
+    **extra: object,
+) -> None:
+    """Persist shared native-resume launch flags on *record*."""
+    if record is None:
+        return
+    await record.save(
+        native_session_id=native_id,
+        native_resume_supported=True,
+        native_resume_attempted=native_id is not None,
+        native_tools_started=False,
+        native_resume_unavailable=False,
+        **extra,
     )
 
 

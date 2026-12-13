@@ -100,9 +100,7 @@ def attach_process(process: Any, command: str = "") -> None:
         ticket.identity = None
         ticket.snapshot = None
         _advance(ticket)
-    if command and command != ticket.command:
-        ticket.command = command[:12000]
-        _advance(ticket)
+    note_command(command)
 
 
 def note_command(command: str) -> None:
@@ -333,6 +331,19 @@ def _write_report(ticket: Operation, evidence: dict[str, Any], decision: dict[st
     return path
 
 
+def _has_attached_pid(ticket: Operation) -> bool:
+    attached_pid = getattr(ticket.process, "pid", -1)
+    return isinstance(attached_pid, int) and attached_pid > 0
+
+
+def _owner_verified(ticket: Operation) -> bool:
+    return (
+        ticket.identity is not None
+        and ticket.snapshot is not None
+        and ticket.snapshot.root == ticket.identity
+    )
+
+
 async def _settle(task: asyncio.Task) -> None:
     while not task.done():
         try:
@@ -395,10 +406,8 @@ async def wait_owned(task: asyncio.Task, ticket: Operation | None) -> str | None
                 logger.warning("hang_review unavailable operation=%s error=%s", ticket.token, type(exc).__name__)
                 continue
             await _observe(ticket)
-            attached_pid = getattr(ticket.process, "pid", -1)
-            ownership_unknown = (isinstance(attached_pid, int) and attached_pid > 0
-                                 and (ticket.identity is None or ticket.snapshot is None
-                                      or ticket.snapshot.root != ticket.identity))
+            has_pid = _has_attached_pid(ticket)
+            ownership_unknown = has_pid and not _owner_verified(ticket)
             if task.done() or ticket.version != version or ownership_unknown:
                 logger.info("hang_review stale operation=%s; progress resumed", ticket.token)
                 continue
@@ -417,9 +426,7 @@ async def wait_owned(task: asyncio.Task, ticket: Operation | None) -> str | None
                 ticket.uncertain_version = -1
             owned_read = (
                 ticket.can_replan and ticket.kind == "tool:grep"
-                and isinstance(attached_pid, int) and attached_pid > 0
-                and ticket.identity is not None and ticket.snapshot is not None
-                and ticket.snapshot.root == ticket.identity
+                and has_pid and _owner_verified(ticket)
             )
             if (owned_read and ticket.uncertain_reviews >= 2
                     and all(str(decision.get(key, "")).strip() for key in ("evidence", "diagnosis", "repair"))):

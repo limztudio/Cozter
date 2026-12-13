@@ -701,13 +701,13 @@ class SignalBot(BotPlatform):
             logger.exception("Signal JSON-RPC receive notification failed")
 
     async def _subscribe_receive(self) -> int | None:
-        result = await self._rpc_request("subscribeReceive", timeout=30)
-        if isinstance(result, bool) or not isinstance(result, int) or result < 0:
-            raise SignalCliError("signal-cli returned an invalid receive subscription ID")
-        return result
+        return await self._subscribe_receive_with(self._rpc_request)
 
     async def _subscribe_receive_once(self) -> int | None:
-        result = await self._rpc_request_once("subscribeReceive", timeout=30)
+        return await self._subscribe_receive_with(self._rpc_request_once)
+
+    async def _subscribe_receive_with(self, rpc_call) -> int | None:
+        result = await rpc_call("subscribeReceive", timeout=30)
         if isinstance(result, bool) or not isinstance(result, int) or result < 0:
             raise SignalCliError("signal-cli returned an invalid receive subscription ID")
         return result

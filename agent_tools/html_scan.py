@@ -10,14 +10,13 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-from .base import scan_html_tag_end
+from .base import HTML_TAG_WHITESPACE as _WHITESPACE, scan_html_tag_end
 
 
 _TITLE_START = re.compile(r"<title(?=[\s/>])", re.IGNORECASE)
 _TITLE_END = re.compile(r"</title>", re.IGNORECASE)
 _ANCHOR_START = re.compile(r"<a(?=[\s/>])", re.IGNORECASE)
 _ANCHOR_END = re.compile(r"</a>", re.IGNORECASE)
-_WHITESPACE = frozenset(" \t\n\r\f")
 
 
 def first_title_contents(value: str) -> str:

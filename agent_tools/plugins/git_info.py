@@ -229,12 +229,11 @@ class GitInfoTool(AgentTool):
         line = args.get("line")
         revision = cls._revision_arg(args)
         line_count = args.get("line_count")
-        if line_count is not None:
-            if (
-                isinstance(line_count, bool) or not isinstance(line_count, int)
-                or not 1 <= line_count <= 200
-            ):
-                raise ValueError("'line_count' must be an integer between 1 and 200")
+        if line_count is not None and (
+            isinstance(line_count, bool) or not isinstance(line_count, int)
+            or not 1 <= line_count <= 200
+        ):
+            raise ValueError("'line_count' must be an integer between 1 and 200")
         if (line is None or line is False) and line_count is None:
             return argv + ["blame", "--no-textconv", revision, "--", resolved]
         number = coerce_int_arg(line, default=1, minimum=1, maximum=1_000_000)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import urllib.parse
 
 from .. import _http_types
 from ..html_scan import first_title_contents
@@ -13,13 +12,14 @@ from ..base import (
     AgentTool,
     coerce_int_arg,
     html_to_text,
+    next_public_redirect_url,
     object_parameters,
     open_public_http_session as _open_public_http_session,
     read_bounded_text,
-    require_nonempty_string_arg,
     summarize_arg,
     truncate_with_marker,
     validate_public_url as _validate_public_url,
+    validate_url_arg,
     with_fetch_cap_marker,
 )
 
@@ -60,12 +60,12 @@ async def _fetch_following_redirects(
             if response.status in _REDIRECT_STATUSES and location:
                 if redirects >= _MAX_REDIRECTS:
                     raise _FetchRefusedError("Fetch failed: too many redirects")
-                current_url = urllib.parse.urljoin(
-                    str(response.url), location,
+                next_url, validation_error = next_public_redirect_url(
+                    str(response.url), location, validator=_validate_public_url,
                 )
-                validation_error = _validate_public_url(current_url)
-                if validation_error:
+                if validation_error or next_url is None:
                     raise _FetchRefusedError(validation_error)
+                current_url = next_url
                 redirects += 1
                 continue
 
@@ -112,13 +112,10 @@ class WebFetchTool(AgentTool):
 
     async def run(self, workspace_path: str, args: dict) -> str:
         del workspace_path
-        url, error = require_nonempty_string_arg(args, "url", strip=True)
+        url, error = validate_url_arg(args, validator=_validate_public_url)
         if error:
             return error
         assert url is not None
-        validation_error = _validate_public_url(url)
-        if validation_error:
-            return validation_error
 
         import aiohttp
 
@@ -173,11 +170,11 @@ def _format_fetch_result(
     text = html_to_text(body) if is_html else body
     text = text.strip()
     # Add cap marker after HTML strip so hidden tags cannot drop it.
-    text = with_fetch_cap_marker(text, fetch_capped)
-    if len(text) > max_chars:
-        text = truncate_with_marker(
-            text, max_chars, "say PARTIAL + remainder when coverage is unclear",
-        )
+    text = truncate_with_marker(
+        with_fetch_cap_marker(text, fetch_capped),
+        max_chars,
+        "say PARTIAL + remainder when coverage is unclear",
+    )
     header = f"URL: {final_url}"
     if title:
         header += f"\nTitle: {title}"

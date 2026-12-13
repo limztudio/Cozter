@@ -73,7 +73,7 @@ class JsonCacheSnapshotRaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             cases = self._cases(root)
             saves = (
-                lambda value: workspace._save_all(value),
+                workspace._save_all,
                 lambda value: workspace._save_settings(root, value),
                 lambda value: colony.set_items(root, value["items"]),
                 lambda value: session._save_last_session_map(root, value),

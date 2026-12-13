@@ -92,19 +92,30 @@ def parse_decimal_int(value: object) -> int | None:
     return try_parse_int(value)
 
 
-def clip_status_value(value: object, max_chars: int = 200) -> str:
-    """Return a status-line preview with a visible cut marker when clipped."""
+def clip_text(
+    value: object,
+    max_chars: int,
+    marker: str = "… [clipped]",
+    *,
+    validate_budget: bool = False,
+) -> str:
+    """Clip *value* to *max_chars* characters with a visible cut marker."""
+    if validate_budget:
+        validated = _validated_line_budget(max_chars)
+        max_chars = 0 if validated is None else validated
+    if max_chars <= 0:
+        return ""
     text = value if isinstance(value, str) else str(value)
-    validated = _validated_line_budget(max_chars)
-    if validated is None:
-        validated = 0
-    max_chars = validated
     if len(text) <= max_chars:
         return text
-    marker = "… [clipped]"
     if max_chars <= len(marker):
         return text[:max(0, max_chars - 1)] + "…" if max_chars > 1 else "…"[:max_chars]
     return text[:max_chars - len(marker)] + marker
+
+
+def clip_status_value(value: object, max_chars: int = 200) -> str:
+    """Return a status-line preview with a visible cut marker when clipped."""
+    return clip_text(value, max_chars, validate_budget=True)
 
 
 # BMP sizes; bare BM bytes prove nil.
@@ -738,6 +749,18 @@ def save_json_object(path: str, data: dict) -> None:
     atomic_write(path, data, target_dir)
 
 
+def save_cached_json_object(
+    path: str,
+    data: dict,
+    cache: dict[str, "JsonCacheEntry"],
+    *,
+    save_fn: Callable[[str, dict], None] = save_json_object,
+) -> None:
+    """Persist JSON data via *save_fn* and invalidate *cache*."""
+    save_fn(path, data)
+    cache.pop(path, None)
+
+
 def stat_mtime_size(path: str) -> tuple[int | None, int | None]:
     """Return ``(mtime_ns, size)`` for *path*, or ``(None, None)`` on OSError.
 
@@ -771,6 +794,7 @@ def normalize_string_list(
     *,
     allow_scalar: bool = False,
     strip: bool = True,
+    skip_blank: bool = False,
 ) -> list[str]:
     """Return non-empty strings from a list, optionally accepting one string."""
     if isinstance(value, str) and allow_scalar:
@@ -780,6 +804,8 @@ def normalize_string_list(
     items: list[str] = []
     for item in value:
         if not isinstance(item, str):
+            continue
+        if skip_blank and not item.strip():
             continue
         text = item.strip() if strip else item
         if text:

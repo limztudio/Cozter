@@ -620,10 +620,12 @@ class _RecoverableTurnStatus:
                 if self.handle is None or (limit is not None and self.updates >= limit):
                     await self._wait_until(self.next_post)
                     display, self.pending = self.pending, None
-                    if not await self._post(display, "recovery" if self.handle is None else "rotation"):
+                    if (
+                        not await self._post(display, "recovery" if self.handle is None else "rotation")
+                        and self.pending is None
+                    ):
                         # Retry latest status if provider goes quiet while transport is down.
-                        if self.pending is None:
-                            self.pending = display
+                        self.pending = display
                     continue
                 await self._wait_until(self.last_edit + max(
                     _STATUS_EDIT_INTERVAL_SEC, self.platform.status_update_interval_sec,
@@ -712,22 +714,10 @@ _TURN_PROGRESS_LABEL_LIMIT = 80
 
 
 def _redact_progress_label(value: object, *, limit: int = _TURN_PROGRESS_LABEL_LIMIT) -> str:
-    """Return a non-sensitive one-line progress label for stuck diagnostics.
-
-    Only the first line is kept (multi-line output bodies are dropped),
-    clipped to *limit* chars with a visible marker. Callers must pass a
-    label they constructed from non-sensitive parts (tool/file *kind*
-    plus a tool *name*, never prompts, arguments, command text, file
-    contents, or credentials).
-    """
+    """Return a non-sensitive first-line progress label clipped to *limit*."""
     text = value if isinstance(value, str) else str(value)
     first_line = text.split("\n")[0].strip()
-    if len(first_line) <= limit:
-        return first_line
-    marker = "… [clipped]"
-    if limit <= len(marker):
-        return first_line[:max(0, limit - 1)] + "…" if limit > 1 else "…"[:limit]
-    return first_line[:limit - len(marker)] + marker
+    return clip_status_value(first_line, limit)
 
 
 @dataclass
@@ -3537,13 +3527,35 @@ class BotPlatform(ABC):
             })
         return records
 
-    async def _list_reply_delivery_records(self) -> list[dict]:
+    async def _list_ledger_records(
+        self,
+        lock: asyncio.Lock,
+        reader: Callable[[], dict],
+        field: str,
+        normalizer: Callable[[object], list[dict]],
+    ) -> list[dict]:
         def read() -> list[dict]:
-            data = self._read_reply_deliveries_file()
-            return self._reply_delivery_records(data.get("deliveries"))
+            return normalizer(reader().get(field))
 
-        return await run_durable_file_operation(
-            self._reply_delivery_file_lock, read,
+        return await run_durable_file_operation(lock, read)
+
+    async def _get_ledger_record(
+        self,
+        lock: asyncio.Lock,
+        reader: Callable[[], dict],
+        field: str,
+        normalizer: Callable[[object], list[dict]],
+        record_id: str,
+    ) -> dict | None:
+        records = await self._list_ledger_records(lock, reader, field, normalizer)
+        return next((record for record in records if record["id"] == record_id), None)
+
+    async def _list_reply_delivery_records(self) -> list[dict]:
+        return await self._list_ledger_records(
+            self._reply_delivery_file_lock,
+            self._read_reply_deliveries_file,
+            "deliveries",
+            self._reply_delivery_records,
         )
 
     def _reply_delivery_lock(self, user_id: str) -> asyncio.Lock:
@@ -3557,21 +3569,12 @@ class BotPlatform(ABC):
         self, record_id: str,
     ) -> dict | None:
         """Load the live delivery record, if it has not been cancelled."""
-        def read() -> dict | None:
-            data = self._read_reply_deliveries_file()
-            return next(
-                (
-                    record
-                    for record in self._reply_delivery_records(
-                        data.get("deliveries"),
-                    )
-                    if record["id"] == record_id
-                ),
-                None,
-            )
-
-        return await run_durable_file_operation(
-            self._reply_delivery_file_lock, read,
+        return await self._get_ledger_record(
+            self._reply_delivery_file_lock,
+            self._read_reply_deliveries_file,
+            "deliveries",
+            self._reply_delivery_records,
+            record_id,
         )
 
     async def restore_reply_deliveries(self) -> None:
@@ -3928,26 +3931,21 @@ class BotPlatform(ABC):
         return records
 
     async def _list_detached_task_records(self) -> list[dict]:
-        def read() -> list[dict]:
-            data = self._read_detached_tasks_file()
-            return self._detached_task_records(data.get("tasks"))
-
-        return await run_durable_file_operation(
-            self._detached_task_file_lock, read,
+        return await self._list_ledger_records(
+            self._detached_task_file_lock,
+            self._read_detached_tasks_file,
+            "tasks",
+            self._detached_task_records,
         )
 
     async def _get_detached_task_record(self, record_id: str) -> dict | None:
         """Re-read a callback's identity after acquiring its delivery lock."""
-        def read() -> dict | None:
-            data = self._read_detached_tasks_file()
-            return next(
-                (record for record in self._detached_task_records(data.get("tasks"))
-                 if record["id"] == record_id),
-                None,
-            )
-
-        return await run_durable_file_operation(
-            self._detached_task_file_lock, read,
+        return await self._get_ledger_record(
+            self._detached_task_file_lock,
+            self._read_detached_tasks_file,
+            "tasks",
+            self._detached_task_records,
+            record_id,
         )
 
     async def _register_detached_task(

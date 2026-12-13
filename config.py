@@ -190,7 +190,7 @@ def _get_https_url(key: str) -> str:
     try:
         parsed = urlsplit(value)
         # Reading parsed.port triggers ValueError on bad ports.
-        parsed.port
+        _ = parsed.port
     except ValueError:
         return cast(str, _DEFAULT_CONFIG[key])
     if parsed.scheme.lower() == "https" and parsed.hostname:

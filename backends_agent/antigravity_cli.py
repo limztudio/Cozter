@@ -16,7 +16,8 @@ from ..utils import cancel_and_settle, settle_task
 from .base import (
     AgentResult, Backend, CachedModelCatalog, ChatEvent, NativeSessionUnavailableError,
     effort_band, fresh_model_catalog, record_backend_error, record_completed_work,
-    resolve_executable_prefix, summarize_cli_tool, truncate_status_text,
+    resolve_executable_prefix, save_native_launch_state, summarize_cli_tool,
+    truncate_status_text,
 )
 
 
@@ -43,6 +44,7 @@ _COMPLETED_INSPECTION_TOOLS = frozenset({
 })
 _RESUME_STARTUP_TIMEOUT = 30
 _STARTUP_STDERR_BYTES = 64 * 1024
+_RESUME_UNDELIVERABLE_ERROR = "Antigravity CLI could not receive the resumed prompt"
 
 
 class _StartupStderr(asyncio.StreamReader):
@@ -201,12 +203,7 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
         self.append_launch_options(command, model, effort, approval)
         if native_id is not None:
             command += ["--conversation", native_id]
-        if record is not None:
-            await record.save(
-                native_session_id=native_id,
-                native_resume_supported=True, native_resume_attempted=native_id is not None,
-                native_tools_started=False, native_resume_unavailable=False, native_stdin_failed=False,
-            )
+        await save_native_launch_state(record, native_id, native_stdin_failed=False)
         wire = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
         if native_id is not None:
             assert record is not None
@@ -348,7 +345,7 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
             if not isinstance(step, dict) or not self._matching_conversation(step, result):
                 return
             if record is not None and record.get("native_stdin_failed"):
-                record_backend_error(result, "Antigravity CLI could not receive the resumed prompt")
+                record_backend_error(result, _RESUME_UNDELIVERABLE_ERROR)
                 return
             if record is not None:
                 record.set(native_tools_started=True)
@@ -406,7 +403,7 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
             if not self._matching_conversation(terminal, result):
                 return
             if record is not None and record.get("native_stdin_failed"):
-                record_backend_error(result, "Antigravity CLI could not receive the resumed prompt")
+                record_backend_error(result, _RESUME_UNDELIVERABLE_ERROR)
                 return
             execution_state.adopt_native_session_id(terminal.get("conversation_id"))
             response = terminal.get("response")
@@ -438,7 +435,7 @@ class AntigravityCliBackend(CachedModelCatalog, Backend):
         record = execution_state.current_run()
         if result.error is None:
             if record is not None and record.get("native_stdin_failed"):
-                record_backend_error(result, "Antigravity CLI could not receive the resumed prompt")
+                record_backend_error(result, _RESUME_UNDELIVERABLE_ERROR)
             elif not result.terminal_result_received:
                 record_backend_error(result, "Antigravity CLI stream ended without a final result")
 

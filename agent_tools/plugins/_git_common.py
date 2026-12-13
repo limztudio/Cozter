@@ -20,7 +20,7 @@ from ...process_launch import (
     await_process_launch, create_captured_subprocess, reap_failed_subprocess,
 )
 from ...utils import (
-    clip_status_value, close_subprocess_pipe, has_managed_process_group,
+    clip_status_value, clip_text, close_subprocess_pipe, has_managed_process_group,
     kill_and_wait, settle_task, wait_for_process_exit,
 )
 
@@ -251,14 +251,9 @@ def bounded(text: str) -> str:
 
 def append_stderr_note(text: str, stderr: str) -> str:
     """Append git's stderr excerpt to *text* with the shared clip marker."""
-    if not stderr.strip():
+    clipped_stderr = clip_text(stderr.strip(), MAX_GIT_ERROR_CHARS, "… [stderr clipped]")
+    if not clipped_stderr:
         return text
-    clipped_stderr = stderr.strip()
-    if len(clipped_stderr) > MAX_GIT_ERROR_CHARS:
-        clipped_stderr = (
-            clipped_stderr[:MAX_GIT_ERROR_CHARS - len("… [stderr clipped]")]
-            + "… [stderr clipped]"
-        )
     return f"{text}\n\ngit said:\n{clipped_stderr}"
 
 

@@ -304,20 +304,14 @@ class SlackBot(BotPlatform):
         assert self.app is not None
         client = self.app.client
         last: MessageHandle | None = None
-        if rich:
-            for chunk in _split_slack_markdown(text):
-                if not chunk.strip():
-                    continue
-                response = await _post_rich_markdown(client, chat_id, chunk)
-                last = MessageHandle(
-                    chat_id=str(chat_id), message_id=str(response["ts"]),
-                )
-            return last
-
-        for chunk in split_text_chunks(text, _SLACK_MAX_CHARS):
+        chunks = _split_slack_markdown(text) if rich else split_text_chunks(text, _SLACK_MAX_CHARS)
+        for chunk in chunks:
             if not chunk.strip():
                 continue
-            response = await client.chat_postMessage(channel=chat_id, text=chunk)
+            response = (
+                await _post_rich_markdown(client, chat_id, chunk)
+                if rich else await client.chat_postMessage(channel=chat_id, text=chunk)
+            )
             last = MessageHandle(
                 chat_id=str(chat_id), message_id=str(response["ts"]),
             )

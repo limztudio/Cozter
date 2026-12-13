@@ -20,7 +20,7 @@ from .base import (
     attachment_image_paths,
     executable_command, fallback_model_tables,
     record_backend_error, record_completed_work,
-    truncate_status_text,
+    save_native_launch_state, truncate_status_text,
 )
 
 logger = logging.getLogger(__name__)
@@ -268,58 +268,38 @@ class CodexBackend(Backend):
     def _discover_models(self) -> tuple[
         tuple[str, ...], dict[str, tuple[str, ...]], dict[str, int],
     ]:
-        binary = shutil.which(self.executable)
-        if binary is None:
+        fallback = (
+            _FALLBACK_MODELS,
+            _FALLBACK_MODEL_EFFORT_LEVELS,
+            _FALLBACK_MODEL_CONTEXT_WINDOWS,
+        )
+        if shutil.which(self.executable) is None:
             logger.debug("codex not on PATH; using fallback model list")
-            return (
-                _FALLBACK_MODELS,
-                _FALLBACK_MODEL_EFFORT_LEVELS,
-                _FALLBACK_MODEL_CONTEXT_WINDOWS,
-            )
+            return fallback
 
         prefix = executable_command(self.executable)
-        try:
-            process = subprocess.run(
-                [*prefix, "debug", "models"],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=CLI_MODEL_DISCOVERY_TIMEOUT_SEC,
-                check=False,
-            )
-        except (subprocess.TimeoutExpired, OSError) as exc:
-            logger.debug(
-                "codex debug models probe failed (%s); using fallback", exc,
-            )
-            return (
-                _FALLBACK_MODELS,
-                _FALLBACK_MODEL_EFFORT_LEVELS,
-                _FALLBACK_MODEL_CONTEXT_WINDOWS,
-            )
-        if process.returncode != 0:
-            # Stale config can block the probe: retry with override.
+
+        def run_probe(*probe_args: str, label: str) -> subprocess.CompletedProcess | None:
             try:
-                recovered = subprocess.run(
-                    [
-                        *prefix,
-                        "-c", 'model_reasoning_effort="high"',
-                        "debug", "models",
-                    ],
+                return subprocess.run(
+                    [*prefix, *probe_args],
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     timeout=CLI_MODEL_DISCOVERY_TIMEOUT_SEC,
                     check=False,
                 )
             except (subprocess.TimeoutExpired, OSError) as exc:
-                logger.debug(
-                    "codex debug models recovery probe failed (%s); "
-                    "using fallback",
-                    exc,
-                )
-                return (
-                    _FALLBACK_MODELS,
-                    _FALLBACK_MODEL_EFFORT_LEVELS,
-                    _FALLBACK_MODEL_CONTEXT_WINDOWS,
-                )
+                logger.debug("codex debug models %s failed (%s); using fallback", label, exc)
+                return None
+
+        process = run_probe("debug", "models", label="probe")
+        if process is None:
+            return fallback
+        if process.returncode != 0:
+            # Stale config can block the probe: retry with override.
+            recovered = run_probe("-c", 'model_reasoning_effort="high"', "debug", "models", label="recovery probe")
+            if recovered is None:
+                return fallback
             if recovered.returncode == 0:
                 logger.debug(
                     "codex debug models recovered with a temporary "
@@ -331,11 +311,7 @@ class CodexBackend(Backend):
                     "codex debug models exited %d (%s); using fallback",
                     recovered.returncode, _stderr_preview(recovered.stderr),
                 )
-                return (
-                    _FALLBACK_MODELS,
-                    _FALLBACK_MODEL_EFFORT_LEVELS,
-                    _FALLBACK_MODEL_CONTEXT_WINDOWS,
-                )
+                return fallback
 
         models, efforts, context_windows = _parse_debug_models_metadata(
             process.stdout,
@@ -345,11 +321,7 @@ class CodexBackend(Backend):
                 "codex debug models yielded no visible model catalog; "
                 "using fallback",
             )
-            return (
-                _FALLBACK_MODELS,
-                _FALLBACK_MODEL_EFFORT_LEVELS,
-                _FALLBACK_MODEL_CONTEXT_WINDOWS,
-            )
+            return fallback
         return models, efforts, context_windows
 
     def effort_levels_for_model(self, model: str | None) -> tuple[str, ...]:
@@ -390,10 +362,7 @@ class CodexBackend(Backend):
         if native_id is not None:
             # Exec flags must come before resume.
             command += ["resume", native_id]
-        if record is not None:
-            await record.save(native_session_id=native_id, native_resume_supported=True,
-                              native_resume_attempted=native_id is not None,
-                              native_tools_started=False, native_resume_unavailable=False)
+        await save_native_launch_state(record, native_id)
         command.append("-")
 
         if self.supports_vision and not compaction:

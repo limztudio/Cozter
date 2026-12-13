@@ -93,9 +93,13 @@ class ProtocolMarkerLatencyTests(unittest.TestCase):
 
         def remove(match):
             prompt = match.group("prompt").strip()
-            if prompt and len(prompt) <= agent._MAX_DETACHED_TASK_PROMPT_CHARS:
-                if prompt not in expected_prompts and len(expected_prompts) < agent._MAX_DETACHED_TASK_REQUESTS:
-                    expected_prompts.append(prompt)
+            if (
+                prompt
+                and len(prompt) <= agent._MAX_DETACHED_TASK_PROMPT_CHARS
+                and prompt not in expected_prompts
+                and len(expected_prompts) < agent._MAX_DETACHED_TASK_REQUESTS
+            ):
+                expected_prompts.append(prompt)
             return ""
 
         expected = agent._collapse_extra_blank_lines(_LEGACY_BACKGROUND.sub(remove, text)), expected_prompts

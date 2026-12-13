@@ -23,6 +23,7 @@ from .utils import (
     load_json_object,
     parse_decimal_int,
     read_bytes_digest,
+    save_cached_json_object,
     save_json_object,
     stat_mtime_size,
     try_parse_int,
@@ -64,9 +65,9 @@ def _load_all(workspace: str) -> dict:
 
 def _save_all(workspace: str, data: dict) -> None:
     """Persist the schedule map and invalidate the read cache."""
-    path = _path(workspace)
-    save_json_object(path, data)
-    _SCHEDULES_CACHE.pop(path, None)
+    save_cached_json_object(
+        _path(workspace), data, _SCHEDULES_CACHE, save_fn=save_json_object,
+    )
 
 
 def _schedule_list(data: dict, user_id: str | int) -> list:

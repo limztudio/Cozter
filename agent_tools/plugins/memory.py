@@ -487,8 +487,8 @@ class MemoryTool(AgentTool):
                 "Error: 'session' is required for read (a name, an id or"
                 " unique prefix, or 'last')"
             )
-        offset = args.get("offset", 0)
-        if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+        offset = _page_offset(args)
+        if offset is None:
             return "Error: 'offset' must be a non-negative integer for read"
         count = coerce_int_arg(
             args.get("limit", _READ_MESSAGES_DEFAULT),

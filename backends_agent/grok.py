@@ -47,6 +47,7 @@ from .base import (
     fallback_model_tables,
     grok_prompt_json,
     record_backend_error,
+    save_native_launch_state,
     summarize_cli_tool,
     track_messages_stream_session,
 )
@@ -260,10 +261,7 @@ class GrokBackend(CachedModelCatalog, Backend):
         self.append_launch_options(command, model, effort, approval)
         if native_id is not None:
             command += ["--resume", native_id]
-        if record is not None:
-            await record.save(native_session_id=native_id, native_resume_supported=True,
-                              native_resume_attempted=native_id is not None,
-                              native_tools_started=False, native_resume_unavailable=False)
+        await save_native_launch_state(record, native_id)
         # Grok parses .json prompts as ACP blocks; file avoids argv caps.
         def prepare_prompt_file() -> str:
             prompt_json: str | None = None

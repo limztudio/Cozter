@@ -44,7 +44,7 @@ from .base import (
     MODEL_CATALOG_TTL_SEC, AgentResult, Backend, ChatEvent, NativeSessionUnavailableError, ProcessResourceMap,
     append_text_result, attachment_image_paths,
     executable_command, fresh_model_catalog,
-    record_backend_error, summarize_cli_tool, truncate_status_text,
+    record_backend_error, save_native_launch_state, summarize_cli_tool, truncate_status_text,
 )
 from ..utils import is_path_within, terminate_windows_process_tree
 
@@ -54,11 +54,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _preserve_personal_skill_roots(environment: dict[str, str]) -> None:
-    """Retain personal skills when session isolation replaces COPILOT_HOME."""
-    source_home = os.environ.get("COPILOT_HOME") or os.path.join(
+def _copilot_source_home() -> str:
+    return os.environ.get("COPILOT_HOME") or os.path.join(
         os.path.expanduser("~"), ".copilot",
     )
+
+
+def _preserve_personal_skill_roots(environment: dict[str, str]) -> None:
+    """Retain personal skills when session isolation replaces COPILOT_HOME."""
+    source_home = _copilot_source_home()
     personal_skills = os.path.join(source_home, "skills")
     if not os.path.isdir(personal_skills):
         return
@@ -79,9 +83,7 @@ def _native_copilot_home(record: "execution_state.ExecutionRecord") -> str:
     if os.path.islink(home) or not is_path_within(home, os.fspath(record.directory)):
         raise RuntimeError("Copilot execution home must remain inside its execution directory")
     os.makedirs(home, exist_ok=True)
-    source_home = os.environ.get("COPILOT_HOME") or os.path.join(
-        os.path.expanduser("~"), ".copilot",
-    )
+    source_home = _copilot_source_home()
     for name in (*_COPILOT_HOME_FILES, "session-state"):
         target = os.path.join(home, name)
         if os.path.islink(target) or not is_path_within(target, home):
@@ -122,9 +124,7 @@ def _create_isolated_copilot_home() -> str:
     """
     home = tempfile.mkdtemp(prefix="cozter-copilot-")
     try:
-        source_home = os.environ.get("COPILOT_HOME") or os.path.join(
-            os.path.expanduser("~"), ".copilot",
-        )
+        source_home = _copilot_source_home()
         for name in _COPILOT_HOME_FILES:
             source = os.path.join(source_home, name)
             if os.path.isfile(source):
@@ -486,11 +486,7 @@ class CopilotBackend(Backend):
             else await asyncio.to_thread(_create_isolated_copilot_home)
         )
         private_home = isolated_home if native_home is None else None
-        if record is not None:
-            await record.save(native_home="copilot-home", native_session_id=native_id,
-                              native_resume_supported=True,
-                              native_resume_attempted=native_id is not None,
-                              native_tools_started=False, native_resume_unavailable=False)
+        await save_native_launch_state(record, native_id, native_home="copilot-home")
         try:
             environment = os.environ.copy()
             _preserve_personal_skill_roots(environment)
