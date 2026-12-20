@@ -2647,7 +2647,6 @@ async def _run_flexible(
     signature = request_signature(original_request, injected)
     folded_signatures = []
     if injected:
-        # Match either injected-message format.
         folded_signatures = sorted({
             request_signature(original_request + "".join(
                 "\n\n[Added while working]:\n" + addition for addition in injected if addition

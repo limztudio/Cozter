@@ -89,7 +89,6 @@ class StatusLatencyTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(bot.edit_started.is_set())
             self.assertIn("final", bot.sent)
 
-            # Finish background cleanup tasks.
             bot.edit_release.set()
             bot.delete_release.set()
             await asyncio.sleep(0.01)

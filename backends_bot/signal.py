@@ -1359,7 +1359,6 @@ def _md_to_signal_body_and_spans(
         while offset < len(inline_source):
             marker = _signal_inline_marker_at(inline_source, offset)
             if marker is None:
-                # Append plain text runs up to the next marker.
                 next_marker = _SIGNAL_INLINE_START_RE.search(inline_source, offset + 1)
                 end = next_marker.start() if next_marker is not None else len(inline_source)
                 append(inline_source[offset:end])
@@ -1799,7 +1798,6 @@ def _attachment_declared_size(attachment: dict[str, Any]) -> int | None:
 def _strip_attachment_whitespace(payload: str) -> str:
     """Normalize base64 whitespace without a regex scan for ordinary payloads."""
     if payload.isascii():
-        # Reuse ASCII string directly if it has no whitespace to strip.
         if not any(character in payload for character in _SIGNAL_ATTACH_ASCII_WHITESPACE):
             return payload
         return payload.translate(_SIGNAL_ATTACH_ASCII_WHITESPACE_DELETE)

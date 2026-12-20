@@ -632,7 +632,6 @@ async def execution_scope(workspace_path: str, execution_id: str | None,
         try:
             await execution.flush()
             if execution_id is None:
-                # Delete temp dirs for calls without a queue identity.
                 await discard_execution(execution.workspace_path, execution.execution_id)
         finally:
             _EXECUTION.reset(token)
