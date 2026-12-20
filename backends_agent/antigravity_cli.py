@@ -21,15 +21,16 @@ from .base import (
 )
 
 
-# Fallback catalog (1.5.28, 2026-12-14); live discovery overrides.
+# Fallback catalog (1.6.1, 2026-12-21); live discovery overrides.
 _MODELS = (
     "gemini-4-neon-high", "gemini-4-neon-xhigh",
     "gemini-4-neon-medium", "gemini-4-neon-low",
     "gemini-4-carbon-medium", "gemini-4-carbon-high", "gemini-4-carbon-low",
+    "gemini-helium-high", "gemini-helium-xhigh",
+    "gemini-helium-medium", "gemini-helium-low",
     "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh",
     "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low",
     "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator",
-    "gemini-pro-orchestrator-argon",
     "claude-opus-5-5-low", "claude-opus-5-5-medium", "claude-opus-5-5-high",
     "claude-sonnet-5-5-low", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-high",
 )
