@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..owned_worker import run_owned_worker
+from ..owned_worker import OwnedWorkerMixin
 from ..base import (
     AgentTool,
     copy_file_atomically,
@@ -14,13 +14,10 @@ from ..base import (
 )
 
 
-class CopyFileTool(AgentTool):
+class CopyFileTool(OwnedWorkerMixin, AgentTool):
     name = "copy_file"
     description = "Copy a file. No dirs, no clobbering."
     parameters = source_destination_parameters()
-
-    async def run(self, workspace_path: str, args: dict) -> str:
-        return await run_owned_worker(self._run_sync, workspace_path, args)
 
     def _run_sync(self, workspace_path: str, args: dict) -> str:
         paths = prepare_source_destination(

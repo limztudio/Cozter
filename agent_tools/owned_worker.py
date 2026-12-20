@@ -40,3 +40,11 @@ async def run_owned_worker(
             # Ignore late worker errors so cancel still wins.
             pass
         raise
+
+
+class OwnedWorkerMixin:
+    async def run(self, workspace_path: str, args: dict) -> str:
+        return await run_owned_worker(self._run_sync, workspace_path, args)
+
+    def _run_sync(self, workspace_path: str, args: dict) -> str:
+        raise NotImplementedError

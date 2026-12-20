@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any, ClassVar
 
-from ..owned_worker import run_owned_worker
+from ..owned_worker import OwnedWorkerMixin
 from ..base import (
     AgentTool,
     apply_string_replacement,
@@ -20,7 +20,7 @@ from ..base import (
 )
 
 
-class MultiEditTool(AgentTool):
+class MultiEditTool(OwnedWorkerMixin, AgentTool):
     name = "multi_edit"
     file_action = "edit"
     description = "Atomic multi-replacement in one file."
@@ -38,9 +38,6 @@ class MultiEditTool(AgentTool):
         },
         "required": ["path", "edits"],
     }
-
-    async def run(self, workspace_path: str, args: dict) -> str:
-        return await run_owned_worker(self._run_sync, workspace_path, args)
 
     def _run_sync(self, workspace_path: str, args: dict) -> str:
         target, raw_path, path_error = resolve_tool_path(

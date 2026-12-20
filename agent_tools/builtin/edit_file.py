@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any, ClassVar
 
-from ..owned_worker import run_owned_worker
+from ..owned_worker import OwnedWorkerMixin
 from ..base import (
     AgentTool,
     apply_string_replacement,
@@ -18,16 +18,13 @@ from ..base import (
 )
 
 
-class EditFileTool(AgentTool):
+class EditFileTool(OwnedWorkerMixin, AgentTool):
     name = "edit_file"
     file_action = "edit"
     description = (
         "Replace old_string with new_string in *path*."
     )
     parameters: ClassVar[dict[str, Any]] = path_replacement_parameters()
-
-    async def run(self, workspace_path: str, args: dict) -> str:
-        return await run_owned_worker(self._run_sync, workspace_path, args)
 
     def _run_sync(self, workspace_path: str, args: dict) -> str:
         try:

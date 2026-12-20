@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-from ..owned_worker import run_owned_worker
+from ..owned_worker import OwnedWorkerMixin
 from ..base import (
     AgentTool,
     path_parameters,
@@ -13,14 +13,11 @@ from ..base import (
 )
 
 
-class DeleteFileTool(AgentTool):
+class DeleteFileTool(OwnedWorkerMixin, AgentTool):
     name = "delete_file"
     file_action = "delete"
     description = "Delete a file (bash `rm -r` for dirs)."
     parameters = path_parameters()
-
-    async def run(self, workspace_path: str, args: dict) -> str:
-        return await run_owned_worker(self._run_sync, workspace_path, args)
 
     def _run_sync(self, workspace_path: str, args: dict) -> str:
         raw_path = args.get("path", "")

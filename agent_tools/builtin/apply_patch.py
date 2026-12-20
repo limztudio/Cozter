@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 
-from ..owned_worker import run_owned_worker
+from ..owned_worker import OwnedWorkerMixin
 from ..base import (
     AgentTool,
     create_text_file_atomically,
@@ -100,7 +100,7 @@ class _FilePatch:
                 )
 
 
-class ApplyPatchTool(AgentTool):
+class ApplyPatchTool(OwnedWorkerMixin, AgentTool):
     name = "apply_patch"
     file_action = "edit"
     order = 20
@@ -111,9 +111,6 @@ class ApplyPatchTool(AgentTool):
         {"patch": {"type": "string"}},
         ["patch"],
     )
-
-    async def run(self, workspace_path: str, args: dict) -> str:
-        return await run_owned_worker(self._run_sync, workspace_path, args)
 
     def _run_sync(self, workspace_path: str, args: dict) -> str:
         patch = args.get("patch")
