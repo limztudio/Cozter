@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypedDict
 
-from ..execution_state import record_missing_native_session
+from ..execution_state import ExecutionRecord, record_missing_native_session
 from ..utils import (
     clip_status_value,
     clip_text,
@@ -660,6 +660,14 @@ _TRUNCATED_PREVIEW_SUFFIX = "… [truncated preview — say PARTIAL + remainder]
 def truncate_status_text(text: object, *, limit: int = 200) -> str:
     """Return a clipped preview for status events."""
     return clip_text(text, limit, _TRUNCATED_PREVIEW_SUFFIX, validate_budget=True)
+
+
+def native_launch_state(compaction: bool) -> tuple[ExecutionRecord | None, str | None]:
+    from .. import execution_state
+
+    record = None if compaction else execution_state.current_run()
+    native_id = execution_state.native_session_id(record.get("native_session_id")) if record else None
+    return record, native_id
 
 
 async def save_native_launch_state(

@@ -9,10 +9,11 @@ import subprocess
 import tempfile
 
 
-from ..execution_state import native_session_id, record_missing_native_session
+from ..execution_state import record_missing_native_session
 from ..process_launch import create_captured_subprocess
 from ..utils import settle_task
 from .base import (
+    native_launch_state,
     CLI_MODEL_DISCOVERY_TIMEOUT_SEC,
     AgentResult,
     Backend,
@@ -214,10 +215,7 @@ class GrokBackend(CachedModelCatalog, Backend):
         compaction: bool = False,
         effort: int = 0,
     ) -> asyncio.subprocess.Process:
-        from .. import execution_state
-
-        record = None if compaction else execution_state.current_run()
-        native_id = native_session_id(record.get("native_session_id")) if record else None
+        record, native_id = native_launch_state(compaction)
         command: list[str] = [
             *executable_command(self.executable),
             "--cwd",

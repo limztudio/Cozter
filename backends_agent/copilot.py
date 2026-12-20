@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from ..execution_state import native_session_id, record_missing_native_session
 from ..process_launch import create_prompt_subprocess
 from .base import (
+    native_launch_state,
     MODEL_CATALOG_TTL_SEC, AgentResult, Backend, ChatEvent, NativeSessionUnavailableError, ProcessResourceMap,
     append_text_result, attachment_image_paths,
     executable_command, fresh_model_catalog,
@@ -379,10 +380,7 @@ class CopilotBackend(Backend):
         compaction: bool = False,
         effort: int = 0,
     ) -> asyncio.subprocess.Process:
-        from .. import execution_state
-
-        record = None if compaction else execution_state.current_run()
-        native_id = native_session_id(record.get("native_session_id")) if record else None
+        record, native_id = native_launch_state(compaction)
         native_home = _native_copilot_home(record) if record is not None else None
         if (native_id is not None and native_home is not None
                 and not is_path_within(os.path.join(native_home, "session-state", native_id), native_home)):

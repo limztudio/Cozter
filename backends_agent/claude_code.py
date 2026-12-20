@@ -10,9 +10,10 @@ import sys
 from dataclasses import dataclass, field
 
 
-from ..execution_state import native_session_id, record_missing_native_session
+from ..execution_state import record_missing_native_session
 from ..process_launch import create_captured_subprocess, create_prompt_subprocess
 from .base import (
+    native_launch_state,
     AgentResult, Backend, ChatEvent, DetachedTaskStatus,
     append_detached_task, apply_messages_assistant_content,
     apply_terminal_result_event, attachment_image_paths,
@@ -551,10 +552,7 @@ class ClaudeCodeBackend(Backend):
         effort: int = 0,
     ) -> asyncio.subprocess.Process:
         prefix = executable_command(self.executable)
-        from .. import execution_state
-
-        record = None if compaction else execution_state.current_run()
-        native_id = native_session_id(record.get("native_session_id")) if record else None
+        record, native_id = native_launch_state(compaction)
         command: list[str] = [
             *prefix,
             "--print",
