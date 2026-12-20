@@ -690,6 +690,22 @@ class AttachmentThrottleRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(sleeps), 1)
         self.assertGreaterEqual(sleeps[0], 4.0)
 
+    async def test_telegram_photo_timeout_does_not_send_duplicate_document(self) -> None:
+        from telegram.error import NetworkError
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "photo.png")
+            with open(path, "wb") as file_handle:
+                file_handle.write(b"photo")
+            bot = TelegramBot("token", ["user"])
+            photo = mock.AsyncMock(side_effect=NetworkError("timeout"))
+            document = mock.AsyncMock()
+            bot.app = SimpleNamespace(bot=SimpleNamespace(send_photo=photo, send_document=document))
+            with self.assertRaises(NetworkError):
+                await bot.send_file("chat", path)
+            photo.assert_awaited_once()
+            document.assert_not_awaited()
+
     async def test_slack_ratelimited_sleeps_then_succeeds(self) -> None:
         from slack_sdk.errors import SlackApiError
 

@@ -61,12 +61,12 @@ class HttpAgentProcess:
                 raise
             except RuntimeError as exc:
                 logger.warning("%s: %s", self._label, exc)
-                self.emit({"type": "error", "message": str(exc)})
                 self.returncode = 1
+                self._emit_error(str(exc))
             except Exception as exc:
                 logger.exception("%s loop crashed", self._label)
-                self.emit({"type": "error", "message": str(exc)})
                 self.returncode = 1
+                self._emit_error(str(exc))
 
         def _finalize(task: asyncio.Task[None]) -> None:
             # Send EOF even if cancelled before _driver runs.
@@ -81,6 +81,12 @@ class HttpAgentProcess:
 
         self._task = asyncio.create_task(_driver())
         self._task.add_done_callback(_finalize)
+
+    def _emit_error(self, message: str) -> None:
+        try:
+            self.emit({"type": "error", "message": message})
+        except RuntimeError:
+            self.emit({"type": "error", "message": "Error message exceeded transport limit"})
 
 
 @contextlib.asynccontextmanager

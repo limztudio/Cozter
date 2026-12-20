@@ -9,6 +9,15 @@ from Cozter import session, titling, workspace
 
 
 class AutoTitlingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_malformed_date_name_is_not_replaced_by_auto_title(self) -> None:
+        with tempfile.TemporaryDirectory() as workspace_path:
+            data = session.create_session(workspace_path)
+            session.set_session_name(workspace_path, data["id"], "Session 2026-1-123")
+            self.assertFalse(session.set_session_name(
+                workspace_path, data["id"], "New title", only_if_default=True,
+            ))
+            self.assertEqual(session.load_session(workspace_path, data["id"])["name"], "Session 2026-1-123")
+
     async def test_oversized_summary_keeps_title_prompt_bounded_and_recent(
         self,
     ) -> None:

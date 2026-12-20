@@ -23,12 +23,18 @@ from ..base import (
     summarize_arg,
     tool_permission_scope,
 )
-from ..discovery import render_discovery_page
+from ..discovery import DISCOVERY_RESULT_MAX, render_discovery_page
 
 _GREP_MAX_FILE_BYTES = 1_000_000
 
 _GREP_MAX_LINE_CHARS = 200
 _GREP_WORKER_JOIN_SECONDS = 0.5
+
+
+class _ScanResults(list[str]):
+    def __init__(self) -> None:
+        super().__init__()
+        self.skipped_files = False
 
 
 class GrepTool(AgentTool):
@@ -108,12 +114,19 @@ class GrepTool(AgentTool):
         except Exception as exc:
             return f"Grep failed: {exc}"
 
+        notice = (
+            "\nSearch incomplete: some files were too large or could not be read."
+            if getattr(results, "skipped_files", False) else ""
+        )
         if not results:
             if offset:
-                return f"No more matches at offset {offset} for pattern: {pattern_str}"
-            return f"No matches for pattern: {pattern_str}"
+                return f"No more matches at offset {offset} for pattern: {pattern_str}" + notice
+            return f"No matches for pattern: {pattern_str}" + notice
 
-        return render_discovery_page(results, offset=offset, max_results=max_results)
+        return render_discovery_page(
+            results, offset=offset, max_results=max_results,
+            max_chars=DISCOVERY_RESULT_MAX - len(notice),
+        ) + notice
 
     @staticmethod
     def _scan(
@@ -126,7 +139,7 @@ class GrepTool(AgentTool):
         *, sort_entries: bool = False,
         source_files: list[str] | None = None,
     ) -> list[str]:
-        results: list[str] = []
+        results = _ScanResults()
         skipped = 0
         for file_path, relative_path, _root_relative in iter_workspace_files(
             workspace_path, search_root, file_glob,
@@ -135,17 +148,19 @@ class GrepTool(AgentTool):
         ):
             try:
                 metadata = os.stat(file_path)
-                if (
-                    not stat.S_ISREG(metadata.st_mode)
-                    or metadata.st_size > _GREP_MAX_FILE_BYTES
-                ):
+                if not stat.S_ISREG(metadata.st_mode):
+                    continue
+                if metadata.st_size > _GREP_MAX_FILE_BYTES:
+                    results.skipped_files = True
                     continue
                 with open(file_path, "rb") as file_handle:
                     # A file may grow after stat(); bound the read.
                     raw = file_handle.read(_GREP_MAX_FILE_BYTES + 1)
             except OSError:
+                results.skipped_files = True
                 continue
             if len(raw) > _GREP_MAX_FILE_BYTES:
+                results.skipped_files = True
                 continue
             if b"\x00" in raw[:8192]:
                 continue

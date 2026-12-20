@@ -162,6 +162,13 @@ class GitPluginPagingTests(unittest.IsolatedAsyncioTestCase):
             env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
         ).stdout.decode("utf-8", errors="replace")
 
+    async def test_show_patch_includes_committed_file_contents(self):
+        tool = GitInfoTool()
+        summary = await tool.run(str(self.root), {"action": "show"})
+        patch = await tool.run(str(self.root), {"action": "show", "patch": True})
+        self.assertNotIn("+original", summary)
+        self.assertIn("+original", patch)
+
     async def test_all_pages_reassemble_large_utf8_patch_without_loss(self):
         (self.root / "sample.txt").write_text(
             "".join(f"line {number:05} 한글 🙂 payload\n" for number in range(5000)),

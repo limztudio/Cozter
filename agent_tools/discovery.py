@@ -8,6 +8,7 @@ DISCOVERY_RESULT_MAX = 32 * 1024
 
 def render_discovery_page(
     results: list[str], *, offset: int, max_results: int,
+    max_chars: int = DISCOVERY_RESULT_MAX,
 ) -> str:
     """Render *results* within the budget; *offset* counts matches, not display lines."""
     count = min(len(results), max_results)
@@ -20,7 +21,7 @@ def render_discovery_page(
             " directory traversal order; restart at offset=0 if files change.]"
             if has_more else ""
         )
-        if content_chars + len(footer) <= DISCOVERY_RESULT_MAX:
+        if content_chars + len(footer) <= max_chars:
             return "\n".join(results[:count]) + footer
         content_chars -= len(results[count - 1]) + (1 if count > 1 else 0)
         count -= 1

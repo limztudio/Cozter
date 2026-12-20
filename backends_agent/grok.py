@@ -11,6 +11,7 @@ import tempfile
 
 from ..execution_state import native_session_id, record_missing_native_session
 from ..process_launch import create_captured_subprocess
+from ..utils import settle_task
 from .base import (
     CLI_MODEL_DISCOVERY_TIMEOUT_SEC,
     AgentResult,
@@ -239,7 +240,13 @@ class GrokBackend(CachedModelCatalog, Backend):
                 return _write_prompt_file(prompt_json, suffix=".json")
             return _write_prompt_file(prompt)
 
-        prompt_path = await asyncio.to_thread(prepare_prompt_file)
+        preparation = asyncio.create_task(asyncio.to_thread(prepare_prompt_file))
+        try:
+            prompt_path = await settle_task(preparation)
+        except asyncio.CancelledError:
+            if not preparation.cancelled() and preparation.exception() is None:
+                _remove_prompt_file(preparation.result())
+            raise
         command += ["--prompt-file", prompt_path]
         try:
             process = await create_captured_subprocess(

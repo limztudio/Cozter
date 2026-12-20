@@ -81,14 +81,12 @@ _TELEGRAM_ITALIC_UNDER_RE = re.compile(r"(?<!\w)_([^_]+?)_(?!\w)")
 
 
 def _telegram_retry_delay(error: BaseException) -> float | None:
-    """Return RetryAfter seconds (or 1s for network blips), else None."""
+    """Return RetryAfter seconds, else None."""
     retry_after = getattr(error, "retry_after", None)
     if retry_after is not None and not isinstance(retry_after, bool):
         return bounded_retry_delay(
             retry_after, max_delay=_TELEGRAM_SEND_MAX_DELAY_SEC,
         )
-    if isinstance(error, NetworkError):
-        return 1.0
     return None
 
 
@@ -296,7 +294,7 @@ class TelegramBot(BotPlatform):
                     path,
                 )
                 return
-            except Exception:
+            except BadRequest:
                 logger.warning(
                     "Failed to send %s as photo; falling back to document",
                     path,

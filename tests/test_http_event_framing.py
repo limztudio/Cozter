@@ -12,6 +12,18 @@ from Cozter.tests.helpers import OfflineHttpBackend
 
 
 class HttpEventFramingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_oversized_exception_keeps_failure_status_and_error_event(self):
+        process = http_process.HttpAgentProcess("offline oversized error")
+
+        async def produce():
+            raise RuntimeError("x" * 200)
+
+        with mock.patch.object(http_process, "HTTP_EVENT_LINE_MAX_BYTES", 128), mock.patch.object(http_process.logger, "warning"):
+            process.start(produce())
+            self.assertEqual(await process.wait(), 1)
+        events = [event async for event in utils.iter_process_json_events(process)]
+        self.assertIn("transport limit", events[0]["message"])
+
     async def _roundtrip(self, event):
         process = http_process.HttpAgentProcess("offline framing fixture")
         process.emit(event)

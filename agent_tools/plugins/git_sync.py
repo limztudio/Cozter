@@ -95,8 +95,6 @@ class GitSyncTool(AgentTool):
                 tail.append(remote)
             else:
                 tail.append("--all")
-                if "--prune" not in tail:
-                    tail.append("--prune")
             return tail
         if action == "pull":
             tail = ["pull", "--ff-only"]

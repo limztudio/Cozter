@@ -86,9 +86,12 @@ class WebSearchTool(AgentTool):
                                 body += "<!-- … [fetch capped at 5 MB — preview only] -->"
                             saw_local_page = True
                             results = await asyncio.to_thread(_parse_results, body, max_results)
-                            if results:
+                            if results and not (
+                                len(results) == 1 and results[0].startswith("(…parser")
+                            ):
                                 return results, local_failures, True
-                            local_failures.append(f"{host}: no results parsed")
+                            detail = results[0] if results else "no results parsed"
+                            local_failures.append(f"{host}: {detail}")
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
@@ -127,7 +130,10 @@ class WebSearchTool(AgentTool):
             await asyncio.gather(*tasks, return_exceptions=True)
 
         if saw_page:
-            return "No search results found."
+            return (
+                "Search returned no parseable results; results may be incomplete: "
+                + "; ".join(dict.fromkeys(failures))
+            )
         return "Search failed: " + "; ".join(dict.fromkeys(failures))
 
     def summarize(self, args: dict) -> str:

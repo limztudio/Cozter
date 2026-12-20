@@ -308,6 +308,11 @@ class GitOpsToolTests(_GitRepoTestCase):
 class GitSyncToolTests(_GitRepoTestCase):
     tool_class = GitSyncTool
 
+    def test_fetch_all_does_not_prune_without_request(self) -> None:
+        tool = GitSyncTool()
+        self.assertEqual(tool._build_argv("fetch", {"prune": False}), ["fetch", "--all"])
+        self.assertEqual(tool._build_argv("fetch", {"prune": True}), ["fetch", "--prune", "--all"])
+
     def setUp(self) -> None:
         super().setUp()
         self.remote_dir = tempfile.mkdtemp()

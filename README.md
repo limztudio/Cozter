@@ -1116,7 +1116,7 @@ final reply has closed its injection window, queued as a follow-up turn
 `flexible` phase—including planning and merge calls as well as workers—so
 context sent while the meta-agent is working cannot be silently lost between
 phases. A failed planner still keeps a pending `/inject` for the fallback
-high-tier turn rather than dropping it. The confirmation reply itself is
+low-tier turn rather than dropping it. The confirmation reply itself is
 cosmetic — the message is already queued — so its send is bounded at
 8 seconds: a slow platform send during a scheduled turn cannot stall the
 handler, and the queued context still reaches the agent.
@@ -2896,8 +2896,9 @@ checkout with its parent on `PYTHONPATH`:
 PYTHONPATH=.. python -c "import unittest; loader = unittest.TestLoader(); suite = loader.discover('tests'); print('Collected:', suite.countTestCases()); print('Discovery errors:', len(loader.errors)); [print(error) for error in loader.errors]"
 ```
 
-Discovery currently collects 1,849 cases. A successful collection is not a
-test run: run the full suite below and check its result and skips as well.
+Discovery can collect more than the baseline as tests are added. A successful
+collection is not a test run: run the full suite below and check its result
+and skips as well.
 On Windows PowerShell, set `$env:PYTHONPATH` to the checkout's parent before
 running the same Python command.
 

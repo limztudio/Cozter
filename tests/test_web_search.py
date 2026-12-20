@@ -183,7 +183,7 @@ class WebSearchToolTests(unittest.TestCase):
         self.assertTrue(result.startswith("Search failed:"))
         self.assertEqual(result.count("down"), 2)
 
-    def test_empty_pages_with_200_report_no_results(self) -> None:
+    def test_empty_pages_with_200_report_uncertain_results(self) -> None:
         net = _FakeNet(
             (200, b"<html><body></body></html>"),
             (200, b"<html><body></body></html>"),
@@ -191,7 +191,8 @@ class WebSearchToolTests(unittest.TestCase):
             (200, b""),
         )
         result = _run_search(net, query="anything")
-        self.assertEqual(result, "No search results found.")
+        self.assertIn("no parseable results", result)
+        self.assertIn("incomplete", result)
 
     def test_max_results_bounds_output(self) -> None:
         body = _HTML_BODY.replace(
@@ -214,6 +215,22 @@ class WebSearchToolTests(unittest.TestCase):
         result = _run_search(net, query="anything")
         self.assertIn("parser scan capped", result)
         self.assertIn("PARTIAL + remainder", result)
+
+    def test_capped_empty_frontend_does_not_hide_other_frontend_results(self) -> None:
+        anchors = "".join(
+            f'<a href="//duckduckgo.com/nope{i}">x</a>' for i in range(250)
+        ).encode()
+
+        @asynccontextmanager
+        async def frontend(url: str):
+            if "html.duckduckgo.com" in url:
+                yield _WebSearchResponse(200, anchors)
+            else:
+                await asyncio.sleep(0.05)
+                yield _WebSearchResponse(200, _LITE_BODY.encode())
+
+        result = _run_search(frontend, query="anything")
+        self.assertIn("Lite One", result)
 
 
 if __name__ == "__main__":

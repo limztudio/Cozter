@@ -209,10 +209,10 @@ class GitInfoTool(AgentTool):
             return argv + ["stash", "list"]
         if action == "show":
             revision = cls._revision_arg(args)
-            return argv + [
-                "show", "--no-ext-diff", "--no-textconv", "--stat",
-                "--oneline", revision,
-            ]
+            tail = ["show", "--no-ext-diff", "--no-textconv"]
+            if args.get("patch") is not True:
+                tail.append("--stat")
+            return argv + tail + ["--oneline", revision]
         pathspec = args.get("path")
         if not isinstance(pathspec, str) or not pathspec.strip():
             raise ValueError("'blame' needs 'path' (a workspace file)")

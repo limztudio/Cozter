@@ -25,7 +25,7 @@ from .base import (
     executable_command, fresh_model_catalog,
     record_backend_error, save_native_launch_state, summarize_cli_tool, truncate_status_text,
 )
-from ..utils import is_path_within, terminate_windows_process_tree
+from ..utils import is_path_within, settle_task, terminate_windows_process_tree
 
 if TYPE_CHECKING:
     from .. import execution_state
@@ -422,13 +422,19 @@ class CopilotBackend(Backend):
         for image_path in image_paths:
             command += ["--attachment", image_path]
 
-        isolated_home = (
-            native_home if native_home is not None
-            else await asyncio.to_thread(_create_isolated_copilot_home)
-        )
+        if native_home is not None:
+            isolated_home = native_home
+        else:
+            preparation = asyncio.create_task(asyncio.to_thread(_create_isolated_copilot_home))
+            try:
+                isolated_home = await settle_task(preparation)
+            except asyncio.CancelledError:
+                if not preparation.cancelled() and preparation.exception() is None:
+                    _remove_isolated_copilot_home(preparation.result())
+                raise
         private_home = isolated_home if native_home is None else None
-        await save_native_launch_state(record, native_id, native_home="copilot-home")
         try:
+            await save_native_launch_state(record, native_id, native_home="copilot-home")
             environment = os.environ.copy()
             _preserve_personal_skill_roots(environment)
             environment["COPILOT_HOME"] = isolated_home

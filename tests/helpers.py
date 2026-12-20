@@ -175,8 +175,10 @@ def process_is_running(pid: int) -> bool:
     # A reparented zombie can't mutate; kill(0) suffices off Linux.
     try:
         with open(f"/proc/{pid}/stat", encoding="utf-8") as file_handle:
-            parts = file_handle.read().split()
-            return len(parts) <= 2 or parts[2] != "Z"
+            text = file_handle.read()
+            end = text.rfind(")")
+            fields = text[end + 1:].split() if end >= 0 else []
+            return not fields or fields[0] != "Z"
     except OSError:
         return True
 

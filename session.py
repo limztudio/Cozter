@@ -448,7 +448,7 @@ def is_default_name(name: str | None) -> bool:
     parts = rest.split("-")
     return (
         len(parts) == 3
-        and len(parts[0]) == 4
+        and tuple(map(len, parts)) == (4, 2, 2)
         and all(part.isdigit() for part in parts)
     )
 

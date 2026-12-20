@@ -697,6 +697,32 @@ class PluginLoadingTests(unittest.TestCase):
 
 
 class DiscoveryToolTests(unittest.TestCase):
+    def test_grep_reports_when_large_file_was_skipped(self) -> None:
+        async def run() -> None:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                with open(os.path.join(temp_dir, "large.txt"), "w", encoding="utf-8") as handle:
+                    handle.write("needle" + "x" * 1_000_000)
+                result = await GrepTool().run(temp_dir, {"pattern": "needle"})
+                self.assertIn("Search incomplete", result)
+                self.assertIn("too large", result)
+
+        asyncio.run(run())
+
+    def test_grep_skipped_file_notice_keeps_full_paging_footer(self) -> None:
+        async def run() -> None:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                with open(os.path.join(temp_dir, "a-large.txt"), "w", encoding="utf-8") as handle:
+                    handle.write("x" * 1_000_001)
+                with open(os.path.join(temp_dir, "b-matches.txt"), "w", encoding="utf-8") as handle:
+                    handle.write(("needle " + "x" * 190 + "\n") * 200)
+                result = await GrepTool().run(temp_dir, {"pattern": "needle", "max_results": 200})
+                self.assertLessEqual(len(result), 32768)
+                self.assertIn("More matches remain", result)
+                self.assertIn("offset=", result)
+                self.assertIn("Search incomplete", result)
+
+        asyncio.run(run())
+
     def test_grep_read_stays_bounded_when_a_file_grows_after_stat(self) -> None:
         reader = mock.mock_open(read_data=b"needle" * 3)
         metadata = SimpleNamespace(st_mode=stat.S_IFREG, st_size=0)

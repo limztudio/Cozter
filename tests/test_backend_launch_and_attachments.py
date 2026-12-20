@@ -4,10 +4,11 @@ import asyncio
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
-from Cozter.backends_agent import claude_code, grok, _openai_agent as openai_agent
+from Cozter.backends_agent import claude_code, copilot, grok, _openai_agent as openai_agent
 from Cozter import process_launch
 from Cozter import utils
 from Cozter.tests.helpers import OfflineHttpBackend
@@ -30,6 +31,40 @@ class HttpAttachmentMarkerTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CapturedLaunchCancellationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancelled_temporary_resource_creation_removes_completed_resource(self):
+        for module, backend, creator, directory in (
+            (grok, grok.GrokBackend(), "_write_prompt_file", False),
+            (copilot, copilot.CopilotBackend(), "_create_isolated_copilot_home", True),
+        ):
+            with self.subTest(backend=backend.name), tempfile.TemporaryDirectory() as root:
+                started, release = threading.Event(), threading.Event()
+                path = os.path.join(root, "temporary")
+
+                def create(*args, **kwargs):
+                    started.set()
+                    if not release.wait(5):
+                        raise TimeoutError("creation did not resume")
+                    if directory:
+                        os.mkdir(path)
+                    else:
+                        with open(path, "w", encoding="utf-8") as handle:
+                            handle.write("private prompt")
+                    return path
+
+                with mock.patch.object(module, creator, side_effect=create):
+                    task = asyncio.create_task(backend.launch(root, "prompt", None, "deny", compaction=True))
+                    try:
+                        self.assertTrue(await asyncio.to_thread(started.wait, 3))
+                        task.cancel()
+                        await asyncio.sleep(0)
+                        release.set()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await task
+                        self.assertFalse(os.path.exists(path))
+                    finally:
+                        release.set()
+                        await asyncio.gather(task, return_exceptions=True)
+
     async def test_cancelled_captured_creation_reaps_process_before_return(self):
         original = process_launch.create_piped_subprocess
         started, release = asyncio.Event(), asyncio.Event()

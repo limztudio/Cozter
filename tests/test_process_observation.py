@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 from Cozter import process_observation as observation
+from Cozter.tests.helpers import process_is_running
 
 
 def sample(pid: int, parent: int, *, started: int | None = None, cpu: float | None = 1.0,
@@ -19,6 +20,10 @@ def sample(pid: int, parent: int, *, started: int | None = None, cpu: float | No
 
 
 class ProcessObservationTests(unittest.TestCase):
+    def test_zombie_with_spaces_in_process_name_is_not_running(self) -> None:
+        with mock.patch("os.kill"), mock.patch("builtins.open", mock.mock_open(read_data="42 (name with spaces) Z 1")):
+            self.assertFalse(process_is_running(42))
+
     @contextmanager
     def fixture(self, samples, *, errors=None):
         table = {pid: (value.parent_pid, value.name) for pid, value in samples.items()}
