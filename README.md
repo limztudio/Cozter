@@ -17,9 +17,9 @@ works across every backend.
   internal model calls, including Flexible workers. Cozter samples owned process
   identities, descendants, I/O and real output every 30 seconds. After five minutes
   without useful progress it asks the configured summary model to inspect local
-  source and logs with read-only tools. A confirmed hang stops and reaps that owned
-  invocation, returns its evidence to the original worker and continues the same
-  job so the worker can repair the cause. Native workers resume their existing
+  source and logs with read-only tools. For a confirmed hang, Cozter attempts to
+  stop the owned invocation, returns its evidence to the original worker and
+  continues the same job so the worker can repair the cause. Native workers resume their existing
   session. CPU usage alone does not establish progress or a hang. Work that is
   progressing has no runtime deadline; inconclusive or unavailable diagnosis is
   retried after a cooldown. A costly, cancellable builtin grep can instead return
@@ -849,13 +849,15 @@ same directory through `.`, `..`, a trailing slash, or a symlink therefore
 uses the same sessions, settings, recent-workspace entry, and per-workspace
 turn locks rather than creating parallel state for path aliases.
 
-Cozter also keeps its runtime state physically inside that canonical
-workspace. When opening or using a workspace, it refuses a `.cozter`
+Cozter checks that its runtime state stays inside the canonical workspace.
+When opening or using a workspace, it refuses a `.cozter`
 directory—or an existing state component such as `sessions/`, `uploads/`, or
 `generated_images/`—that resolves through a symlink outside the workspace.
 Creating a nested state directory such as `uploads/` or `generated_images/`
 goes through `ensure_workspace_state_dir()`, which re-resolves the path after
-`makedirs` so a symlink planted during creation cannot escape.
+`makedirs` and rejects a path that then resolves outside the workspace. This
+check can detect a concurrent path swap after creation; it cannot undo any
+outside side effect of the creation itself.
 Symlinks whose resolved targets remain inside the workspace continue to work.
 
 Foreground agent turns for one workspace are serialized, including turns from
@@ -1894,10 +1896,11 @@ Hydrogen, orchestrator, and Claude 5.5 variants (plus Enterprise Argon/Flash whe
 `gemini-4-neon-high` for Flexible's `high` tier) and Hydrogen (`low`/`mid`
 tiers), while `gemini-4-argon` retains 1M context metadata for Enterprise catalogs.
 The fallback catalog mirrors the 20 Neon, Carbon, Hydrogen, orchestrator, and Claude 5.5
-IDs returned by `agy models` after Argon, Gemini 3.8 Flash, and GPT-OSS left the standard catalog. Cozter sends one framed
-JSON prompt through file-backed stdin, captures the CLI-assigned conversation
-UUID, and resumes only that UUID with `--conversation`. The same session can
-be opened in native `agy --conversation <UUID>` from its workspace. Direct
+IDs returned by `agy models` after Argon, Gemini 3.8 Flash, and GPT-OSS left
+the standard catalog. For a new session, Cozter sends a framed JSON prompt
+through file-backed stdin and captures the CLI-assigned conversation UUID. It
+resumes only that UUID with `--conversation`, using a pipe for the resumed
+prompt after startup identity verification. The same session can be opened in native `agy --conversation <UUID>` from its workspace. Direct
 turns and Flexible owners reuse the existing native history receipts, sending
 only conversation content that the native session has not received.
 Before a resumed prompt is delivered, Cozter verifies the CLI's startup UUID.
@@ -2263,21 +2266,21 @@ Cozter/
 
 ## Process and tool safety
 
-Cozter owns the lifetime of every backend process it starts. User-facing
-turns drain stderr concurrently with streamed JSON events, and every exit
-path — normal completion, cancellation, an injected restart, event-parse
-failure, or chat-delivery failure — reaps the child process and its drain
-tasks. This prevents a failed callback or `/stop` from leaving an agent CLI
-running in the background. CLI prompts supplied through stdin use an OS-managed
+Cozter manages the lifetime of backend processes it starts. User-facing
+turns drain stderr concurrently with streamed JSON events, and cleanup runs
+on normal completion, cancellation, an injected restart, event-parse failure,
+or chat-delivery failure. Cleanup attempts to terminate the process tree and
+wait for the child; if it does not exit within the bounded wait, Cozter logs
+a warning. Most CLI prompts supplied through stdin use an OS-managed
 temporary file, so launch returns without waiting for the CLI to consume the
 prompt before its output readers can start. This avoids a startup deadlock when
 a CLI writes more output than its pipes can hold before reading its input.
 The child receives the same UTF-8 bytes and EOF; the temporary backing disappears
 when its handles close. If launch is cancelled while the OS is creating the
 process, Cozter keeps the temporary input alive until creation settles and
-reaps any child before returning cancellation, including repeated cancellation
-requests. Noninteractive Git, update, package-install, and CLI model-catalog
-commands use closed stdin so they cannot contend with the terminal's input
+attempts to terminate and wait for any child before returning cancellation,
+including repeated cancellation requests. Noninteractive Git, update,
+package-install, and CLI model-catalog commands use closed stdin so they cannot contend with the terminal's input
 reader or consume the next chat command. Copilot's ACP catalog handshake instead
 owns a dedicated protocol pipe. Shell commands also watch process exit independently
 of output EOF: after the shell exits, they allow one second to drain buffered
@@ -2295,7 +2298,7 @@ summaries (paths, args, stderr previews, calculator/git/notes/http plugin
 statuses) clip with a visible marker instead of a silent cut. Backends that
 stage temporary launch resources (Grok's prompt file or a stateless Copilot
 home) remember that path by process-object identity and delete it in
-`cleanup_process` after the child is reaped. Conversation-owned Copilot homes
+`cleanup_process` during teardown. Conversation-owned Copilot homes
 survive process cleanup and are removed only with their Cozter conversation.
 
 Attachment, background-request, and saved-upload markers use forward scans
@@ -2308,7 +2311,7 @@ Internal LLM jobs (routing, session titling, compaction, and colony
 consolidation) all go through `utils.run_internal_backend()`. The shared
 runner imposes no deadline on these jobs. A low-level caller that explicitly
 requests a positive operation timeout applies it to startup and response
-together. The runner consumes stdout and stderr without pipe deadlocks, kills
+together. The runner consumes stdout and stderr concurrently, attempts to terminate
 cancelled children, and logs stderr when a backend exits without an assistant
 response. Streamed
 backend events retain an already-buffered final backlog, including when chat
@@ -2350,17 +2353,19 @@ blocks new detached notifications until that cleanup ends. Incoming work can
 then enter the queue in order without being removed by the earlier cancellation.
 
 When permitted to run, an `apply_patch` create patch uses an atomic
-no-clobber link where the filesystem supports it, with an exclusive-create fallback: it cannot
-overwrite a file another writer creates concurrently, and a failed preparation
-leaves no partial target. New patch-created files use normal file-creation
+no-clobber link where the filesystem supports it, with an exclusive-create
+fallback. Neither overwrites an existing destination. The fallback writes into
+the reserved destination, so readers can see partial data and cleanup after a
+failed write is best effort. New patch-created files use normal file-creation
 permissions (subject to the process umask); a delete patch must match the
 current file and remove all of its content before the file is unlinked. Failed
 hunks leave the target in place. Files in a multi-file patch are applied
 independently: an I/O failure is reported against its target while earlier
 outcomes remain visible and the remaining files are still attempted.
 In `auto` and `confirm` modes, each built-in file path is checked lexically and
-after resolution, so an existing symlink cannot escape the workspace. Content
-tools follow a safe in-workspace final symlink; `delete_file` and `move_file`
+after resolution to reject existing symlinks that point outside the workspace.
+These checks do not prevent a concurrent path swap between checking and use.
+Content tools follow a safe in-workspace final symlink; `delete_file` and `move_file`
 instead operate on that final link itself, while still rejecting a link that
 resolves outside the workspace. `full` mode permits outside paths subject to
 operating system permissions.
@@ -2390,11 +2395,11 @@ preserved.
 but refuses to move a directory into its own subtree. `copy_file` stages
 through a same-directory temporary copy (creating a missing destination
 parent first), fsyncs through a read-write handle so Windows Python builds
-that reject read-only syncs still persist the bytes, then atomically
-publishes a new destination
-(with an exclusive-create fallback where hard links are unavailable), so a
-concurrent file or symlink can never be overwritten. `move_file` publishes
-regular files and symlinks without clobbering a late destination, then removes
+that reject read-only syncs still persist the bytes. It publishes the new
+destination atomically with a hard link when available. Its exclusive-create
+fallback prevents overwrites but writes the destination incrementally, so
+readers can observe partial data; cleanup after failure is best effort.
+`move_file` publishes regular files and symlinks without clobbering a late destination, then removes
 the source only after that publication is safe; if that final removal cannot
 be completed, it rolls back only the target it created. For directories and
 other non-file paths, it uses the OS's no-replace rename primitive and fails
