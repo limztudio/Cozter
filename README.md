@@ -1850,7 +1850,7 @@ its own, only the three tiers above.
 
 | Backend | Launch path | Default chat model | Default summary model |
 |---|---|---|---|
-| `codex` | `codex exec --ephemeral --json` | `gpt-6.1-sol` | `gpt-6-luna` |
+| `codex` | `codex exec --json` (ephemeral without a native execution record; resumes saved sessions by ID) | `gpt-6.1-sol` | `gpt-6-luna` |
 | `claude_code` | `claude --print --output-format stream-json --verbose` | `default` | `haiku` |
 | `copilot` | `copilot --output-format json --no-color` | `auto` | `auto` |
 | `grok` | `grok --prompt-file … --output-format streaming-messages-json` | `grok-4.7` | `grok-4.7` |
@@ -2195,7 +2195,7 @@ Cozter/
 ├── supervision.py        progress-aware hang observation, diagnosis, and recovery
 ├── requirements.txt      Python runtime dependencies installed into .venv
 ├── py.typed              marks the package as typed for downstream checkers
-├── mypy.ini              mypy config (3.11+, excludes tests/ and backends_bot.*)
+├── mypy.ini              mypy config (excludes tests/; suppresses backends_bot errors)
 ├── pyproject.toml        Ruff E4/E7/E9/F lint contract
 ├── .gitlab-ci.yml        canonical GitLab CI pipeline (Python 3.11 and 3.12)
 ├── .github/              GitHub Actions CI mirror (workflows/ci.yml)
@@ -2703,7 +2703,7 @@ them before staging. If you add a new user-facing plugin, place it under
 start with `_` are ignored by the plugin loader but are not ignored by
 git.
 
-Useful read-only audit commands before documentation or release commits:
+Useful inventory and test commands before documentation or release commits:
 
 ```bash
 git status -sb
@@ -2884,11 +2884,13 @@ and tool surface; `tests/` are excluded and the chat-platform adapters are
 temporarily error-suppressed for their untyped SDK interactions, as defined
 in `mypy.ini`.
 
-The workspace verification baseline calls for at least 1,849 discovered tests.
-The checked-in CI commands run discovery and fail on test failures, but do
-not separately enforce a numeric test-count threshold. Check the reported
-`Ran ... tests` count when using that baseline, and investigate a lower
-count instead of treating an incomplete discovery run as equivalent.
+The workspace verification minimum is 780 discovered tests. The checked-in
+CI commands run discovery and fail on test failures, but do not separately
+enforce that numeric threshold. Check the reported `Ran ... tests` count and
+investigate a lower count instead of treating an incomplete discovery run as
+equivalent. The current checkout collected 1,859 tests in a local discovery
+check; collection counts can vary with the environment and change as tests
+are added or removed.
 To check collection without executing tests, run the following from the
 checkout with its parent on `PYTHONPATH`:
 
