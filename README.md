@@ -47,14 +47,12 @@ works across every backend.
     `low` / `mid` / `high`, and can request focused read-only advice from
     other tiers. Tiers can straddle backends. The owner retains the whole job
     and its native conversation through edits, verification, and follow-ups.
-    Whole-scope (`all`/`entire`/`every`/`whole`) and doc-following requests
-    retain every item/rule with verifiable done-criteria;
-    build/verify requests keep target enumeration, canonical build/test,
-    full-log inspection, repairs, rechecks, and runtime verification together
-    with that owner for every target or related target group, with full-log
-    evidence (commands + exit codes + error/warning counts). Existing saved
-    multi-worker plans keep their original queue. Bounded reports retain an
-    explicit preview marker and require verification evidence before claiming done
+    Owner instructions call for complete item/rule coverage on whole-scope
+    and doc-following requests, and for target enumeration, canonical checks,
+    full-log inspection, repairs, and evidence on build/verify requests.
+    Existing saved multi-worker plans keep their original queue. Bounded
+    reports carry an explicit preview marker; the model is instructed to
+    require verification evidence before claiming completion
   - `codex` — OpenAI's CLI (`codex exec`)
   - `claude_code` — Anthropic's CLI (`claude --print`)
   - `copilot` — GitHub's CLI
@@ -66,7 +64,7 @@ works across every backend.
   - `zai` — Z.ai's cloud API (Zhipu GLM models: `glm-5.4`, `glm-5.3`, `glm-5.3-flash`,
     `glm-5.3-flashx`, `glm-5.3-flashx-legal`, `glm-5.2`, `glm-5v-turbo`, `glm-5.1`, `glm-5`, `glm-4.7` family,
     `glm-4.6`/`glm-4.6v`/`glm-4.5` variants including `glm-4.5-air`
-    (the default summary model), plus documented Coding Plan `[1m]` pins);
+    (the default summary model), plus Coding Plan fallback `[1m]` pins);
     OpenAI-compatible,
     so it shares the in-process loop — set `zai_api_key` in config
   - `meta` — Meta's Model API (Muse Wonder, Ember, and Spark models: `muse-wonder-1.0`, `muse-ember-1.1`, `muse-ember-1.0`, `muse-spark-1.3`,
@@ -144,10 +142,10 @@ git clone https://gitlab.com/mgneh/cozter.git Cozter
 python -m Cozter --cli
 ```
 
-GitLab (`git@gitlab.com:mgneh/cozter.git`) is the canonical upstream. GitHub
-(`github.com/limztudio/Cozter`) is a mirror; clone and pull from GitLab to
-stay current. Maintainers who publish to a mirror should check
-`git remote -v` before pushing, since a checkout may use a separate push URL.
+The project is available on GitLab (`git@gitlab.com:mgneh/cozter.git`) and
+GitHub (`github.com/limztudio/Cozter`). Their branches may be out of sync;
+check the relevant remote and branch before pulling or publishing.
+Use `git remote -v` to inspect fetch and push URLs, which can differ.
 Keep the checkout directory named `Cozter` (with a capital `C`): the launcher,
 updater, and CI import the source tree as that package rather than as an
 installed distribution.
@@ -597,7 +595,9 @@ default so the API key is never sent over cleartext HTTP.
 GLM Coding Plan users can instead set it to
 `https://api.z.ai/api/coding/paas/v4`. The normal endpoint's fallback already
 includes `glm-5.4`, `glm-5.3`, and multimodal `glm-5.3-flash`/`glm-5.3-flashx`/`glm-5.3-flashx-legal`; the Coding Plan fallback
-omits standard-only FlashX variants and offers the documented `glm-5.4[1m]`, `glm-5.3[1m]`, and `glm-5.3-flash[1m]` pins.
+omits standard-only FlashX variants and offers `glm-5.4[1m]`, `glm-5.3[1m]`,
+and `glm-5.3-flash[1m]` fallback IDs. Z.ai documents these suffixes for Claude
+Code; check availability on the OpenAI-compatible endpoint for your account.
 `meta_api_key` enables the `meta` backend (Meta Model API — Muse Wonder, Ember, and Spark).
 Get one from the Meta Model API developer console and paste it here (the
 docs also expose it as a `MODEL_API_KEY` environment variable). The backend
@@ -698,8 +698,10 @@ normal best-effort path because chat-file uploads do not have a safe
 idempotency key: texts (and the usage footer) send synchronously first,
 then pictures upload in a per-chat background chain, so the turn returns
 as soon as texts are out and the next queued turn's agent work overlaps
-the uploads; the next reply's texts wait for the earlier tail first,
-preserving order without blocking agent work. CLI mode likewise restores persisted queues and staged final text after restart.
+the uploads; the next reply's texts wait up to five seconds for earlier
+uploads before continuing. Attachment batches remain ordered without
+blocking agent work. CLI mode likewise restores persisted queues and staged
+final text after restart.
 
 For Signal, `signal-cli` must already be installed, registered, and
 running as a JSON-RPC daemon. Each invite URL in `signal_group_urls` is
@@ -1099,8 +1101,8 @@ list of available commands (`/agent /bg /cancel /pause …`), so the valid names
 are visible without guessing.
 
 `/pause` holds queue drain, scheduled prompts, prerequisite retries and staged
-deliveries for that user, and freezes a live turn in place without
-discarding its queued work. Commands such as `/open` and their input prompts
+deliveries for that user. It cancels an active turn and requeues its entry
+for resumption. Commands such as `/open` and their input prompts
 leave the hold in place. A new task message or file resumes the held work
 and runs the new task. A bare resume word (`resume`, `resumed`, `continue`, `proceed`,
 `unpause`, `go on`) or an attachment without a task caption only wakes the
@@ -1724,10 +1726,11 @@ tiers still inherit their existing workspace effort.
 
 Defaults put all three tiers on `codex` (`gpt-6-luna` / `gpt-6-sol` /
 `gpt-6.1-sol`), with `gpt-6.1-sol` for chat and `gpt-6-luna` for summaries.
-These defaults follow the [current Codex model guidance](https://developers.openai.com/codex/models)
-and the installed CLI catalog (verified 2026-12-14 against codex-cli 0.177.3
+These are Cozter's configured defaults, not a promise that they match the
+[latest Codex model guidance](https://developers.openai.com/codex/models).
+The installed CLI catalog was checked on 2026-12-14 against codex-cli 0.177.3
 and grok 1.0.70; codex's hidden `gpt-5.6-sol` and `gpt-5.6-terra` and Claude's
-retired `claude-sonnet-4-5` are excluded from the curated pickers).
+retired `claude-sonnet-4-5` are excluded from the curated pickers.
 Model access depends on the account and client; select an available model on
 older or company-managed installations. Existing saved model choices are retained. Pointing a
 tier at another agent picks that agent's cheap/mid/strong models
@@ -1760,21 +1763,17 @@ planner already wrote one. Because tiers may use different
 backends, a single request can
 also be sent to multiple configured providers. Select a direct backend when a
 single-provider path or more predictable request cost is important.
-The merge step checks every plan item against the reports before claiming
-done: partial, missing, or failed reports force a PARTIAL + remainder answer.
-A truncated report remains a preview; an omitted middle alone does not prove
-unfinished work. Completion still requires retained scope and verification
-evidence, and missing evidence forces PARTIAL + remainder. Doc/standard
-requests are never accepted from first/last-few coverage alone.
-Build/verify requests are claimed clean only when every report lists its
-commands + exit codes + error/warning counts from full (not preview) logs
-with no unexpected failures remaining; expected negative-path diagnostics,
-test names, platform skips, and historical entries are classified separately.
-Missing evidence means PARTIAL + remainder.
-Workers reuse verified build and test evidence when the relevant inputs and
-environment remain unchanged, and rerun checks invalidated by later changes.
-They use the project's supported parallel jobs for independent compilation or
-tests, but serialize configure/build commands sharing generated dependency state.
+The merge model is instructed to check every plan item against the reports,
+and to report PARTIAL + remainder for missing, partial, or failed work. A
+truncated report is a preview; an omitted middle alone does not prove work is
+unfinished. The instructions require retained scope and verification evidence,
+full doc/standard coverage, and, for build/verify requests, commands, exit codes
+and error/warning counts from full logs. Expected negative-path diagnostics,
+test names, platform skips, and historical entries should be classified separately.
+Workers are instructed to reuse still-valid verification evidence and rerun
+invalidated checks, use supported parallel jobs for independent compilation or
+tests, and serialize builds sharing generated dependency state. These are model
+instructions, not a deterministic validator of report coverage or evidence.
 Each attempt also runs a continue-judge loop (up to 3 immediate follow-ups).
 For Flexible owners, judge follow-ups escalate the owner's tier only when the
 same judge follow-up scope repeats or when the 3-round immediate limit is
@@ -1873,9 +1872,10 @@ Claude Code has no safe non-interactive account catalog, so it keeps
 a curated list that `extra_models` can extend. Its picker offers standard
 aliases, `sonnet[1m]`/`opus[1m]`, and curated Fable, Haiku, Sonnet, and Opus
 version pins. The [Claude model guide](https://code.claude.com/docs/en/model-config)
-documents native 1M context for Fable 5.2/5.1/5, Mythos 5.2/5.1/5/Preview, Opus 4.7+, Sonnet 5+, and
-Haiku 5.5; Cozter also recognizes those Mythos pins in capability and 1M context-window
-lookups when configured via `extra_models` or saved settings.
+documents native 1M context for Fable 5.2/5.1/5, Opus 4.7+, Sonnet 5+, and
+Haiku 5.5. Cozter's metadata also recognizes Mythos 5.2/5.1/5/Preview in
+capability and 1M context-window lookups when configured via `extra_models`
+or saved settings; check provider availability before relying on those pins.
 Native 1M pins use full capacity without redundant `[1m]` choices;
 Opus/Sonnet 4.6 retain explicit long-context choices. `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`
 caps recognized long-context models at 200K. Bare aliases remain capacity-unknown;
@@ -2010,8 +2010,11 @@ agent-capable fallback, including text-compatible multimodal models such as
 `glm-5v-turbo`, `glm-4.6v`, and `glm-4.5v`, if the account cannot be queried.
 The normal Z.ai fallback includes `glm-5.4`, the general endpoint's default
 `glm-5.3` model, and multimodal `glm-5.3-flash`/`glm-5.3-flashx`/`glm-5.3-flashx-legal`. A Coding Plan base URL
-omits FlashX variants from its fallback and surfaces `glm-5.4[1m]`, `glm-5.3[1m]`, and `glm-5.3-flash[1m]`, following
-the [GLM-5.4](https://docs.z.ai/devpack/latest-model) and [Flash/FlashX](https://docs.z.ai/guides/vlm/glm-5.3-flash) guides. Cozter maps `/effort` for
+omits FlashX variants from its fallback and surfaces `glm-5.4[1m]`, `glm-5.3[1m]`, and `glm-5.3-flash[1m]`. The
+[GLM-5.4 guide](https://docs.z.ai/devpack/latest-model) documents these suffixes
+for Claude Code, but does not establish their availability on Cozter's
+OpenAI-compatible endpoint. Check your account before relying on them. See also
+the [Flash/FlashX guide](https://docs.z.ai/guides/vlm/glm-5.3-flash). Cozter maps `/effort` for
 GLM-5.4, GLM-5.3, Flash/FlashX, and their Coding Plan `[1m]` variants to Z.ai's supported `low` / `high` / `max` reasoning levels (normalizing the `[1m]` suffix internally for capability lookups while sending the selected model ID in requests), preserves
 their opaque reasoning state between tool calls, and enables their documented
 tool-call streaming.
