@@ -138,7 +138,7 @@ directory. For the CI-covered path, first confirm that `python` is Python
 3.11 or 3.12 (`python --version`):
 
 ```bash
-git clone https://gitlab.com/mgneh/cozter.git Cozter
+git clone https://github.com/limztudio/Cozter.git Cozter
 python -m Cozter --cli
 ```
 
@@ -180,10 +180,13 @@ python -m Cozter
 # fill in tokens and run again
 ```
 
-On startup, Cozter creates or re-execs through a project-local `.venv` when
-needed. It installs `requirements.txt` only when a required runtime module is
-missing or its installed version falls outside the declared requirement; an
-update that changes the requirements installs them before restart.
+When launched outside a virtual environment, Cozter creates or re-execs
+through a project-local `.venv`. If Python is already in a virtual environment,
+Cozter keeps using it, including one outside the checkout. It installs
+`requirements.txt` into the active environment only when a required runtime
+module is missing or its installed version falls outside the declared
+requirement; an update that changes the requirements installs them before
+restart.
 An inherited `COZTER_VENV_REEXEC` marker cannot bypass this check when a shell
 tool launches system Python; the interpreter must actually be inside a venv.
 
@@ -275,7 +278,7 @@ limits from it. Daemon mode (`python -m Cozter` without `--cli`) validates
   `zai` backend, or Meta Model API credentials for the `meta` backend
 - Python package dependencies from `requirements.txt`:
   `python-telegram-bot`, `slack-bolt`, and `aiohttp`. The
-  launcher bootstraps them into the project-local `.venv` when required
+  launcher bootstraps them into the active virtual environment when required
   runtime modules are missing or an installed version falls outside the
   declared requirement; normal starts do not invoke pip. The declared ranges
   keep each integration on a reviewed major-release line
@@ -1206,9 +1209,11 @@ notices time out after four seconds so a slow chat connection cannot hold
 the scheduler or agent indefinitely. They run autonomously and can
 not overtake an unfinished job that is waiting for a collaborative
 `[[await]]` answer. A separate answer pause armed after delivery of a completed
-reply holds normal chat entries, but scheduled entries may still run. CLI mode
-accepts `/reserve` and restores persisted queued turns after a restart, though it
-does not run the background scheduler loop.
+reply holds normal chat entries, but scheduled entries may still run. If normal
+messages are already queued when the reply is delivered, Cozter skips that
+answer pause and drains the backlog. CLI mode accepts `/reserve` and restores
+persisted queued turns after a restart, though it does not run the background
+scheduler loop.
 
 ## Files and attachments
 
@@ -1292,8 +1297,9 @@ explicit `[[attach: ...]]` marker. The workspace-only scan resolves image
 links and ignores a link whose final target is outside the workspace, so a
 trusted external artifact cannot become an automatic attachment merely by
 being linked into a workspace. Replies can end with
-`[[await]]` when the agent needs a user decision; the marker is stripped
-and that user's queued work pauses until the next message arrives.
+`[[await]]` when the agent needs a user decision; the marker is stripped.
+After a completed reply, new normal work pauses until the next message arrives,
+unless normal messages are already queued, in which case they drain instead.
 Texts (and the usage footer) send synchronously first; pictures then
 upload in a per-chat background chain, so the turn returns as soon as
 texts are out and the next queued turn's agent work overlaps the uploads.
@@ -2174,8 +2180,9 @@ workspace:
 
 - `collaborative` (default) — when a request is ambiguous or before a
   large, destructive, or hard-to-reverse action, the agent asks a short
-  question and ends with `[[await]]`, pausing the queue until you reply.
-  Small, reversible choices are made without asking. This is a
+  question and ends with `[[await]]`, normally pausing new queued work until
+  you reply. An already queued normal message skips the completed-reply
+  answer pause. Small, reversible choices are made without asking. This is a
   backend-agnostic prompt policy, so it steers every backend (codex,
   copilot, claude_code, grok, antigravity_cli, llama, meta, zai) the same
   way — not just the CLIs that ask on their own.
@@ -2199,12 +2206,12 @@ Cozter/
 ├── process_observation.py
 │                         cross-platform process tree, I/O, and descendant inspection
 ├── supervision.py        progress-aware hang observation, diagnosis, and recovery
-├── requirements.txt      Python runtime dependencies installed into .venv
+├── requirements.txt      Python runtime dependencies for the active venv
 ├── py.typed              marks the package as typed for downstream checkers
 ├── mypy.ini              mypy config (excludes tests/; suppresses backends_bot errors)
 ├── pyproject.toml        Ruff E4/E7/E9/F lint contract
 ├── .gitlab-ci.yml        canonical GitLab CI pipeline (Python 3.11 and 3.12)
-├── .github/              GitHub Actions CI mirror (workflows/ci.yml)
+├── .github/              GitHub Actions CI pipeline (workflows/ci.yml)
 ├── .gitignore            excludes runtime state, logs, skill bridges, and caches
 ├── run_cozter.ps1        Windows Task Scheduler supervisor launcher
 ├── README.md             repository guide, architecture, and source inventory
@@ -2687,7 +2694,7 @@ Do not commit these runtime artifacts:
 - `.config/config.json`, `.config/workspaces.json`,
   `.config/queue_<platform>.sqlite3`, `.config/reply_deliveries_<platform>.json`,
   `.config/queue_<platform>.json.migrated.*`, SQLite journal files,
-  and `.config/detached_tasks_<platform>.json`
+  `.config/signal_outbound.json`, and `.config/detached_tasks_<platform>.json`
   - local tokens, workspace selections, persisted pending messages, staged
   replies, and detached-task state. Platform IDs are sanitized for queue
   filenames, so a runtime key like `cli:local` becomes a filesystem-safe
@@ -2863,9 +2870,9 @@ are:
    bridging
 
 The CLI-backend files (`codex.py`, `claude_code.py`, `copilot.py`,
-`grok.py`, `antigravity_cli.py`) are thin: each defines `launch()`
-(build argv, spawn subprocess) and `parse_event()` (translate the
-CLI's JSONL events to `ChatEvent`s).
+`grok.py`, `antigravity_cli.py`) launch their CLIs and translate events to
+`ChatEvent`s. They also handle provider-specific behavior such as session
+management and model catalog discovery.
 
 ## Development checks
 
@@ -2886,19 +2893,18 @@ test children; they do not start configured chat services.
 CI runs the same three gates — `ruff check`, `mypy`, and the `unittest`
 suite — on Python 3.11 and 3.12 for pushes to `main` and merge requests /
 PRs. The canonical pipeline is
-`.gitlab-ci.yml` (GitLab CI, the primary remote); `.github/workflows/ci.yml`
-mirrors it on GitHub. mypy is enforced on the core runtime, agent backends,
+`.gitlab-ci.yml` (GitLab CI); `.github/workflows/ci.yml` runs corresponding
+gates on GitHub. Their discovery minimums differ, as described below. mypy is
+enforced on the core runtime, agent backends,
 and tool surface; `tests/` are excluded and the chat-platform adapters are
 temporarily error-suppressed for their untyped SDK interactions, as defined
 in `mypy.ini`.
 
-The workspace verification minimum is 780 discovered tests. The checked-in
-CI commands run discovery and fail on test failures, but do not separately
-enforce that numeric threshold. Check the reported `Ran ... tests` count and
-investigate a lower count instead of treating an incomplete discovery run as
-equivalent. The current checkout collected 1,859 tests in a local discovery
-check; collection counts can vary with the environment and change as tests
-are added or removed.
+Both pipelines run the suite and separately enforce a minimum discovery count:
+GitLab requires 780 tests, while GitHub requires 1,875. A local discovery
+check in this checkout collected 1,875 tests with no discovery errors; counts
+can vary with the environment and as tests are added or removed. Check the
+reported `Ran ... tests` count and investigate incomplete discovery.
 To check collection without executing tests, run the following from the
 checkout with its parent on `PYTHONPATH`:
 
@@ -2989,3 +2995,8 @@ results, and use a development shell with a clean import path. On POSIX the
 same check applies to inherited deployment paths; use `PYTHONPATH=..` inside
 a normally named checkout, or explicitly set it to the intentional import
 alias parent when following the GitLab symlink layout.
+
+## License and credits
+
+This checkout does not include a license or credits file, and `pyproject.toml`
+does not declare a license. Git history records contributors to the project.
