@@ -7,7 +7,6 @@ from Cozter import flexible
 
 class FlexiblePromptSectionsTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.request = "Request with [image attachment saved to: images/a.png]"
         self.plan = flexible.Plan("Inspect then repair", (
             flexible.Subtask("low", "inspect existing logs", read_only=True, independent=True),
             flexible.Subtask("high", "repair every confirmed finding"),

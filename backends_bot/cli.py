@@ -129,10 +129,7 @@ class CliBot(BotPlatform):
             while True:
                 try:
                     line = input()
-                except (EOFError, KeyboardInterrupt):
-                    _safe_post(None)
-                    return
-                except Exception:
+                except (Exception, KeyboardInterrupt):
                     _safe_post(None)
                     return
                 if not _safe_post(line):

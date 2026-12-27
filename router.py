@@ -38,20 +38,20 @@ def _build_session_block(data: dict) -> str:
     session_id = session_id if isinstance(session_id, str) else ""
     if not session_id:
         return ""
-    raw_name = data.get("name") if isinstance(data, dict) else None
+    raw_name = data.get("name")
     name = raw_name if isinstance(raw_name, str) and raw_name else session_id[:8]
     block = [
         f"id: {session_id}",
         f"name: {_truncate_router_text(name, ROUTER_PER_SESSION_CHARS)}",
     ]
-    summary = data.get("summary") if isinstance(data, dict) else None
+    summary = data.get("summary")
     if isinstance(summary, str) and summary:
         block.append(
             "summary: " + _truncate_router_text(
                 summary, ROUTER_PER_SESSION_CHARS,
             ),
         )
-    long_term = data.get("long_term") if isinstance(data, dict) else None
+    long_term = data.get("long_term")
     if isinstance(long_term, list):
         str_items = [item for item in long_term if isinstance(item, str) and item]
         items = [
