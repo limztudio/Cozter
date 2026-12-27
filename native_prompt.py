@@ -158,7 +158,7 @@ class NativePrompt:
             int(coordinate) for coordinate in (*previous_messages, *previous_sources)
             if isinstance(coordinate, str) and coordinate.isdigit()
         ]
-        max_known_coordinate = max(known_coordinates) if resumed and known_coordinates else None
+        max_known_coordinate = max(known_coordinates) if known_coordinates else None
         earlier_unseen = []
         unseen = []
         for coordinate, digest, text in self.messages:
