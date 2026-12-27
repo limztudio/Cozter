@@ -1002,12 +1002,10 @@ def _collect_new_attachment_images(
     copied: list[str] = []
     chosen = selection if selection is not None else _AutomaticImageSelection()
     excluded = exclude_sources or set()
-    seen_sources: set[str] = set()
     seen_destinations: set[str] = set()
     for source_path in ordered:
-        if source_path in excluded or source_path in seen_sources:
+        if source_path in excluded:
             continue
-        seen_sources.add(source_path)
         size = after[source_path][1]
         if len(copied) >= max_files or size > max_bytes - chosen.total_bytes:
             chosen.omitted_sources.add(source_path)
