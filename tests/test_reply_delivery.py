@@ -398,13 +398,11 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
                     super().__init__(workspace_path, fail_final=False)
                     self.files: list[str] = []
                     self.release_uploads = asyncio.Event()
-                    self.text_order: list[str] = []
 
                 async def send_text(
                     self, chat_id: str, text: str, *, rich: bool = False,
                 ) -> None:
                     self.sent.append(text)
-                    self.text_order.append(text)
                     return None
 
                 async def send_file(self, chat_id: str, path: str) -> None:

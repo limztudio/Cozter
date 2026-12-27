@@ -76,7 +76,6 @@ class PauseCommandTests(unittest.IsolatedAsyncioTestCase):
         message_queue = self.bot._ensure_message_queue(self.user_id)
         lock = self.bot._ensure_task_lock(self.user_id)
         started = asyncio.Event()
-        entered = asyncio.Event()
 
         async def fake_turn(*args, **kwargs):
             started.set()
@@ -87,7 +86,6 @@ class PauseCommandTests(unittest.IsolatedAsyncioTestCase):
             return True
 
         async def fake_checkpoint(*args, **kwargs):
-            entered.set()
             return True
 
         drain = asyncio.create_task(
