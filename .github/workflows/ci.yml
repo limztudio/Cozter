@@ -44,3 +44,6 @@ jobs:
 
       - name: Tests (unittest)
         run: PYTHONPATH="$PWD" python -m unittest discover -s Cozter/tests -v
+
+      - name: Enforce minimum test count
+        run: PYTHONPATH="$PWD" python -c 'import sys, unittest; n = unittest.defaultTestLoader.discover("Cozter/tests").countTestCases(); print(f"Discovered {n} tests (minimum 780)"); sys.exit(n < 780)'
