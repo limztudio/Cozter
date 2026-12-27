@@ -130,10 +130,7 @@ async def generate(
             )
             if len(summary_text) > summary_budget:
                 if summary_budget <= len(marker):
-                    clipped = (
-                        summary_text[:summary_budget - 1] + "…"
-                        if summary_budget > 0 else ""
-                    )
+                    clipped = summary_text[:summary_budget - 1] + "…"
                 else:
                     clipped = (
                         summary_text[:summary_budget - len(marker)] + marker
@@ -142,7 +139,7 @@ async def generate(
                 clipped = summary_text
             summary_block = f"{summary_prefix}{clipped}\n"
             parts.append(summary_block)
-            parts_length += (1 if parts_length else 0) + len(summary_block)
+            parts_length += len(summary_block)
     parts.append("Recent messages:")
     parts_length += (1 if parts_length else 0) + len("Recent messages:")
 
