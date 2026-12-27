@@ -3305,13 +3305,21 @@ class BotPlatform(ABC):
                 isinstance(message, str) for message in messages
             ):
                 continue
-            records.append({
+            normalized = {
                 "id": record["id"],
                 "user_id": record["user_id"],
                 "chat_id": record["chat_id"],
                 "messages": list(messages),
                 "awaiting": record.get("awaiting") is True,
-            })
+            }
+            paths = record.get("attachments")
+            root = record.get("workspace_path")
+            if isinstance(root, str) and root and isinstance(paths, list) and all(
+                isinstance(path, str) for path in paths
+            ):
+                normalized["workspace_path"] = root
+                normalized["attachments"] = list(paths)
+            records.append(normalized)
         return records
 
     async def _list_ledger_records(
@@ -3373,23 +3381,33 @@ class BotPlatform(ABC):
 
     def _reply_delivery_payload(
         self, workspace_path: str, result: agent.AgentResult,
-    ) -> tuple[list[str], bool]:
+    ) -> tuple[list[str], bool, list[str]]:
         """Collect text messages and ``[[await]]`` flag from *result* for delivery retry."""
         messages: list[str] = []
+        attachments: list[str] = []
+        seen: set[str] = set()
         awaiting = False
         for event in result.events:
-            if event.kind != "text":
+            if event.kind == "attachment":
+                source = agent.attachment_source_path(event.content, workspace_path)
+                paths = [source] if source is not None else []
+            elif event.kind == "text":
+                text, paths = agent.extract_attachment_sources(event.content, workspace_path)
+                text, event_awaiting = agent.extract_await(text)
+                awaiting = awaiting or event_awaiting
+                if text:
+                    messages.append(text)
+            else:
                 continue
-            text, _ = agent.extract_attachment_sources(event.content, workspace_path)
-            text, event_awaiting = agent.extract_await(text)
-            awaiting = awaiting or event_awaiting
-            if text:
-                messages.append(text)
+            for path in paths:
+                if path not in seen:
+                    attachments.append(path)
+                    seen.add(path)
         if result.usage and config.get_show_usage():
             footer = agent.format_usage(result.usage)
             if footer:
                 messages.append(footer)
-        return messages, awaiting
+        return messages, awaiting, attachments
 
     async def _stage_reply_delivery(
         self,
@@ -3402,7 +3420,7 @@ class BotPlatform(ABC):
         allow_await: bool,
     ) -> dict:
         """Persist a final text reply before any non-idempotent send."""
-        messages, awaiting = self._reply_delivery_payload(workspace_path, result)
+        messages, awaiting, attachments = self._reply_delivery_payload(workspace_path, result)
         awaiting = awaiting and allow_await
         def stage() -> tuple[dict, bool]:
             data = self._read_reply_deliveries_file()
@@ -3417,6 +3435,9 @@ class BotPlatform(ABC):
                 "messages": messages,
                 "awaiting": awaiting,
             }
+            if attachments:
+                record["workspace_path"] = workspace_path
+                record["attachments"] = attachments
             records.append(record)
             data["deliveries"] = records
             self._write_reply_deliveries_file(data)
@@ -3582,10 +3603,18 @@ class BotPlatform(ABC):
                         record["chat_id"], workspace_path, result, user_id=awaiting_user_id,
                     )
                 else:
-                    for text in record["messages"]:
-                        await self.send_text(
-                            record["chat_id"], text, rich=True,
+                    if record.get("attachments"):
+                        events = [agent.ChatEvent(kind="text", content=text) for text in record["messages"]]
+                        events.extend(agent.ChatEvent(kind="attachment", content=path) for path in record["attachments"])
+                        await self._send_result(
+                            record["chat_id"], record["workspace_path"],
+                            agent.AgentResult(events=events), user_id=record["user_id"], allow_await=False,
                         )
+                    else:
+                        for text in record["messages"]:
+                            await self.send_text(
+                                record["chat_id"], text, rich=True,
+                            )
                     if record["awaiting"]:
                         self._arm_awaiting_answer(record["user_id"])
             except asyncio.CancelledError:

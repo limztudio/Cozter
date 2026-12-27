@@ -31,6 +31,10 @@ def _request_only(prompt: NativePrompt, request: str) -> str:
 
 
 class NativePromptTests(unittest.IsolatedAsyncioTestCase):
+    async def test_history_snapshot_accepts_lone_surrogate(self) -> None:
+        data = {"messages": [_message("assistant", "before\ud800after")]}
+        self.assertEqual(native_prompt.history_snapshot(data), native_prompt.history_snapshot(data))
+
     async def asyncSetUp(self) -> None:
         self.workspace_path = self.enterContext(tempfile.TemporaryDirectory())
         self.execution = execution_state.Execution(self.workspace_path, "offline-prompt-job", "original")

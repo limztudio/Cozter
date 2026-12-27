@@ -16,6 +16,19 @@ from Cozter.agent_tools.html_scan import first_title_contents, iter_anchor_conte
 
 
 class WebHtmlScanTests(unittest.TestCase):
+    def test_ignores_decoy_tags_in_comments_scripts_and_attributes(self):
+        body = ('<!-- <title>fake</title><a href="https://fake.example/">Fake</a> -->'
+                '<script>"<title>fake</title><a href=\'https://fake.example/\'>Fake</a>"</script>'
+                '<div title="<a href=\'https://fake.example/\'>Fake</a>"></div>'
+                '<title>Real</title><a href="https://real.example/">Real</a>')
+        self.assertEqual(first_title_contents(body), "Real")
+        self.assertEqual(list(iter_anchor_contents(body)), [("https://real.example/", "Real")])
+        self.assertEqual(list(iter_anchor_contents(
+            '<title><a href="https://fake.example/">Fake</a></title>'
+            '<textarea><a href="https://fake.example/">Fake</a></textarea>'
+            '<a href="https://real.example/">Real</a >'
+        )), [("https://real.example/", "Real")])
+
     def test_title_keeps_case_entities_markup_and_quoted_greater_than(self):
         body = '<TiTlE data-note="a > b">One &amp; <b>two</b></TiTlE><title>Later</title>'
         self.assertEqual(first_title_contents(body), "One &amp; <b>two</b>")

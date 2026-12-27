@@ -80,6 +80,13 @@ def _run_search(net: _FakeNet, **args: str) -> str:
 
 
 class WebSearchToolTests(unittest.TestCase):
+    def test_capped_page_with_fewer_results_discloses_incomplete_fetch(self) -> None:
+        net = _FakeNet((200, _LITE_BODY.encode()), (200, _LITE_BODY.encode()))
+        with mock.patch.object(web_search, "read_bounded_text", mock.AsyncMock(return_value=(_LITE_BODY, True))):
+            result = _run_search(net, query="anything")
+        self.assertIn("fetch capped", result)
+        self.assertNotIn("showing first 5", result)
+
     def test_parser_skips_navigation_and_non_web_links(self) -> None:
         body = (
             '<a href="/lite/?q=other">Next</a>'

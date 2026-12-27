@@ -93,6 +93,26 @@ class ColonyOutputParserTests(unittest.TestCase):
 
 
 class ColonyWriterOwnershipTests(unittest.IsolatedAsyncioTestCase):
+    async def test_corrupt_session_preserves_colony_before_and_during_consolidation(self) -> None:
+        for corrupt_during_pass in (False, True):
+            with self.subTest(corrupt_during_pass=corrupt_during_pass), tempfile.TemporaryDirectory() as root:
+                data = session.create_session(root)
+                data["long_term"] = ["Local fact"]
+                session.save_session(root, data["id"], data)
+                colony.set_items(root, ["Shared fact"])
+                path = session._session_path(root, data["id"])
+
+                async def result(*_args, **_kwargs):
+                    Path(path).write_text("{", encoding="utf-8")
+                    return "[COLONY][/COLONY]"
+
+                if not corrupt_during_pass:
+                    Path(path).write_text("{", encoding="utf-8")
+                with mock.patch.object(colony, "run_internal_backend", side_effect=result):
+                    with self.assertLogs(colony.logger, level="WARNING"):
+                        self.assertFalse(await colony.consolidate(root, backend_name="codex"))
+                self.assertEqual(colony.get_items(root), ["Shared fact"])
+
     async def test_unchanged_shared_and_local_lists_do_not_rewrite_files(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             data = await asyncio.to_thread(session.create_session, temp_dir)

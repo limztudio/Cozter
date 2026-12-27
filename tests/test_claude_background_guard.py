@@ -6,6 +6,13 @@ from Cozter.backends_agent import claude_background_guard as guard
 
 
 class BackgroundLaunchMechanismTests(unittest.TestCase):
+    def test_env_split_string_checks_the_nested_executable(self) -> None:
+        for option in ("-S", "--split-string"):
+            command = f"env {option} 'sh -c \"sleep 60 &\"'"
+            self.assertIsNotNone(guard.background_launch_mechanism({"command": command}))
+            safe = f"env {option} 'printf \"safe & text\"'"
+            self.assertIsNone(guard.background_launch_mechanism({"command": safe}))
+
     def test_rejects_bash_run_in_background(self) -> None:
         self.assertEqual(
             guard.background_launch_mechanism({

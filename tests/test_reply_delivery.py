@@ -47,6 +47,30 @@ class ReplyDeliveryTests(unittest.IsolatedAsyncioTestCase):
     def _temporary_workspace(self) -> str:
         return self.enterContext(tempfile.TemporaryDirectory())
 
+    async def test_restart_restores_attachment_only_and_marker_replies(self) -> None:
+        for marker in (False, True):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as root:
+                with mock.patch.object(workspace, "CONFIG_DIR", root):
+                    path = os.path.join(root, "image.png")
+                    with open(path, "wb") as stream:
+                        stream.write(b"fixture")
+                    original = ReplyDeliveryBot(root, fail_final=False)
+                    entry_id = await persist_queue_entry(original, "u1", "prompt", "chat")
+                    events = [ChatEvent(kind="attachment", content=path)]
+                    if marker:
+                        events.insert(0, ChatEvent(kind="text", content=f"reply [[attach: {path}]]"))
+                    await original._stage_reply_delivery(
+                        "u1", entry_id, "chat", root, AgentResult(events=events), allow_await=True,
+                    )
+                    retry = ReplyDeliveryBot(root, fail_final=False)
+                    with mock.patch.object(retry, "send_file", new=mock.AsyncMock()) as send_file:
+                        await retry.restore_reply_deliveries()
+                        await retry._check_reply_deliveries()
+                        await retry._await_attachment_tail("chat")
+                        self.assertEqual(send_file.await_count, 1)
+                    self.assertEqual(retry.sent, ["reply"] if marker else [])
+                    self.assertEqual(await retry._list_reply_delivery_records(), [])
+
     async def test_detached_reply_preserves_an_interactive_answer_pause(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             bot = ReplyDeliveryBot(temp_dir, fail_final=False)

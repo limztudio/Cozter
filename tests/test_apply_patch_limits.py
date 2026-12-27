@@ -32,6 +32,28 @@ class ApplyPatchLimitsTests(unittest.TestCase):
     def _run(self, workspace: str, patch: str) -> str:
         return asyncio.run(ApplyPatchTool().run(workspace, {"patch": patch}))
 
+    def test_unicode_separators_remain_inside_patch_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            value = "one\u2028two\x85three"
+            patch = f"--- /dev/null\n+++ b/data.txt\n@@ -0,0 +1 @@\n+{value}\n"
+            self.assertIn("created", self._run(temp_dir, patch))
+            with open(os.path.join(temp_dir, "data.txt"), encoding="utf-8") as stream:
+                self.assertEqual(stream.read(), value + "\n")
+
+    def test_cr_only_patch_framing_is_accepted(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            patch = "--- /dev/null\r+++ b/data.txt\r@@ -0,0 +1 @@\r+content\r"
+            self.assertIn("created", self._run(temp_dir, patch))
+            with open(os.path.join(temp_dir, "data.txt"), encoding="utf-8") as stream:
+                self.assertEqual(stream.read(), "content\n")
+
+    def test_mixed_cr_and_lf_patch_framing_is_accepted(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            patch = "--- /dev/null\r+++ b/data.txt\r@@ -0,0 +1 @@\r+content\n"
+            self.assertIn("created", self._run(temp_dir, patch))
+            with open(os.path.join(temp_dir, "data.txt"), encoding="utf-8") as stream:
+                self.assertEqual(stream.read(), "content\n")
+
     def test_new_file_with_long_valid_component_uses_short_temporary_name(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             name = "x" * 226 + ".txt"

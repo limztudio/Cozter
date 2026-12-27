@@ -305,9 +305,13 @@ async def consolidate(
     _CONSOLIDATE_IN_FLIGHT.add(workspace_key)
     try:
         async with workspace_module.get_memory_maintenance_lock(workspace_path):
-            return await _consolidate_inner(
-                workspace_path, summary_model, backend_name=backend_name,
-            )
+            try:
+                return await _consolidate_inner(
+                    workspace_path, summary_model, backend_name=backend_name,
+                )
+            except session.IncompleteSessionMemoryError as exc:
+                logger.warning("Colony pass skipped: %s", exc)
+                return False
     finally:
         _CONSOLIDATE_IN_FLIGHT.discard(workspace_key)
 
@@ -443,13 +447,13 @@ def _consolidation_snapshot(workspace_path: str) -> tuple[list[str], list[tuple[
     # Empty local lists remain evidence for retiring old shared facts.
     inputs = [
         (data["id"], data.get("name") or data["id"][:8], data["long_term"])
-        for data in session.list_session_memory(workspace_path)
+        for data in session.list_session_memory(workspace_path, strict=True)
     ]
     return existing_colony, inputs
 
 
 def _clear_empty_colony(workspace_path: str, existing_colony: list[str]) -> bool:
-    if session.list_session_memory(workspace_path) or get_items(workspace_path) != existing_colony:
+    if session.list_session_memory(workspace_path, strict=True) or get_items(workspace_path) != existing_colony:
         logger.info("Colony pass: memory changed before cleanup, skipping")
         return False
     set_items(workspace_path, [])
@@ -468,7 +472,7 @@ def _apply_consolidation(
         return False
     latest_memory = {
         data["id"]: data["long_term"]
-        for data in session.list_session_memory(workspace_path)
+        for data in session.list_session_memory(workspace_path, strict=True)
     }
     snapshot_memory = {session_id: long_term for session_id, _name, long_term in inputs}
     if get_items(workspace_path) != existing_colony or latest_memory != snapshot_memory:

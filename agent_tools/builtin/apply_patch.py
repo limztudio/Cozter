@@ -25,7 +25,7 @@ _MAX_FILE_LINES = 50_000
 _HUNK_HEADER_RE = re.compile(
     r"\A@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:[ \t].*)?\Z",
 )
-_LINE_BREAK_RE = re.compile(r"\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]")
+_LINE_BREAK_RE = re.compile(r"\r\n|[\r\n]")
 
 
 class _PatchError(Exception):
@@ -228,7 +228,9 @@ def _parse_patch(
     pending_old: str | None = None
     has_pending_old = False
 
-    lines = text.splitlines()
+    lines = _LINE_BREAK_RE.split(text)
+    if text.endswith(("\r", "\n")):
+        lines.pop()
     for index, line in enumerate(lines):
         if line == "\\ No newline at end of file":
             if hunk is None or hunk.last_marker is None:

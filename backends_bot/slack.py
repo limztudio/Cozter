@@ -160,43 +160,74 @@ def _split_slack_markdown(
     if len(text) <= limit:
         return [text]
 
-    max_opener = 0
     max_marker = 0
-    # Pre-scan for safe markers; chunk loop tracks fences below.
-    for line in text.splitlines():
-        fence = _fence_open(line)
-        if fence is None:
-            continue
-        opener, marker = fence
-        if len(opener) > max_opener:
-            max_opener = len(opener)
-        if len(marker) > max_marker:
-            max_marker = len(marker)
-    fence_wrap_reserve = (
-        max_opener + max_marker + 2 if (max_opener or max_marker) else 0
-    )
-    if limit <= fence_wrap_reserve:
-        return split_text_chunks(text, limit)
-
-    raw_chunks = split_text_chunks(text, limit - fence_wrap_reserve)
+    events: list[tuple[int, int, tuple[str, str] | None]] = []
+    source_fence: tuple[str, str] | None = None
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        if source_fence is not None:
+            if fence_closes(line, source_fence[1]):
+                source_fence = None
+                events.append((offset, offset + len(line), None))
+        else:
+            source_fence = _fence_open(line)
+            if source_fence is not None:
+                max_marker = max(max_marker, len(source_fence[1]))
+                events.append((offset, offset + len(line), source_fence))
+        offset += len(line)
     chunks: list[str] = []
     active_fence: tuple[str, str] | None = None
-
-    for raw_chunk in raw_chunks:
+    event_index = 0
+    start = 0
+    line_breaks = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+    while start < len(text):
         prefix = f"{active_fence[0]}\n" if active_fence else ""
-        for line in raw_chunk.splitlines():
-            if active_fence is not None:
-                if fence_closes(line, active_fence[1]):
-                    active_fence = None
-                continue
-            active_fence = _fence_open(line)
-
+        reserve = len(active_fence[1]) if active_fence else max_marker
+        budget = limit - len(prefix) - reserve - bool(reserve)
+        if budget < 1:
+            return split_text_chunks(text, limit)
+        if len(text) - start <= budget:
+            end = len(text)
+        else:
+            newline = text.rfind("\n", start, start + budget)
+            end = newline + 1 if newline >= 0 else start + budget
+        probe = event_index
+        while probe < len(events):
+            event_start, event_end, after_event = events[probe]
+            if event_start >= end:
+                break
+            if event_start > start and (after_event is not None or event_end > end):
+                end = event_start
+                break
+            if event_end > end:
+                event_text = text[start:event_end]
+                suffix = len(after_event[1]) + (not event_text.endswith("\n")) if after_event else 0
+                if len(prefix) + len(event_text) + suffix > limit:
+                    return split_text_chunks(text, limit)
+                end = event_end
+                break
+            probe += 1
+        if end < len(text) and text[end - 1] not in line_breaks and text[end] in " \t`~":
+            safe = end
+            while safe > start and text[safe - 1] in " \t`~":
+                safe -= 1
+            if safe > start and text[safe - 1] not in line_breaks:
+                end = safe - 1
+        if end <= start:
+            return split_text_chunks(text, limit)
+        while event_index < len(events) and events[event_index][1] <= end:
+            active_fence = events[event_index][2]
+            event_index += 1
+        raw_chunk = text[start:end]
         chunk = prefix + raw_chunk
         if active_fence:
             if not chunk.endswith("\n"):
                 chunk += "\n"
             chunk += active_fence[1]
+        if len(chunk) > limit:
+            return split_text_chunks(text, limit)
         chunks.append(chunk)
+        start = end
 
     return chunks
 

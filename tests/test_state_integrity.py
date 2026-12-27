@@ -113,6 +113,20 @@ class JsonCacheSnapshotRaceTests(unittest.TestCase):
 
 
 class StateValidationAndRecoveryTests(unittest.TestCase):
+    def test_newest_sessions_keep_mtime_order_when_creation_order_differs(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            older = session.create_session(root, name="updated")
+            newer = session.create_session(root, name="created later")
+            older["created"] = "2020-01-01"
+            newer["created"] = "2025-01-01"
+            session.save_session(root, older["id"], older)
+            session.save_session(root, newer["id"], newer)
+            os.utime(session._session_path(root, older["id"]), ns=(2_000_000_000,) * 2)
+            os.utime(session._session_path(root, newer["id"]), ns=(1_000_000_000,) * 2)
+            found, total = session.list_newest_sessions_with_data(root, 2)
+            self.assertEqual(total, 2)
+            self.assertEqual([item["id"] for item in found], [older["id"], newer["id"]])
+
     def test_invalid_numeric_or_nested_json_state_falls_back(self) -> None:
         for raw in INVALID_JSON_VALUES:
             with self.subTest(raw_length=len(raw)), tempfile.TemporaryDirectory() as workspace_path:

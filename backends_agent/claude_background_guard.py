@@ -342,9 +342,23 @@ def _skip_command_wrappers(segment: list[str]) -> int:
                     index += 1
                     continue
                 if token.startswith("-"):
+                    if token in {"-S", "--split-string"} and index + 1 < len(segment):
+                        try:
+                            expanded = shlex.split(segment[index + 1])
+                        except ValueError:
+                            return len(segment)
+                        segment[index:index + 2] = expanded
+                        continue
+                    if token.startswith("--split-string="):
+                        try:
+                            expanded = shlex.split(token.partition("=")[2])
+                        except ValueError:
+                            return len(segment)
+                        segment[index:index + 1] = expanded
+                        continue
                     # Skip wrapper flags that take a separate value arg.
                     if (
-                        token in {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}
+                        token in {"-u", "--unset", "-C", "--chdir"}
                         and index + 1 < len(segment)
                     ):
                         index += 2

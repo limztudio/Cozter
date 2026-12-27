@@ -82,13 +82,13 @@ class WebSearchTool(AgentTool):
                             body, search_capped = await read_bounded_text(
                                 response,
                             )
-                            if search_capped:
-                                body += "<!-- … [fetch capped at 5 MB — preview only] -->"
                             saw_local_page = True
                             results = await asyncio.to_thread(_parse_results, body, max_results)
                             if results and not (
                                 len(results) == 1 and results[0].startswith("(…parser")
                             ):
+                                if search_capped:
+                                    results.append("(fetch capped at 5 MB — results may be incomplete)")
                                 return results, local_failures, True
                             detail = results[0] if results else "no results parsed"
                             local_failures.append(f"{host}: {detail}")
@@ -113,7 +113,7 @@ class WebSearchTool(AgentTool):
                 failures.extend(endpoint_failures)
                 saw_page = saw_page or page
                 if results:
-                    if not results[-1].startswith("(…parser") and len(results) >= max_results:
+                    if sum(line[:1].isdigit() for line in results) >= max_results:
                         results.append(
                             "(showing first"
                             f" {max_results} result(s); raise"

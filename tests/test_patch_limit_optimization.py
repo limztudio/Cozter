@@ -1,6 +1,7 @@
 """Patch checks keep exact UTF-8 byte and line limits."""
 
 import itertools
+import re
 import unittest
 from unittest import mock
 
@@ -60,7 +61,7 @@ class PatchLimitOptimizationTests(unittest.TestCase):
         self.assertTrue(utf8_byte_limit_exceeded(text, 10))
         self.assertEqual(encoded_lengths, [])
 
-    def test_splitline_limits_match_builtin_for_all_boundary_families(self) -> None:
+    def test_splitline_limits_count_only_patch_line_endings(self) -> None:
         parts = (
             "a", "\n", "\r", "\r\n", "\v", "\f", "\x1c", "\x1d",
             "\x1e", "\x85", "\u2028", "\u2029", "\x1f",
@@ -68,7 +69,7 @@ class PatchLimitOptimizationTests(unittest.TestCase):
         for width in range(4):
             for sequence in itertools.product(parts, repeat=width):
                 text = "".join(sequence)
-                count = len(text.splitlines())
+                count = len(re.split(r"\r\n|[\r\n]", text)) - (not text or text.endswith(("\r", "\n")))
                 for limit in (0, 1, 2, 3, 20_000):
                     self.assertEqual(apply_patch._splitline_limit_exceeded(
                         text, limit,

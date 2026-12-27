@@ -52,6 +52,42 @@ class SlackFormattingTests(unittest.IsolatedAsyncioTestCase):
         self.bot = SlackBot("bot-token", "app-token", ["C1"])
         self.bot.app = SimpleNamespace(client=self.client)
 
+    def test_split_before_inline_fence_keeps_original_text_and_limit(self) -> None:
+        source = "x" * 100 + "```python\n" + "y" * 100
+        chunks = _split_slack_markdown(source, limit=100)
+        self.assertEqual("".join(chunks), source)
+        self.assertTrue(all(len(chunk) <= 100 for chunk in chunks))
+        self.assertFalse(chunks[1].startswith("```"))
+
+    def test_split_after_fence_looking_prefix_keeps_original_text_and_limit(self) -> None:
+        source = "```" + "x" * 97 + "```" + "y" * 100
+        chunks = _split_slack_markdown(source, limit=100)
+        self.assertEqual("".join(chunks), source)
+        self.assertTrue(all(len(chunk) <= 100 for chunk in chunks))
+
+    def test_long_opener_and_different_later_marker_remain_balanced(self) -> None:
+        opener = "```" + "python" * 10
+        source = opener + "\n" + "code\n" * 50 + "```\n" + "~" * 40 + "\nx\n" + "~" * 40 + "\n"
+        chunks = _split_slack_markdown(source, limit=100)
+        self.assertTrue(all(len(chunk) <= 100 for chunk in chunks))
+        self.assertTrue(any(chunk.startswith(opener + "\n") for chunk in chunks))
+        self.assertTrue(any(chunk.startswith(opener + "\ncode") for chunk in chunks[1:]))
+        self.assertTrue(all(chunk.count("```") % 2 == 0 for chunk in chunks))
+
+    def test_cr_fence_events_are_not_split_between_chunks(self) -> None:
+        source = "```\r" + "x" * 8 + "\r```\r" + "y" * 30
+        chunks = _split_slack_markdown(source, limit=20)
+        self.assertTrue(all(len(chunk) <= 20 for chunk in chunks))
+        self.assertTrue(all(chunk.count("```") % 2 == 0 for chunk in chunks))
+
+    def test_code_line_fragment_cannot_become_a_closing_fence(self) -> None:
+        source = "```\n" + "x" * 92 + "```\nsecret\n```\n"
+        chunks = _split_slack_markdown(source, limit=100)
+        self.assertTrue(all(len(chunk) <= 100 for chunk in chunks))
+        for chunk in chunks:
+            if "secret" in chunk:
+                self.assertNotIn("```\n```\nsecret", chunk)
+
     async def test_sdk_response_rejections_propagate_for_posts_and_edits(self):
         self.client = _MarkdownRejectingClient()
         self.bot.app = SimpleNamespace(client=self.client)

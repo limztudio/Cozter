@@ -11,6 +11,9 @@ from Cozter import colony, compaction, session, workspace
 
 
 class CompactionAndColonyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_context_estimate_accepts_lone_surrogate(self):
+        self.assertEqual(compaction._estimate_context_tokens("a\ud800b"), 8)
+
     async def _consolidation_prompt(self, workspace_path: str, output: str) -> str:
         """Run a fake colony pass and return the prompt sent."""
         with mock.patch.object(

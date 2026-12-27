@@ -275,9 +275,13 @@ def _load_session_path(
     return data
 
 
-def list_session_memory(workspace: str) -> list[dict]:
+class IncompleteSessionMemoryError(Exception):
+    """Session memory could not be read completely."""
+
+
+def list_session_memory(workspace: str, *, strict: bool = False) -> list[dict]:
     """Load id, name, created, and long_term per session without keeping transcripts."""
-    return _list_sessions_with_data(workspace, limit=None, memory_only=True)
+    return _list_sessions_with_data(workspace, limit=None, memory_only=True, strict=strict)
 
 
 def list_newest_sessions_with_data(
@@ -290,14 +294,14 @@ def list_newest_sessions_with_data(
 @overload
 def _list_sessions_with_data(
     workspace: str, limit: None, *, memory_only: bool = False,
-    metadata_only: bool = False,
+    metadata_only: bool = False, strict: bool = False,
 ) -> list[dict]: ...
 
 
 @overload
 def _list_sessions_with_data(
     workspace: str, limit: int, *, memory_only: bool = False,
-    metadata_only: bool = False,
+    metadata_only: bool = False, strict: bool = False,
 ) -> tuple[list[dict], int]: ...
 
 
@@ -307,6 +311,7 @@ def _list_sessions_with_data(
     *,
     memory_only: bool = False,
     metadata_only: bool = False,
+    strict: bool = False,
 ) -> list[dict] | tuple[list[dict], int]:
     sessions_dir = _sessions_dir(workspace)
     if not os.path.isdir(sessions_dir):
@@ -323,11 +328,15 @@ def _list_sessions_with_data(
         try:
             file_path = _session_path(workspace, expected_id)
         except ValueError:
+            if strict:
+                raise IncompleteSessionMemoryError(f"Unsafe session file: {filename}")
             logger.warning("Ignoring unsafe session file: %s", filename)
             continue
         data = _load_session_path(
             file_path, expected_id, log_corrupt=False,
         )
+        if data is None and strict:
+            raise IncompleteSessionMemoryError(f"Unreadable session file: {filename}")
         if data is not None:
             if memory_only:
                 data = {key: data[key] for key in ("id", "name", "created", "long_term")}
@@ -341,9 +350,9 @@ def _list_sessions_with_data(
             sessions.append(data)
             if limit is not None and len(sessions) >= limit:
                 break
-    sessions.sort(key=lambda session_data: session_data.get("created", ""), reverse=True)
     if limit is not None:
         return sessions, total
+    sessions.sort(key=lambda session_data: session_data.get("created", ""), reverse=True)
     return sessions
 
 

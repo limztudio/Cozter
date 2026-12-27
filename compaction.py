@@ -235,7 +235,7 @@ def _session_context_text(data: dict, colony_items: list[str]) -> str:
 
 def _estimate_context_tokens(text: str) -> int:
     """Count UTF-8 bytes as a safe upper bound on tokens across all tokenizers."""
-    return len(text.encode("utf-8")) if not text.isascii() else len(text)
+    return len(text.encode("utf-8", errors="backslashreplace")) if not text.isascii() else len(text)
 
 
 def _context_window_tokens(
