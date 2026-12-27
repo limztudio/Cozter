@@ -23,16 +23,17 @@ works across every backend.
   session. CPU usage alone does not establish progress or a hang. Work that is
   progressing has no runtime deadline; inconclusive or unavailable diagnosis is
   retried after a cooldown. A costly, cancellable builtin grep can instead return
-  inspection evidence and narrower-query advice to its worker. This read-only
-  recovery requires a verified owned process; it preserves unfinished coverage
-  without requiring a deadlock claim. Repeated inconclusive reviews of the same
-  unchanged search also return control to the worker, using the previous findings.
-  Every review uses earlier findings and tests a new hypothesis. Hidden shell
-  confirmations count as a blocked input prerequisite only when the prompt or
-  command semantics and target state establish the cause. Native workers receive
-  noninteractive shell guidance on every turn, including session resumptions;
-  cleanup recovery preserves crash/log evidence and requires an exact scope.
-  Reports are saved under `.cozter/hang_reports/`.
+  inspection evidence and narrower-query advice to its worker. If a process is
+  attached, recovery requires verified ownership; replanning a grep also requires
+  a verified owned process, without requiring a deadlock claim. Repeated
+  inconclusive reviews of the same unchanged search can return control to the
+  worker with the previous findings. The diagnostic prompt instructs each review
+  to use prior findings and test a new hypothesis, and to treat hidden shell
+  confirmations as blocked input only when supported by evidence. Native
+  workers receive noninteractive shell guidance on every turn, including
+  session resumptions; the diagnostic prompt calls for preserving crash/log
+  evidence and checking the exact cleanup scope. Cozter attempts to save
+  reports under `.cozter/hang_reports/`.
   Global `config.json` settings `hang_check_interval_seconds` (30),
   `hang_diagnose_after_seconds` (300), `hang_review_interval_seconds` (300) and
   `hang_review_timeout_seconds` (120) tune observation, suspicion, review cooldown
@@ -200,8 +201,9 @@ action rather than a global Python executable. For a checkout at
 - **Arguments:** `-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "D:\Cozter\run_cozter.ps1"`
 - **Start in:** `D:\`
 
-Start Cozter normally once before registering the task so the project
-`.venv` exists; the script expects `.venv\Scripts\python.exe` to be present.
+Before registering the task, create the project `.venv` by starting Cozter
+outside any active virtual environment, or create it explicitly and install
+`requirements.txt`. The script expects `.venv\Scripts\python.exe` to exist.
 It runs that venv directly and restarts Cozter after every exit, including
 updates and failures, so Task Scheduler keeps a single supervised process.
 The PowerShell supervisor owns a Windows launch job before starting Python.
@@ -707,8 +709,10 @@ blocking agent work. CLI mode likewise restores persisted queues and staged
 final text after restart.
 
 For Signal, `signal-cli` must already be installed, registered, and
-running as a JSON-RPC daemon. Each invite URL in `signal_group_urls` is
-resolved from the daemon's known groups or joined at startup. Set
+running as a JSON-RPC daemon. At startup Cozter looks up or attempts to join
+each invite URL in `signal_group_urls`. Individual group errors are logged
+and skipped; startup fails if no URLs resolve. Transport and account errors
+propagate for readiness handling. Set
 `signal_jsonrpc_socket` to the daemon's Unix socket path, for example
 `/run/signal-cli/socket`, or its TCP endpoint, for example
 `tcp://127.0.0.1:7583`. TCP addresses use `tcp://HOST:PORT`; bracket IPv6
@@ -1237,7 +1241,7 @@ with its own Read tool. `antigravity_cli` receives the saved path in its text
 prompt; Cozter does not embed image data in its launch payload. The shared
 helper keeps only in-workspace images
 referenced by `[… attachment saved to: …]` markers (up to 4 per turn,
-4 MiB each) and never raises, so an ordinary text turn is unchanged. Its
+4 MiB each), skipping inaccessible or invalid image paths. Its
 marker pattern is compiled once and plain text turns short-circuit on a
 cheap substring check before the regex runs. The same module-level
 precompile hygiene covers the other hot paths: the `apply_patch`
@@ -1521,9 +1525,9 @@ the root inventory covers the parent repository's files. Other workspaces
 retain ordinary filesystem discovery. `grep` only opens regular files up to 1 MB
 and runs its regex scan in a killable worker process. Supervision records the
 actual query and process identity, and can stop an excessively costly read before
-returning its evidence and narrower-query advice to the worker. Cancellation
-always reaps the owned scan before another query starts; partial coverage remains
-explicit and the original task continues.
+returning its evidence and narrower-query advice to the worker. On cancellation,
+Cozter waits for a bounded cleanup attempt that joins and, if needed, terminates
+or kills the scan worker. Partial coverage remains explicit in the returned advice.
 The `web_search` and `web_fetch` tools also cap downloaded response bodies
 at 5 MiB and share the bounded `read_bounded_text()` reader in
 `agent_tools/base.py`, which reports whether the cap was hit so the model
@@ -1559,8 +1563,9 @@ repeated cancellation. Standalone CLI plugin calls retain their one-call
 session lifetime. `web_search` keeps its separate frontend request helper.
 Transient transport failures (connection reset, resolver hiccup)
 are retried once with a short delay; HTTP error statuses, refused content
-types, and redirect-loop or non-public redirect targets are final and are
-never retried. It
+types, redirect-loop limits, and redirects rejected by URL validation are final.
+A hostname that resolves to a non-public address is refused by the connector;
+the resulting client error may be retried. `web_fetch`
 classifies `text/*`, HTML, JSON, and XML media types case-insensitively, so
 servers that capitalize labels such as `Text/Plain` or `APPLICATION/JSON`
 still return readable content. The reader consumes chunked or slow responses
@@ -1793,7 +1798,7 @@ that limit, the job saves its progress, notifies once per continued job, and
 resumes in the same session with a fresh allowance. Unfinished work is never
 discarded: bounded anti-loop guards pause the job with its checkpoint saved
 and later jobs held until user guidance arrives (or `/stop` cancels it) after
-8 outer continuation attempts without completing, 8 consecutive repeats of
+8 outer continuation attempts without completing, 7 consecutive repeats of
 an unchanged progress/tool signature, 3 repeated unresolved Flexible owner
 obligations, or exceeding 8 Flexible owner follow-up passes (prerequisite retries stay
 exempt from outer stall and continuation-count pauses). An unavailable or
