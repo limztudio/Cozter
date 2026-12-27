@@ -73,7 +73,6 @@ class WebHtmlScanTests(unittest.TestCase):
         self.assertNotIn("later.example", result)
 
     def test_five_megabyte_malformed_documents_finish_in_killable_process(self):
-        # Run in killable child with 10s limit.
         script = """
 import json
 from Cozter.agent_tools.html_scan import first_title_contents

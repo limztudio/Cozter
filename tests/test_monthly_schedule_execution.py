@@ -387,7 +387,7 @@ class MonthlyScheduleExecutionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_weekly_monthly_and_yearly_overlap_admits_one_job(self) -> None:
         self._add(["fri", 16, "10/16"])
-        # October 16 is Friday and matches both calendar rules.
+        # October 16 is Friday and matches all three rules.
         await self._tick(datetime(2026, 10, 16, 9, 0))
         await self._tick(datetime(2026, 10, 16, 23, 59))
         self.assertEqual(len(self._entries()), 1)

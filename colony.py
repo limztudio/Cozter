@@ -185,7 +185,6 @@ def _parse_consolidate_output(
             break
         id_end = delimiter.start()
         if id_end == id_start or text[id_end] != "]":
-            # Skip bad [SESSION:...] block up to delimiter.
             position = delimiter.end()
             continue
         close = text.find("[/SESSION]", delimiter.end())

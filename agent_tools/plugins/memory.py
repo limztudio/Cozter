@@ -91,7 +91,6 @@ def _load_session_metadata(sessions_dir: str, needle: str | None = None) -> list
             "_filename": filename, "_signature": data["_signature"],
         }
         if needle is not None:
-            # Count matches directly without offsets or excerpts.
             metadata["match_count"] = sum(
                 1 for _kind, text in _iter_search_texts(data)
                 if needle in text.casefold()

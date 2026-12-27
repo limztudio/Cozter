@@ -131,7 +131,6 @@ class HttpRestoreIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
                 async def stream(_endpoint, payload, *_args, **_kwargs):
                     payloads.append(copy.deepcopy(payload))
-                    # Changing the outgoing request does not change saved history.
                     payload["messages"][2]["tool_calls"][0]["id"] = "private-change"
                     self.assertEqual(original_history[1]["tool_calls"][0]["id"], "known")
                     return "verified", "", []

@@ -830,7 +830,6 @@ class FlexibleRunTests(unittest.IsolatedAsyncioTestCase):
                 )
         self.assertFalse(restarting)
         self.assertEqual(len(calls), 2)
-        # Progress shows the growing total, never an old count.
         self.assertTrue(any("[1/1]" in status for status in statuses))
         self.assertTrue(any("[2/2]" in status for status in statuses))
         self.assertIn("plan grew to 2 sub-tasks", " ".join(statuses))

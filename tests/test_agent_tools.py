@@ -1342,7 +1342,6 @@ class ApplyPatchToolTests(unittest.TestCase):
     def test_fuzzy_trailing_whitespace(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             target_path = os.path.join(temp_dir, "w.txt")
-            # Fuzzy fallback still applies without trailing spaces.
             self._write(target_path, "keep  \ndrop\n")
             output = self._run(temp_dir, (
                 "--- a/w.txt\n+++ b/w.txt\n@@ -1,2 +1,1 @@\n keep\n-drop\n"

@@ -3476,7 +3476,6 @@ async def _run_flexible(
             carry_forward_turn_output(result, exc.result, workspace_path)
             exc.result.usage = usage_totals or None
             return exc.result, False
-        # Merge in plan order.
         for worker_result, restarting in values:
             task = queue[done]
             tier_backend_name, tier_model = tiers[task.tier]
