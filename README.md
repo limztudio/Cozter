@@ -17,12 +17,12 @@ works across every backend.
   internal model calls, including Flexible workers. Cozter attempts to sample
   process identities, descendants, I/O and real output every 30 seconds. OS-level
   process observation supports Windows and Linux; some counters may be unavailable.
-  After five minutes without useful progress it asks the configured summary model to inspect local
-  source and logs with read-only tools. For a confirmed hang, Cozter attempts to
+  After five minutes without useful progress it asks the configured summary
+  model to inspect local source and logs with read-only tools. For a confirmed hang, Cozter attempts to
   stop the owned invocation, returns its evidence to the original worker and
-  continues the same job so the worker can repair the cause. Native workers resume their existing
-  session. CPU usage alone does not establish progress or a hang. Work that is
-  progressing has no runtime deadline; inconclusive or unavailable diagnosis is
+  continues the same job so the worker can repair the cause. Native workers
+  attempt to resume their existing session. CPU usage alone does not establish
+  progress or a hang. Work that is progressing has no runtime deadline; inconclusive or unavailable diagnosis is
   retried after a cooldown. A costly, cancellable builtin grep can instead return
   inspection evidence and narrower-query advice to its worker. If a process is
   attached, recovery requires verified ownership; replanning a grep also requires
@@ -423,10 +423,10 @@ Flexible attempts retain their bounded allowance of 24 worker segments. The
 persistent owner resumes instead of creating a new writer when work remains.
 Worker-count and backend
 tool-round limits checkpoint the current job instead of completing it: Cozter
-saves the original request, prior worker evidence, remaining scope, workspace,
-session, artifacts, and accounting, then resumes the same job with a fresh
-worker/tool allowance. Later queued jobs remain held until the whole request
-completes. A pending update may restart between those attempts; the durable
+retains the original queued request and job state, plus a bounded checkpoint
+of worker evidence and remaining scope with truncation markers. It then
+resumes the same job with a fresh worker/tool allowance. Later queued jobs
+remain held until the whole request completes. A pending update may restart between those attempts; the durable
 checkpoint restores the same job first.
 Codex (`codex`), Claude Code (`claude_code`), Copilot (`copilot`), Grok
 (`grok`), and Antigravity CLI (`antigravity_cli`) reuse their confirmed native CLI conversation across turns in the
@@ -534,9 +534,10 @@ The continuation instruction asks workers to reuse per-case validation
 checkpoints when inputs and the build are unchanged, such as CTest `-F`,
 while checking retained full logs for prior failures. A successful remaining
 subset or a skipped case alone cannot establish that the whole suite passed.
-Provider failures, unavailable completion verification, or a required user answer
-pause that job and hold later work until guidance arrives or `/stop` cancels
-it. These count limits do not change permissions, models, reasoning effort,
+A job that needs user guidance or hits a bounded stall can pause and hold later
+work until guidance arrives or `/stop` cancels it. A blocked external
+prerequisite is instead retained for automatic retry with backoff. These count
+limits do not change permissions, models, reasoning effort,
 context/output bounds, or provider quotas. `update_idle_timeout` (default 1200s)
 controls how often the auto-update loop dumps diagnostics while waiting for
 active turns; single turns finish normally instead of being interrupted, while
@@ -1188,27 +1189,33 @@ meaning and need no conversion. Update every Cozter instance that reads a
 workspace before adding monthly or yearly dates to its schedules.
 
 Each schedule explicitly stores its creating
-`platform_id`. Only records tagged for the current platform can run, appear in
-the schedule picker, or be deleted through that picker. Missing or empty
-platform identities are not adopted. Cozter does not rewrite schedule
-definitions automatically.
-A shared-lock check prevents concurrent ticks from firing the same slot twice. On Telegram, Slack, and Signal, the scheduler checks
-every 30 seconds and records `last_fired`, so a missed slot fires once after
-restart instead of being lost. Offset-bearing persisted timestamps are
+`platform_id`. Only records tagged for the current platform can run or appear
+in its schedule picker. Deleting a selected schedule removes records with the
+same ID for that user and workspace, including any cross-platform duplicates.
+Missing or empty platform identities are not adopted. Cozter does not rewrite
+schedule definitions automatically.
+A shared-lock check prevents concurrent ticks from firing the same slot twice.
+On Telegram, Slack, and Signal, the scheduler checks each user's currently
+selected workspace every 30 seconds and records `last_fired`. A workspace is
+not polled while that user has selected another one. When selected again or
+after restart, the latest missed slot can catch up once, subject to the
+schedule's creation time, last-fired time, and durable watermark.
+Offset-bearing persisted timestamps are
 normalized to that local basis, and malformed schedule fields are ignored.
 Each schedule carries a unique id (minted at creation when missing or
 already taken), and firing stamps every record sharing that id, so a
 duplicate id cannot leave a stale twin due forever and refiring
 every tick.
 Scheduled prompts run through the same persistent queue as user messages,
-but use a job-owned session that is deleted after full completion or explicit cancellation; they do
-not append to the user's current conversation. Each owner runs one turn at a
-time, so scheduled jobs wait behind active work and older queued messages.
+but use a job-owned session that Cozter attempts to delete after full completion
+or explicit cancellation; they do not append to the user's current conversation.
+Each owner runs one turn at a time, so scheduled jobs wait behind active work
+and older queued messages.
 Admission requires the schedule's originating workspace; a missing or empty
-origin cannot create a durable scheduled job. `last_fired` advances after the
-queue accepts the job. A full queue or failed admission leaves the slot due
-for a later tick. The queued job records its schedule and slot identity so a
-restart between queue admission and the schedule stamp cannot enqueue the
+origin cannot create a durable scheduled job. Admission commits a watermark;
+Cozter then projects it to `last_fired`, retrying failed projections later.
+A full queue or failed admission leaves the slot due for a later tick. The
+queued job records its schedule and slot identity so a restart between queue admission and the schedule stamp cannot enqueue the
 same occurrence twice.
 `Queued scheduled task` confirms the prompt has been saved in the queue;
 `Starting scheduled task` appears when that job is selected to run. These
@@ -1924,9 +1931,10 @@ prompt after startup identity verification. The same session can be opened in na
 turns and Flexible owners reuse the existing native history receipts, sending
 only conversation content that the native session has not received.
 Before a resumed prompt is delivered, Cozter verifies the CLI's startup UUID.
-If the CLI silently opens a new conversation because the old one is missing,
-Cozter stops it before sending the delta and rebuilds from saved conversation
-evidence. It never sends an incremental prompt into an unverified session.
+If the CLI opens a different conversation, Cozter stops it before sending the
+delta, treats the requested session as unavailable, and rebuilds from saved
+conversation evidence. It never sends an incremental prompt into an unverified
+session.
 `--print-timeout 0` keeps task execution unlimited. Tool progress and token
 usage follow the native `step_update` and terminal `result` protocol; a stream
 ending before its final result remains an error even after partial output.
