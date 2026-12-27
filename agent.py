@@ -2502,7 +2502,6 @@ def _prune_resolved_obligations(
     delivery: dict[str, int],
     *,
     worker_outputs: dict[str, dict[str, Any]] | None = None,
-    max_resolved: int = _MAX_RETAINED_RESOLVED_OBLIGATIONS,
 ) -> None:
     """Retain all unresolved obligations plus a bounded tail of resolved rows."""
     outputs = worker_outputs or {}
@@ -2512,7 +2511,7 @@ def _prune_resolved_obligations(
             index for index, row in enumerate(rows)
             if row.get("resolved") and row.get("id") not in protected_ids
         ]
-        excess = len(prunable_positions) - max_resolved
+        excess = len(prunable_positions) - _MAX_RETAINED_RESOLVED_OBLIGATIONS
         if excess <= 0:
             continue
         dropped = set(prunable_positions[:excess])

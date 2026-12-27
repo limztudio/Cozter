@@ -12,6 +12,7 @@ import uuid
 from Cozter import agent, execution_state, flexible, session, skills
 from Cozter.backends_agent import claude_code, codex, copilot, grok
 from Cozter.backends_agent.base import SHELL_INPUT_RULE, AgentResult
+from Cozter.tests.helpers import native_started_event
 
 
 CASES = (
@@ -80,13 +81,7 @@ class NativeSessionTurnsMixin:
         })
         return mock.Mock()
 
-    @staticmethod
-    def _started(module, native_id):
-        if module is codex:
-            return {"type": "thread.started", "thread_id": native_id}
-        if module is copilot:
-            return {"type": "session.start", "data": {"sessionId": native_id}}
-        return {"type": "system", "subtype": "init", "session_id": native_id}
+    _started = staticmethod(native_started_event)
 
     @staticmethod
     def _answer(module, text):

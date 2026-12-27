@@ -47,7 +47,10 @@ def _preserve_personal_skill_roots(environment: dict[str, str]) -> None:
     if not os.path.isdir(personal_skills):
         return
     # Copilot's own skills-only env var; adds no permissions or shared history.
-    directories = [part.strip() for part in environment.get("COPILOT_SKILLS_DIRS", "").split(",") if part.strip()]
+    directories = [
+        part for part in map(str.strip, environment.get("COPILOT_SKILLS_DIRS", "").split(","))
+        if part
+    ]
     normalized = {os.path.normcase(os.path.realpath(part)) for part in directories}
     if os.path.normcase(os.path.realpath(personal_skills)) not in normalized:
         if "," in personal_skills:

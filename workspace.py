@@ -200,7 +200,7 @@ def _merge_recent(primary: str, *recent_lists: object) -> list[str]:
     merged: list[str] = []
     seen: set[str] = set()
     canonical_primary = canonicalize_workspace_path(primary)
-    if canonical_primary and canonical_primary not in seen:
+    if canonical_primary:
         merged.append(canonical_primary)
         seen.add(canonical_primary)
     for recent in recent_lists:

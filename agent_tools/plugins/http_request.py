@@ -79,10 +79,7 @@ def _is_textual_content_type(content_type: str) -> bool:
     normalized = content_type.casefold()
     if not normalized:
         return True
-    return (
-        normalized.startswith("text/")
-        or _TEXTUAL_TYPE_RE.search(normalized) is not None
-    )
+    return _TEXTUAL_TYPE_RE.search(normalized) is not None
 
 
 def _url_origin(url: str) -> tuple[str, str | None, int]:

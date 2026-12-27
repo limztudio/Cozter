@@ -564,7 +564,7 @@ def _find_session(
         return sessions[0], None
     exact_id = [
         session for session in sessions
-        if session["id"] == target.strip() or session["id"].casefold() == key
+        if session["id"].casefold() == key
     ]
     if exact_id:
         return exact_id[0], None

@@ -18,6 +18,16 @@ from Cozter.backends_agent import _openai_agent as openai_agent
 from Cozter.backends_bot.base import BotPlatform, MessageHandle
 
 
+def native_started_event(module, native_id):
+    from Cozter.backends_agent import codex, copilot
+
+    if module is codex:
+        return {"type": "thread.started", "thread_id": native_id}
+    if module is copilot:
+        return {"type": "session.start", "data": {"sessionId": native_id}}
+    return {"type": "system", "subtype": "init", "session_id": native_id}
+
+
 class BytesContent:
     """In-memory HTTP body with the bounded asynchronous read interface."""
 

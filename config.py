@@ -441,8 +441,7 @@ def load_config() -> dict:
     has_slack = bool(config_data["slack_bot_token"])
     has_signal = bool(config_data["signal_group_urls"] or config_data["signal_jsonrpc_socket"] or config_data["signal_account"])
 
-    configured = sum(bool(flag) for flag in (has_telegram, has_slack, has_signal))
-    if configured == 0:
+    if not (has_telegram or has_slack or has_signal):
         print(
             f"ERROR: {CONFIG_PATH} must set either 'telegram_bot_tokens'"
             ", 'slack_bot_token', or 'signal_group_urls' +"

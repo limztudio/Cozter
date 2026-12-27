@@ -14,6 +14,7 @@ from Cozter import execution_state
 from Cozter.backends_agent import claude_code, codex, copilot, grok
 from Cozter.backends_agent.base import AgentResult, NativeSessionUnavailableError
 from Cozter.utils import kill_and_wait
+from Cozter.tests.helpers import native_started_event
 
 
 _SESSION_ID = "01a126fa-e54a-7753-8078-3e31ff8fc962"
@@ -50,12 +51,7 @@ class NativeCliContinuationTests(unittest.IsolatedAsyncioTestCase):
                                  compaction=compaction, effort=effort)
         return list(create.await_args.args[0]), create.await_args, process
 
-    def started_event(self, module, native_id):
-        if module is codex:
-            return {"type": "thread.started", "thread_id": native_id}
-        if module is copilot:
-            return {"type": "session.start", "data": {"sessionId": native_id}}
-        return {"type": "system", "subtype": "init", "session_id": native_id}
+    started_event = staticmethod(native_started_event)
 
     def error_event(self, module, message):
         if module is claude_code:

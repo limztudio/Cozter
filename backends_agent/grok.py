@@ -97,7 +97,7 @@ def _parse_models_output(output: str | bytes) -> tuple[str, ...]:
         model = _model_line_id(line)
         if model is None:
             # The list is contiguous; a blank/another heading ends it.
-            if not line.strip() or not line.startswith((" ", "\t")):
+            if not stripped or not line.startswith((" ", "\t")):
                 break
             continue
         model = model.strip().strip("`'\".,;:")
