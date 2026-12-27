@@ -14,9 +14,10 @@ works across every backend.
 ## What it gives you
 
 - **Automatic hang diagnosis and recovery** for tools, native CLI workers and
-  internal model calls, including Flexible workers. Cozter samples owned process
-  identities, descendants, I/O and real output every 30 seconds. After five minutes
-  without useful progress it asks the configured summary model to inspect local
+  internal model calls, including Flexible workers. Cozter attempts to sample
+  process identities, descendants, I/O and real output every 30 seconds. OS-level
+  process observation supports Windows and Linux; some counters may be unavailable.
+  After five minutes without useful progress it asks the configured summary model to inspect local
   source and logs with read-only tools. For a confirmed hang, Cozter attempts to
   stop the owned invocation, returns its evidence to the original worker and
   continues the same job so the worker can repair the cause. Native workers resume their existing
@@ -95,19 +96,20 @@ works across every backend.
   budget overflows, colony and long-term items most relevant to the
   current request are kept instead of newest-only. The
   new user message stays intact
-- **Interrupted turns stay in memory**: `/stop`, shutdown, or a mid-turn
-  restart appends the stopped prompt plus its partial output (or last tool
-  activity) to the session before cancelling, so "resume where you left
-  off" works against a real record of the stopped attempt instead of a
-  history that ends at the previous completed turn
+- **Interrupted-turn history**: on `/stop` or orderly cancellation during
+  shutdown, Cozter attempts to append the stopped prompt and partial output
+  (or last tool activity) to the session. Abrupt termination, a missing
+  session ID, or a write failure can prevent this record from being saved
 - **Persistent turn queues on Telegram, Slack, and Signal**: if a user sends
   more work while an agent turn is running, or while an update restart is
   pending, the messages are queued on disk and restored after restart
 - **Durable final-text delivery**: before a queued agent reply is sent,
   Cozter stages its text (and any usage footer) in a separate delivery
-  ledger. A failed chat send or restart retries that finished text before
-  later work, rather than rerunning agent tools; attachment uploads remain
-  best-effort so a retry cannot duplicate a file. Text arrives first;
+  ledger. For an authorized destination, a failed reply-text send or restart
+  retries that finished text before later work, rather than rerunning agent
+  tools. The initial usage-footer send is best-effort. Attachment uploads remain
+  best-effort; if a delivery record survives, a retry can duplicate text or
+  attachments. Text arrives first;
   background picture uploads overlap the next agent turn. Later text waits at
   most five seconds for older uploads, while attachment batches retain their
   per-chat order with at most three file uploads active in each batch.
@@ -694,13 +696,14 @@ replacing accepted work.
 
 Before Cozter sends a completed queued reply, it writes the reply text and
 any usage footer to `Cozter/.config/reply_deliveries_<platform>.json`. If the
-outbound send fails or a restart interrupts delivery, it retries that staged
-text before it starts another prompt for the same user, so it does not rerun
-the completed agent turn and its tools. Delivery is intentionally
+reply-text send fails or a restart interrupts delivery, it retries that staged
+text before it starts another prompt for the same authorized user, so it does
+not rerun the completed agent turn and its tools. Delivery is intentionally
 at-least-once: if a platform accepts text but Cozter cannot record that fact,
-the text can be delivered again after recovery. Attachments stay on the
-normal best-effort path because chat-file uploads do not have a safe
-idempotency key: texts (and the usage footer) send synchronously first,
+the text can be delivered again after recovery. A staged reply is discarded
+if its destination is no longer authorized. Attachment uploads are best-effort and can
+be repeated if a delivery record remains. The initial usage-footer send is
+also best-effort. Reply texts and the footer send synchronously first,
 then pictures upload in a per-chat background chain, so the turn returns
 as soon as texts are out and the next queued turn's agent work overlaps
 the uploads; the next reply's texts wait up to five seconds for earlier
@@ -1443,7 +1446,8 @@ Shipped plugins:
   restarts, so an agent can record progress and resume cleanly; the
   newest entries win when the 64 KiB ceiling forces a trim, and both
   over-long entries and tail-only reads are explicitly marked as
-  clipped/preview output with PARTIAL + remainder pointers.
+  clipped/preview output with PARTIAL + remainder guidance. The plugin does
+  not provide an offset to recover omitted entry text or older notes.
 - `git_info` - read-only `status`/`log`/`diff`/`branches`/`tags`/
   `stashes`/`show`/`blame` inspection of the workspace repository, so
   HTTP backends without a shell can still see repo state; the argv is
@@ -1463,9 +1467,10 @@ Shipped plugins:
   `--force`. Full permission only; terminal and credential-manager prompts stay
   disabled through process-local settings, while cached credentials remain
   available. Read-only Git operations use the same prompt policy.
-- `memory` - search/read the workspace's durable chat memory (capped colony
-  lists, excerpts, result counts, and session lists carry explicit
-  PARTIAL/remainder pointers instead of silent cuts): past
+- `memory` - search/read the workspace's durable chat memory: paged results
+  mark omitted matches, sessions, or messages and provide continuation offsets;
+  individual clipped excerpts use ellipsis or `[line clipped]` markers rather
+  than a per-message remainder pointer. It covers past
   session transcripts, per-session summaries and long-term notes, and
   the shared colony notes (all under `.cozter/`). `search` is
   case-insensitive full-text with bounded excerpts, `list` shows
@@ -1859,6 +1864,11 @@ Each backend defines its own model list and permission mapping in
 `backends_agent/`. `flexible` is omitted — it owns no CLI and no model of
 its own, only the three tiers above.
 
+Model lists and CLI behaviors below describe Cozter's configuration and the
+versions noted where applicable. Provider catalogs, account access, CLI
+versions, and service behavior can change independently; check the selected
+provider and account before relying on availability or compatibility.
+
 | Backend | Launch path | Default chat model | Default summary model |
 |---|---|---|---|
 | `codex` | `codex exec --json` (ephemeral without a native execution record; resumes saved sessions by ID) | `gpt-6.1-sol` | `gpt-6-luna` |
@@ -2208,7 +2218,7 @@ Cozter/
 ├── launch_job.py         Windows launcher job owns descendant lifetimes
 ├── process_launch.py     shared subprocess launch and cancellation ownership
 ├── process_observation.py
-│                         cross-platform process tree, I/O, and descendant inspection
+│                         Windows/Linux process tree, I/O, and descendant inspection
 ├── supervision.py        progress-aware hang observation, diagnosis, and recovery
 ├── requirements.txt      Python runtime dependencies for the active venv
 ├── py.typed              marks the package as typed for downstream checkers
@@ -2280,9 +2290,10 @@ Cozter/
 Cozter manages the lifetime of backend processes it starts. User-facing
 turns drain stderr concurrently with streamed JSON events, and cleanup runs
 on normal completion, cancellation, an injected restart, event-parse failure,
-or chat-delivery failure. Cleanup attempts to terminate the process tree and
-wait for the child; if it does not exit within the bounded wait, Cozter logs
-a warning. Most CLI prompts supplied through stdin use an OS-managed
+or chat-delivery failure. When termination is needed, cleanup attempts to stop
+the process tree and wait for the child; reported detached work can be
+preserved. If the child does not exit within the bounded wait, Cozter logs a
+warning. Most CLI prompts supplied through stdin use an OS-managed
 temporary file, so launch returns without waiting for the CLI to consume the
 prompt before its output readers can start. This avoids a startup deadlock when
 a CLI writes more output than its pipes can hold before reading its input.
@@ -2299,7 +2310,9 @@ output before closing a pipe still held by a background child and marking the
 captured output as potentially incomplete. Git tools use the same one-second
 post-exit allowance for stdout and stderr together. They drain both streams
 concurrently, retaining bounded previews even for verbose hooks or large
-diffs; excess output does not stop an ongoing Git operation. Running commands continue until completion or cancellation.
+diffs; excess output does not stop an ongoing Git operation. Commands have no
+execution deadline, but the built-in `bash` tool stops its owned command tree
+when captured output exceeds 4 MiB or a post-exit pipe remains open too long.
 Live chat status streams mark their own trims too: only the newest few
 status lines are kept (older updates flagged omitted), over-long reply
 previews carry a `… [preview]` marker, and long tool-content lines and
@@ -2308,8 +2321,8 @@ Tool status lines share `utils.clip_status_value()`, so compact
 summaries (paths, args, stderr previews, calculator/git/notes/http plugin
 statuses) clip with a visible marker instead of a silent cut. Backends that
 stage temporary launch resources (Grok's prompt file or a stateless Copilot
-home) remember that path by process-object identity and delete it in
-`cleanup_process` during teardown. Conversation-owned Copilot homes
+home) remember that path by process-object identity and attempt to delete it
+in `cleanup_process` during teardown. Conversation-owned Copilot homes
 survive process cleanup and are removed only with their Cozter conversation.
 
 Attachment, background-request, and saved-upload markers use forward scans
