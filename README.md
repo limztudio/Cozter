@@ -2444,8 +2444,9 @@ OpenAI-compatible backends also bound the retained state for one streamed
 completion: 4 MiB of assistant text, 4 MiB of retained reasoning content,
 4 MiB of arguments for any one tool call, 8 MiB across retained text,
 reasoning content, and tool arguments, 512 characters each for a tool-call
-ID and name, and 128 tool calls. A per-completion limit breach is handled as
-a retryable failure before any buffered tool call executes. Tool-argument
+ID and name, and 128 tool calls. A per-completion limit breach is normally
+retryable before any buffered tool call executes; a response already marked
+`content_filter` remains a final refusal. Tool-argument
 fragments are joined only after a completion finishes, which avoids repeated
 copying as a long streamed argument arrives.
 Malformed or non-object tool arguments invalidate the whole generated batch
