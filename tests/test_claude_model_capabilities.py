@@ -9,10 +9,16 @@ from Cozter.backends_agent.claude_code import ClaudeCodeBackend
 class ClaudeModelCapabilityTests(unittest.TestCase):
     def test_native_context_respects_cli_disable_flag_without_resolving_aliases(self) -> None:
         backend = ClaudeCodeBackend()
+        with mock.patch.dict("os.environ", {"CLAUDE_CODE_DISABLE_1M_CONTEXT": "0"}):
+            for model in ("claude-opus-5-6", "claude-sonnet-5-6"):
+                with self.subTest(model=model):
+                    self.assertIn(model, backend.available_models)
+                    self.assertEqual(backend.context_window_tokens(model), 1_000_000)
         with mock.patch.dict("os.environ", {"CLAUDE_CODE_DISABLE_1M_CONTEXT": "1"}):
-            for model in ("claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-5", "claude-opus-4-6[1m]"):
+            for model in ("claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-4-6[1m]"):
                 with self.subTest(model=model):
                     self.assertEqual(backend.context_window_tokens(model), 200_000)
+                    self.assertEqual(backend.effort_levels_for_model(model)[-1], "max")
             for model in ("default", "fable", "best", "opus", "sonnet", "haiku", "private"):
                 with self.subTest(model=model):
                     self.assertIsNone(backend.context_window_tokens(model))

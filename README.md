@@ -609,7 +609,7 @@ Muse Image, Muse Voice Transcribe, and SAM vision segmentation need other endpoi
 and are never
 offered as agent models. Model discovery queries the account's `/models`
 catalog live; the offline fallback lists the published chat models
-(`muse-wonder-1.0`, `muse-ember-1.1`, `muse-ember-1.0`, Spark 1.3/1.2 Standard and Contributor variants, and Spark 1.1).
+(`muse-wonder-1.0`, `muse-ember-1.1`, `muse-ember-1.0`, and Spark 1.3/1.2/1.1 Standard). Contributor mode belongs to Muse Code subscriptions, not the Model API fallback.
 The default remains `muse-spark-1.3`, with `muse-spark-1.2` for summary/low tier.
 [Meta's model guide](https://dev.meta.ai/docs/models) lists regional availability;
 catalog visibility alone does not guarantee generation access.
@@ -1730,8 +1730,8 @@ Defaults put all three tiers on `codex` (`gpt-6-luna` / `gpt-6-sol` /
 `gpt-6.1-sol`), with `gpt-6.1-sol` for chat and `gpt-6-luna` for summaries.
 These are Cozter's configured defaults, not a promise that they match the
 [latest Codex model guidance](https://developers.openai.com/codex/models).
-The installed CLI catalog was checked on 2026-12-14 against codex-cli 0.177.3
-and grok 1.0.70; codex's hidden `gpt-5.6-sol` and `gpt-5.6-terra` and Claude's
+The installed Codex catalog was checked on 2026-12-28 against codex-cli 0.180.0.
+The installed Grok 1.0.70 was not authenticated; codex's hidden `gpt-5.6-sol` and `gpt-5.6-terra` and Claude's
 retired `claude-sonnet-4-5` are excluded from the curated pickers.
 Model access depends on the account and client; select an available model on
 older or company-managed installations. Existing saved model choices are retained. Pointing a
@@ -1882,20 +1882,20 @@ Native 1M pins use full capacity without redundant `[1m]` choices;
 Opus/Sonnet 4.6 retain explicit long-context choices. `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`
 caps recognized long-context models at 200K. Bare aliases remain capacity-unknown;
 gateway or settings-specific limits can use `model_context_windows`.
-Fable 5.2 requires Claude Code 2.1.321 or newer, and Haiku 5.5 requires 2.1.293 or newer. Claude Code's own `/fast` is a
+Opus 5.6 and Sonnet 5.6 require Claude Code 2.1.354 or newer; Fable 5.2 requires 2.1.321 or newer, and Haiku 5.5 requires 2.1.293 or newer. Claude Code's own `/fast` is a
 session toggle, not a Cozter command or a selectable `*-fast` model ID. Llama,
 Z.ai, and Meta Model API discover models live from their configured HTTP
 endpoints.
 
-Antigravity CLI uses the official `agy` executable, verified against `1.5.28` (2026-12-14).
+Antigravity CLI uses the official `agy` executable, verified against `1.6.4` (2026-12-28).
 Run `agy` once to finish native Google sign-in, then choose `/agent` →
 `antigravity_cli`. The model picker reads the signed-in account's `agy models`
-catalog and refreshes it after 60 seconds. It includes Neon, Carbon,
+catalog and refreshes it after 60 seconds. It includes Neon, Carbon, Helium,
 Hydrogen, orchestrator, and Claude 5.5 variants (plus Enterprise Argon/Flash when the account offers them); defaults use Neon
 (`gemini-4-neon-medium` for chat with a 512K context window, and
 `gemini-4-neon-high` for Flexible's `high` tier) and Hydrogen (`low`/`mid`
 tiers), while `gemini-4-argon` retains 1M context metadata for Enterprise catalogs.
-The fallback catalog mirrors the 20 Neon, Carbon, Hydrogen, orchestrator, and Claude 5.5
+The fallback catalog mirrors the 23 Neon, Carbon, Helium, Hydrogen, orchestrator, and Claude 5.5
 IDs returned by `agy models` after Argon, Gemini 3.8 Flash, and GPT-OSS left
 the standard catalog. For a new session, Cozter sends a framed JSON prompt
 through file-backed stdin and captures the CLI-assigned conversation UUID. It
@@ -2088,9 +2088,9 @@ Codex uses discovered effort and context-window metadata only while its
 known public models use Cozter's built-in metadata and a previously discovered
 private model has no inferred context window, so the `/compact` message-
 interval safeguard applies. An explicit `model_context_windows` entry remains
-authoritative. The Codex fallback was verified on 2026-12-14 against
-codex-cli 0.177.3 and the [official model guide](https://learn.chatgpt.com/docs/models).
-It includes `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`,
+authoritative. The Codex fallback was verified on 2026-12-28 against
+codex-cli 0.180.0 and the [official model guide](https://learn.chatgpt.com/docs/models).
+It includes `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.1-sol`,
 `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, and `gpt-5.6-luna`. The installed CLI advertises a 500K active window for `gpt-6.2-sol`,
 `gpt-6.1-sol`, and `gpt-6.1-terra`, and 272K for the other six; its larger optional maximum does not determine
 Cozter's compaction threshold. Hidden and retired entries (`gpt-5.6-sol`, `gpt-5.6-terra`, and `gpt-reserve`) are excluded.
@@ -2145,12 +2145,12 @@ retain their native behavior.
 |---|---|---|
 | `codex` | Model-aware: 4–7 levels | `persistent` (`gpt-6.3-astra`), `ultra` (other Astra/Sol/Terra), `max` (Luna), or `xhigh` (others) |
 | `llama` | 4 levels; highest reserved for `100` | `payload["reasoning_effort"] = "high"` |
-| `meta` | Muse Wonder 1.0, Muse Ember 1.1/1.0, and Standard Spark 1.3: 6 levels (`minimal` through `max`); older and Contributor models: 5 levels (`minimal` through `xhigh`) | `payload["reasoning_effort"] = "max"` for Wonder/Ember/standard 1.3; `xhigh` for older and Contributor models |
+| `meta` | Muse Wonder 1.0, Muse Ember 1.1/1.0, and Standard Spark 1.3: 6 levels (`minimal` through `max`); older Spark models: 5 levels (`minimal` through `xhigh`) | `payload["reasoning_effort"] = "max"` for Wonder/Ember/standard 1.3; `xhigh` for older Spark models |
 | `zai` | GLM-5.4 & GLM-5.3/Flash/FlashX/FlashX-Legal: `low` / `high` / `max`; GLM-5.2: `none` / `high` / `max`; other GLMs use documented thinking switches | `payload["reasoning_effort"] = "max"` for graded models |
-| `claude_code` | Model-aware: current Fable / Haiku 5.5 / Sonnet 5.5 / Sonnet 5 / Opus 4.7+ use 5 levels; Mythos Preview, Opus 4.6 and Sonnet 4.6 use 4; Opus 4.5, Haiku and older Sonnet pins use their defaults | `--effort max` for supported current models |
+| `claude_code` | Model-aware: current Fable / Haiku 5.5 / Sonnet 5+ / Opus 4.7+ use 5 levels; Mythos Preview, Opus 4.6 and Sonnet 4.6 use 4; Opus 4.5, Haiku and older Sonnet pins use their defaults | `--effort max` for supported current models |
 | `copilot` | 7 levels (`none` through `max`) for an explicit model; `auto` delegates to Copilot | `--reasoning-effort max` for an explicit model; omitted for `auto` |
 | `grok` | Model-aware: grok-4.7 / grok-4.7-build-fast / grok-4.6 use 4 levels; grok-4.5 and unknown models use 3 | `--effort xhigh` on 4.7/4.6; `--effort high` otherwise |
-| `antigravity_cli` | Model-aware native variant levels, discovered from the account's model catalog | Highest published level only at `100`; Neon and Hydrogen offer `xhigh`, while Carbon/Claude (and Enterprise Argon/Flash) variants use `high` and `99` uses `medium` |
+| `antigravity_cli` | Model-aware native variant levels, discovered from the account's model catalog | Highest published level only at `100`; Neon, Helium and Hydrogen offer `xhigh`, while Carbon/Claude (and Enterprise Argon/Flash) variants use `high` and `99` uses `medium` |
 
 GLM-5.2 uses its three effective levels, as documented in [Z.ai's thinking guide](https://docs.z.ai/guides/capabilities/thinking).
 The provider treats `xhigh` as `max`, so Cozter maps 1–99 to `none` or `high`

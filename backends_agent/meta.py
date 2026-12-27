@@ -21,20 +21,22 @@ class _MetaModelSpec(NamedTuple):
     supports_max: bool
 
 
-# https://dev.meta.ai/docs/models and /docs/reasoning (2026-12-14).
+# https://dev.meta.ai/docs/choose-a-model (2026-12-28).
 _FALLBACK_MODEL_SPECS = (
     _MetaModelSpec("muse-wonder-1.0", 1_048_576, True),
     _MetaModelSpec("muse-ember-1.1", 1_048_576, True),
     _MetaModelSpec("muse-ember-1.0", 1_048_576, True),
     _MetaModelSpec("muse-spark-1.3", 1_048_576, True),
-    _MetaModelSpec("muse-spark-1.3-contributor", 1_048_576, False),
     _MetaModelSpec("muse-spark-1.2", 1_048_576, False),
-    _MetaModelSpec("muse-spark-1.2-contributor", 1_048_576, False),
     _MetaModelSpec("muse-spark-1.1", 1_048_576, False),
 )
 _FALLBACK_MODELS = tuple(spec.name for spec in _FALLBACK_MODEL_SPECS)
+_SAVED_MODEL_SPECS = (
+    _MetaModelSpec("muse-spark-1.3-contributor", 1_048_576, False),
+    _MetaModelSpec("muse-spark-1.2-contributor", 1_048_576, False),
+)
 _MODEL_CONTEXT_WINDOWS = {
-    spec.name: spec.context_window for spec in _FALLBACK_MODEL_SPECS
+    spec.name: spec.context_window for spec in (*_FALLBACK_MODEL_SPECS, *_SAVED_MODEL_SPECS)
 }
 _MAX_REASONING_MODELS = frozenset(
     spec.name for spec in _FALLBACK_MODEL_SPECS if spec.supports_max
@@ -42,7 +44,9 @@ _MAX_REASONING_MODELS = frozenset(
 # Skip known non-chat models; keep unknown IDs selectable.
 _NON_CHAT_COMPLETION_MODEL_PREFIXES = (
     "muse-image",
+    "muse-video",
     "muse-voice",
+    "muse-realtime-voice",
     "sam-",
 )
 

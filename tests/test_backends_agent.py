@@ -1316,6 +1316,8 @@ class MetaBackendTests(unittest.TestCase):
                     "muse-voice-transcribe-1.0",
                     "muse-spark-1.3",
                     "muse-image-1.0",
+                    "muse-video-2.0",
+                    "muse-realtime-voice-1.0",
                     "sam-3.1",
                     "muse-spark-1.2-contributor",
                 ),

@@ -110,6 +110,8 @@ class MetaReasoningCapabilityTests(unittest.TestCase):
                 )
                 self.assertEqual(backend.context_window_tokens(model), 1_048_576)
                 self.assertEqual(backend._request_model(model), model)
+                if "contributor" in model.casefold():
+                    self.assertNotIn(model.strip().lower(), meta_module._FALLBACK_MODELS)
 
 
 class ZaiModelDiscoveryCapabilityTests(unittest.TestCase):

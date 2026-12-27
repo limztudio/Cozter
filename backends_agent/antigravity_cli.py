@@ -21,7 +21,7 @@ from .base import (
 )
 
 
-# Fallback catalog (1.6.1, 2026-12-21); live discovery overrides.
+# Fallback catalog (1.6.4, 2026-12-28); live discovery overrides.
 _MODELS = (
     "gemini-4-neon-high", "gemini-4-neon-xhigh",
     "gemini-4-neon-medium", "gemini-4-neon-low",
