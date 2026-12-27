@@ -587,11 +587,12 @@ no capacity, Cozter safely uses the workspace's `/compact` message interval
 instead.
 
 `llama_max_retries` (default 2) is how many times a transient llama HTTP
-failure — a dropped connection, an HTTP 429/5xx, or a streamed
+failure — a dropped connection, an HTTP 429/5xx, or normally a streamed
 completion that exceeds Cozter's retained-state limits — is retried with
 exponential backoff before the turn fails. A capped completion is discarded
-before any of its buffered tool calls execute. Set it to `0` to disable
-retries. Only the `llama` backend uses it; the CLI backends have their own
+before any of its buffered tool calls execute; one already marked
+`content_filter` is a final refusal. Set retries to `0` to disable them.
+Only the `llama` backend uses this setting; CLI backends have their own
 process-level behavior.
 
 `zai_api_key` enables the `zai` backend (Z.ai / Zhipu GLM) — get one from
@@ -614,8 +615,8 @@ talks to Meta's OpenAI-compatible endpoint at `https://api.meta.ai/v1`;
 the version segment, because only `/chat/completions` is appended, and it
 must be HTTPS so the API key is never sent over cleartext HTTP.
 Muse Image, Muse Voice Transcribe, and SAM vision segmentation need other endpoints
-and are never
-offered as agent models. Model discovery queries the account's `/models`
+and are excluded from discovery and the fallback list. Configured `extra_models`
+are not verified against that filter. Model discovery queries the account's `/models`
 catalog live; the offline fallback lists the published chat models
 (`muse-wonder-1.0`, `muse-ember-1.1`, `muse-ember-1.0`, and Spark 1.3/1.2/1.1 Standard). Contributor mode belongs to Muse Code subscriptions, not the Model API fallback.
 The default remains `muse-spark-1.3`, with `muse-spark-1.2` for summary/low tier.
@@ -644,9 +645,10 @@ vision API does not support.
 
 `max_permission` (default `auto`) caps the highest `/permission` mode any
 workspace may use, bot-wide, in privilege order `deny < confirm < auto <
-full`. `full` is the only mode that requests each CLI's explicit bypass flag
-(arbitrary code execution) and exposes the in-process HTTP agents' direct host
-shell for any authorized chat participant. For HTTP agents, `full` also permits
+full`. `full` requests each CLI's most permissive configured mode and exposes the
+in-process HTTP agents' direct host shell for any authorized chat participant.
+Some CLIs use approval-bypass flags in more restricted modes as well; their
+sandbox behavior is described below. For HTTP agents, `full` also permits
 built-in filesystem tools to access paths outside the workspace, subject to the
 host account's operating system permissions; relative paths still start at the
 workspace. `auto` and `confirm` keep these tools confined to the workspace.
@@ -663,9 +665,9 @@ rejects a higher mode, and an already-stored higher value is clamped down.
 Whitespace around a valid value is accepted; any other malformed value blocks
 daemon startup and fails closed to `deny` if introduced while the daemon runs.
 
-`show_usage` (default `true`) appends a compact per-turn token/cost footer
-(e.g. `📊 12.5k in · 28 out · $0.01`) after each reply, for backends that
-report usage — `codex` (`turn.completed`, converting cumulative resumed thread
+`show_usage` (default `true`) enables a compact per-turn token/cost footer
+(e.g. `📊 12.5k in · 28 out · $0.01`) after replies with recognizable usage
+from supported backends — `codex` (`turn.completed`, converting cumulative resumed thread
 totals into per-turn deltas) and `claude_code` / `grok` / `antigravity_cli`
 (`result`). Other backends stay silent. Set it to `false` to suppress
 the footer.
@@ -738,8 +740,10 @@ start after the group lookup and receive subscription are ready.
 Platform startup attempts run independently across Telegram, Slack, and Signal
 with the same 1-to-30-second readiness retry (`PlatformNotReadyError` on
 transient Telegram network failures, Slack HTTP/socket/rate-limit errors, or
-Signal transport/account errors). A platform waiting for its transport does not
-delay a healthy platform's queues, startup announcement, or the updater. Retry
+Signal transport failures or no loaded account). Ambiguous, invalid, or
+unavailable explicitly configured accounts remain errors. A platform waiting
+for its transport does not delay a healthy platform's queues, startup
+announcement, or the updater. Retry
 requires successful cleanup of the failed attempt; configuration,
 durable-state and cleanup errors remain visible failures.
 Shutdown owns and joins startup attempts and queue consumers before closing
@@ -791,10 +795,12 @@ Set `signal_own_device_id` to the numeric device ID used by this installation's
 signal-cli daemon after checking its account's `listDevices` response. The default
 `0` (or `null`) leaves device identification unset; Cozter never guesses from a
 device name. Messages synced from the configured daemon device are ignored before
-command, workspace-input, or queue handling. Commands from the primary phone and
-other linked devices remain usable, including text that repeats an earlier reply.
+command, workspace-input, or queue handling. When the configured own ID is
+set and a known source ID differs, commands remain usable even if their text
+repeats an earlier reply. If the own ID or source ID is unknown, the journal
+can suppress matching text.
 
-When a source device is unknown, Signal echo protection uses a bounded durable
+When the own or source device is unknown, Signal echo protection uses a bounded durable
 `.config/signal_outbound.json` journal. Cozter records a hash of the group and
 rendered text before sending, then retains acknowledged timestamps. This catches
 duplicate or delayed own-message syncs after a restart or a lost send response.
@@ -804,10 +810,11 @@ an acknowledged send is logged without resending the confirmed message. Exact
 `Queued (number/number).` protocol acknowledgements, including the directory-input
 error template wrapping one, are never accepted as new tasks from any device.
 
-The Signal phone number, socket path, and `signal-cli` binary location are
-owned by that daemon/service setup rather than by Cozter's
-`.config/config.json`. A local daemon config or service environment might
-carry fields like:
+The Signal daemon/service setup owns its registration, listening socket, and
+`signal-cli` binary location. Cozter separately uses `signal_jsonrpc_socket`
+and, when needed, `signal_account` in `.config/config.json` to connect to that
+daemon and select its account. A local daemon config or service environment
+might carry fields like:
 
 ```json
 {
@@ -1959,9 +1966,10 @@ explicitly opted-in read-only plugins run in groups of at most four, with
 results retained in request order. Writes, shell/build commands, mixed-action
 plugins, and undeclared plugins form serial barriers;
 the loop advertises `parallel_tool_calls` so the model may batch independent
-calls in a single turn. Z.ai's text chat-completion models from GLM-4.6
-onward (including `glm-5.4`), plus multimodal `glm-5.3-flash`/`glm-5.3-flashx`/`glm-5.3-flashx-legal`, opt into Z.ai's incremental
-tool-call argument stream; older vision models use their standard streamed
+calls in a single turn. Cozter enables Z.ai's incremental tool stream for its
+curated GLM-4.6-and-newer text model IDs (including `glm-5.4`) and multimodal
+`glm-5.3-flash`/`glm-5.3-flashx`/`glm-5.3-flashx-legal`. Older vision models
+use their standard streamed
 function-call deltas because that vision request schema does not accept
 `tool_stream`. The shared SSE parser merges
 either shape before executing a requested tool.
@@ -2012,9 +2020,9 @@ plan mode for `confirm`/`deny`.
 `copilot` uses `--yolo` only
 for `full`, `--allow-all-tools` (while retaining path and URL checks) for
 `auto`, and an explicit empty tool list for `confirm`/`deny`.
-`grok` uses `--always-approve` only for `full`. `auto` still auto-approves
-tools so a headless turn cannot hang on a permission prompt, but confines
-them to Grok's workspace sandbox. Grok's native `auto` classifier is a TUI
+`grok` uses `--always-approve` for both `full` and `auto`, so a headless turn
+does not wait for a permission prompt. `auto` also selects Grok's workspace
+sandbox. Grok's native `auto` classifier is a TUI
 feature that this CLI currently ignores in headless runs, so Cozter does
 not send `--permission-mode auto`. `confirm`/`deny` use `dontAsk` with the
 read-only sandbox and only `read_file`, `grep`, and `list_dir` exposed.
