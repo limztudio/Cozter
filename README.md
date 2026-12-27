@@ -1793,7 +1793,7 @@ that limit, the job saves its progress, notifies once per continued job, and
 resumes in the same session with a fresh allowance. Unfinished work is never
 discarded: bounded anti-loop guards pause the job with its checkpoint saved
 and later jobs held until user guidance arrives (or `/stop` cancels it) after
-8 outer continuation attempts without completing, 8 consecutive attempts with
+8 outer continuation attempts without completing, 8 consecutive repeats of
 an unchanged progress/tool signature, 3 repeated unresolved Flexible owner
 obligations, or exceeding 8 Flexible owner follow-up passes (prerequisite retries stay
 exempt from outer stall and continuation-count pauses). An unavailable or
@@ -1812,13 +1812,12 @@ Completed audits and builds are reused when still valid, rather than repeated
 because the prerequisite remains unavailable. Required work is never marked
 complete merely because it is blocked.
 
-Routine recovery uses the request's existing authorization and configured
-permissions, including full permission when set; it does not ask for approval
-to continue. Missing credentials or facts only the user can provide remain an
-honestly stated information requirement. Cozter completes everything else it can
-and checks whether the prerequisite has become available; it never invents
-credentials or claims unavailable access. A genuine explicit `[[await]]` question
-still requests necessary information, instead of approval for routine work.
+The judge and continuation instructions tell the worker to use the request's
+existing authorization and configured permissions for routine recovery, finish
+independent work, and recheck missing prerequisites. They also tell it to state
+missing credentials or user information honestly, without inventing credentials
+or claiming unavailable access. An explicit `[[await]]` question is for
+necessary information, rather than approval to continue routine work.
 
 Two behaviors are worth knowing. Under `/style collaborative`, the turn can
 stop and wait for you (`[[await]]`) at either end of the pipeline: the
@@ -2879,11 +2878,6 @@ management and model catalog discovery.
 Run the current unit tests from the parent directory, or set
 `PYTHONPATH` to the parent when running inside the repository. The
 [source inventory](#source-inventory) describes the complete test coverage.
-
-If `codex` is on `PATH`, one catalog-consistency test also invokes
-`codex debug models` with a 15-second timeout; it skips when that command
-fails, times out, or returns no visible models. To avoid that optional CLI
-probe, run the suite with Codex absent from `PATH`.
 
 When Git is available, a native CLI fixture checks that `/version` responds
 while its input pipe remains open, then exits on EOF. Prompt-transfer,
